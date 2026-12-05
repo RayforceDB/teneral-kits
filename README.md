@@ -26,7 +26,14 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   "description": "One line: what it is for. This is what `kit list` shows and searches.",
   "keywords": ["words", "an", "agent", "would", "look", "for"],
   "entry": "index.ts",
-  "bin": "bin"
+  "bin": "bin",
+  "prompt": "PROMPT.md",
+  "fetch": {
+    "program": {
+      "x64":   { "url": "https://.../program-x86_64.tar.gz",  "sha256": "...", "dir": "program-1.0" },
+      "arm64": { "url": "https://.../program-aarch64.tar.gz", "sha256": "...", "dir": "program-1.0" }
+    }
+  }
 }
 ```
 
@@ -47,6 +54,23 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 
 - `bin`, optional: a directory of programs, put on the PATH of what the body starts. A kit that is
   only programs needs no `entry`.
+
+- `prompt`, optional: a file of a few lines, said to the agent in every request while it has the
+  kit; with what `entry` gives, at most 2000 characters. A kit of programs needs no `entry` for it.
+- `fetch`, optional: what is too large to lie in a repository. Each archive (`.tar.gz` or `.zip`,
+  from an `https` address) is downloaded when the kit is taken, kept only when it has the pinned
+  `sha256`, and unpacked outside the kit; `dir` is the directory inside it that is its root. The kit
+  is told where each lies: its module in `env.fetched.<name>`, its programs in the variable
+  `TENERAL_KIT_<KIT>_<NAME>`.
+
+## Machines
+
+An agent runs on x86-64 or on arm64, and a kit says what it has for each. An archive that serves
+every machine is given once, as `{ "url", "sha256", "dir" }`. One that was built for a machine is
+given under that machine's name, `x64` or `arm64`, as above. A kit with nothing for the agent's
+machine is marked so in `kit list` and is not taken: that is found out before anything is
+downloaded, not by a program that will not start. Pin an archive for a machine only when the kit
+was run there. Scripts and modules serve every machine and need nothing said.
 
 A `README.md` beside `kit.json` is what `kit show` prints: what the kit needs from the owner (an
 account, a key), what it costs, what it does not do.

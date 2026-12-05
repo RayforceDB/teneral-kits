@@ -16,7 +16,10 @@ form, or sign in to an account its owner made for it. The agent gets one program
   Chromium's own sandbox needs privileges the container is run without, and the container is what
   confines it.
 
-It is for Linux on x86-64, on the image teneral builds (Debian 13). There is no build of it for arm64.
+It is for Linux on x86-64, on the image teneral builds (Debian 13). Its two archives are named by
+machine in `kit.json`, and only `x64` is there: Chrome for Testing is published for arm64 too, and
+the system archive is built for it by the same script run on such a machine, but neither has been
+run there, so neither is pinned. An agent on arm64 is told in `kit list` that this kit has nothing for it.
 
 ## Using it
 
