@@ -2,7 +2,7 @@
   "name": "claude",
   "version": "1.0.0",
   "api": 1,
-  "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there. Needs the owner to sign it in once.",
+  "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",
   "keywords": [
     "worker",
     "subagent",
