@@ -45,12 +45,16 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 - `entry`, optional: a module whose default export is a kit, or a function that returns one:
 
   ```ts
-  export default (env: { dir: string; workspace: string; journal: string }) => ({
+  export default (env: { dir: string; workspace: string; journal: string; fetched: Record<string, string>; core: Core }) => ({
     tools: [],     // { spec: { name, description, parameters }, run(args, ctx) } as in teneral's body/tools.ts
     sensors: [],   // (emit) => stop, as in body/sensors.ts
     prompt: '',    // at most 2000 characters, said to the agent in every request
   });
   ```
+
+  `env.core` is everything a kit may ask of the agent; see "The core" below.
+- `settings`, optional: the names of the owner's settings the kit reads (`TENERAL_..._URL`). The core
+  answers for these and for no others: a kit never sees the agent's keys.
 
 - `bin`, optional: a directory of programs, put on the PATH of what the body starts. A kit that is
   only programs needs no `entry`.
@@ -68,6 +72,32 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   that, when it takes the kit.
 - In `fetch`, `path` says an archive is itself programs: the directory in it where they lie (`""`
   for its root) goes on the PATH, and no launcher is written for it.
+
+## The core
+
+A kit lies outside the agent's body and imports nothing of it. What it may ask of the agent it asks
+of `env.core`, and teneral's `body/kit-core.ts` is the whole of that promise, with its types. The
+manifest's `api` is the number of the promise the kit was written for: `1` for a kit that uses
+nothing of the core, `2` for one that does. A body loads any kit written for a promise it still
+keeps, and not one written for a newer.
+
+- `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
+- `core.id`: the agent's id, for what must be unique to it.
+- `core.chat(spec)`: brings a chat service, under the kit's own name, and returns the kit's line
+  into the agent. The kit hands over every message in order (`line.take`), says when a batch is
+  over (`line.paused`), hands over what is not talk (`line.notify`), and reads what it told the
+  agent before (`line.delivered`) to know where it was after a restart. `spec.service` is how the
+  agent's own chat tools reach the service: `reply`, `send`, `history`, `places` and the rest.
+- `core.maybeSent(message)`: the error for a send whose outcome is not known.
+- `core.reply(message, content, ctx, signal)`: answers as `chat_reply` does.
+
+**A kit never says whose word is the owner's.** It says which account wrote a message, by the id
+the service gives, and may name the accounts the owner configured (`spec.ownerIds`). That such an
+account speaks for the owner, when talk is worth waking for, and what is known of who spoke are
+the agent's own, and no kit can take them over.
+
+A kit's tests lie beside it (`*.test.ts`) and run in this repository's CI against a stand-in for
+the core. They run in no agent's gates.
 
 ## Machines
 
