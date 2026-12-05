@@ -1,0 +1,28 @@
+{
+  "name": "clangd",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Read C and C++ code by meaning: where a symbol is defined, who calls a function, what a type is. The language server clangd, which the body's `code` uses for C.",
+  "keywords": [
+    "c",
+    "c++",
+    "cpp",
+    "code",
+    "definition",
+    "references",
+    "callers",
+    "language server",
+    "lsp",
+    "clangd"
+  ],
+  "fetch": {
+    "clangd": {
+      "x64": {
+        "url": "https://github.com/clangd/clangd/releases/download/23.1.0/clangd-linux-23.1.0.zip",
+        "sha256": "e53b1a96196095faedb7642cf64964f7fb9ad4a0c1f00dd2c172a3d9dcbafdfd",
+        "dir": "clangd_23.1.0",
+        "path": "bin"
+      }
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "rayfall",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Read Rayfall code (`.rfl`, the language of RayforceDB) by its syntax: the grammar the body's `code` needs for it. Needs the `ast-grep` kit too.",
+  "keywords": [
+    "rayfall",
+    "rfl",
+    "rayforce",
+    "rayforcedb",
+    "grammar",
+    "tree-sitter",
+    "code",
+    "outline"
+  ],
+  "fetch": {
+    "grammar": {
+      "url": "https://github.com/vbmithr/tree-sitter-rayfall/archive/230b850d422b4345911ca38b34028474b8bb7fe8.tar.gz",
+      "sha256": "fb92585f78bbe856c9045b11332e5dc93973b4c74eeea0aba4fb29be9c8e14fb",
+      "dir": "tree-sitter-rayfall-230b850d422b4345911ca38b34028474b8bb7fe8"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "claude",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there. Needs the owner to sign it in once.",
+  "keywords": [
+    "worker",
+    "subagent",
+    "coding agent",
+    "claude",
+    "claude code",
+    "anthropic",
+    "delegate",
+    "second opinion"
+  ],
+  "needs": [
+    "the owner signs it in: ./one setup agents"
+  ],
+  "fetch": {
+    "program": {
+      "x64": {
+        "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.332.tgz",
+        "sha256": "1c89f2f1e0bee93742cff8de9181fc07c702ce0651f1492bb3b97487d3a84af1",
+        "dir": "package",
+        "path": ""
+      }
+    }
+  }
+}

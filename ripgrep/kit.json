@@ -1,0 +1,24 @@
+{
+  "name": "ripgrep",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Search text in files fast: the program `rg`. The body's `code grep` uses it in place of grep when it is there.",
+  "keywords": [
+    "search",
+    "grep",
+    "rg",
+    "find text",
+    "code",
+    "regex"
+  ],
+  "fetch": {
+    "rg": {
+      "x64": {
+        "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c",
+        "dir": "ripgrep-15.2.0-x86_64-unknown-linux-musl",
+        "path": ""
+      }
+    }
+  }
+}

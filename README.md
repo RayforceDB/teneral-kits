@@ -63,6 +63,12 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   is told where each lies: its module in `env.fetched.<name>`, its programs in the variable
   `TENERAL_KIT_<KIT>_<NAME>`.
 
+- `needs`, optional: what the kit cannot work without and only the owner can give (an account, a
+  key, a sign-in), each in a few words. `kit list` shows it, so the agent asks its owner once, for
+  that, when it takes the kit.
+- In `fetch`, `path` says an archive is itself programs: the directory in it where they lie (`""`
+  for its root) goes on the PATH, and no launcher is written for it.
+
 ## Machines
 
 An agent runs on x86-64 or on arm64, and a kit says what it has for each. An archive that serves

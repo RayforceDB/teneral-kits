@@ -1,0 +1,4 @@
+#!/bin/sh
+# Kimi Code as this kit brings it: the published package, run by the image's node.
+set -eu
+exec node "${TENERAL_KIT_KIMI_PROGRAM:?the kimi kit is not loaded: TENERAL_KIT_KIMI_PROGRAM is not set}/dist/main.mjs" "$@"

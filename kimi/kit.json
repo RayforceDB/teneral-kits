@@ -1,0 +1,26 @@
+{
+  "name": "kimi",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there. Needs the owner to sign it in once.",
+  "keywords": [
+    "worker",
+    "subagent",
+    "coding agent",
+    "kimi",
+    "moonshot",
+    "delegate",
+    "second opinion"
+  ],
+  "bin": "bin",
+  "needs": [
+    "the owner signs it in: ./one setup agents"
+  ],
+  "fetch": {
+    "program": {
+      "url": "https://registry.npmjs.org/@moonshot-ai/kimi-code/-/kimi-code-2.8.1.tgz",
+      "sha256": "7e33abab6740bd0eeea9acc04fc050925be0406173683017f41332c1b5a0f10a",
+      "dir": "package"
+    }
+  }
+}

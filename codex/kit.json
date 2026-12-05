@@ -1,0 +1,28 @@
+{
+  "name": "codex",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "A coding worker of another maker to set on a task: OpenAI's Codex, run on the owner's own plan there. Needs the owner to sign it in once.",
+  "keywords": [
+    "worker",
+    "subagent",
+    "coding agent",
+    "codex",
+    "openai",
+    "delegate",
+    "second opinion"
+  ],
+  "needs": [
+    "the owner signs it in: ./one setup agents"
+  ],
+  "fetch": {
+    "program": {
+      "x64": {
+        "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.171.0-linux-x64.tgz",
+        "sha256": "e13d67afb0533cc6160b5f4140e4ad07e2acd87adbaa081bbf69b82e90cf4e55",
+        "dir": "package",
+        "path": "vendor/x86_64-unknown-linux-musl/bin"
+      }
+    }
+  }
+}
