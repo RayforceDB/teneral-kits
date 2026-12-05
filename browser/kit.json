@@ -1,0 +1,21 @@
+{
+  "name": "browser",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Open a web page as a person would: read an article or a page that needs scripts, take a screenshot, fill a form, sign in to a site. Chromium with no window.",
+  "keywords": ["web", "page", "article", "url", "site", "chromium", "chrome", "headless", "screenshot", "form", "login", "sign in", "javascript", "playwright"],
+  "bin": "bin",
+  "prompt": "PROMPT.md",
+  "fetch": {
+    "chrome": {
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-linux64.zip",
+      "sha256": "6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7",
+      "dir": "chrome-linux64"
+    },
+    "system": {
+      "url": "https://github.com/RayforceDB/teneral-kits/releases/download/browser-system-1/chromium-system.tar.gz",
+      "sha256": "043e4f06e38e096658398b81206c781c68d328fdd0ed551fbcfd6f642d2d5292",
+      "dir": "chromium-system"
+    }
+  }
+}

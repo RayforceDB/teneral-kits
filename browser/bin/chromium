@@ -1,0 +1,26 @@
+#!/bin/sh
+# Chromium as this kit brings it: the published build, with the libraries and the fonts the image
+# does not have beside it. Started by this name it needs nothing of the system. Every argument is
+# passed on.
+set -eu
+chrome=${TENERAL_KIT_BROWSER_CHROME:?the browser kit is not loaded: TENERAL_KIT_BROWSER_CHROME is not set}
+system=${TENERAL_KIT_BROWSER_SYSTEM:?the browser kit is not loaded: TENERAL_KIT_BROWSER_SYSTEM is not set}
+# Fonts are found through a file that names their directory, and where that lies is known only here.
+conf=${TMPDIR:-/tmp}/teneral-browser-fonts-$(id -u)
+mkdir -p "$conf/cache"
+cat > "$conf/fonts.conf.$$" <<CONF
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig>
+  <dir>$system/fonts</dir>
+  <cachedir>$conf/cache</cachedir>
+  <alias><family>sans-serif</family><prefer><family>Liberation Sans</family></prefer></alias>
+  <alias><family>serif</family><prefer><family>Liberation Serif</family></prefer></alias>
+  <alias><family>monospace</family><prefer><family>Liberation Mono</family></prefer></alias>
+</fontconfig>
+CONF
+mv -f "$conf/fonts.conf.$$" "$conf/fonts.conf"
+export FONTCONFIG_FILE="$conf/fonts.conf"
+export LD_LIBRARY_PATH="$system/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# Its own sandbox needs privileges the container is run without; the container is what confines it.
+exec "$chrome/chrome" --no-sandbox "$@"
