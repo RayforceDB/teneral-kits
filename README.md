@@ -79,9 +79,9 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 
 A kit lies outside the agent's body and imports nothing of it. What it may ask of the agent it asks
 of `env.core`, and teneral's `body/kit-core.ts` is the whole of that promise, with its types. The
-manifest's `api` is the number of the promise the kit was written for: `1` for a kit that uses
-nothing of the core, `2` for one that brings a chat service, `3` for one that also keeps notes or pictures, `4` for one that tells of more than messages. A body loads any kit written for a promise it still
-keeps, and not one written for a newer.
+manifest's `api` is the kit api the kit was written for, and a body loads only a kit written for
+its own. While kits are being worked out there is one kit api, `1`, and the core changes with the
+species: a kit and the species are changed together.
 
 - `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
 - `core.id`: the agent's id, for what must be unique to it.

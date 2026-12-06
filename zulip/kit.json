@@ -1,7 +1,7 @@
 {
   "name": "zulip",
   "version": "1.0.0",
-  "api": 4,
+  "api": 1,
   "description": "Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, fetch uploads. A chat service, used through the body's own chat tools.",
   "keywords": ["zulip", "chat", "stream", "topic", "team", "messages", "service"],
   "entry": "index.ts",

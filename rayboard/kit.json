@@ -1,7 +1,7 @@
 {
   "name": "rayboard",
   "version": "1.0.0",
-  "api": 2,
+  "api": 1,
   "description": "Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",
   "keywords": ["rayboard", "board", "chat", "channel", "tasks", "team", "messages", "service"],
   "entry": "index.ts",
