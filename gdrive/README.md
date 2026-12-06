@@ -1,0 +1,42 @@
+# gdrive
+
+Google Drive for the agent, under a Google account of its own: one tool, `drive`.
+
+| action | what it does |
+| --- | --- |
+| `list` | What is in a folder: the one the agent works in, or one inside it. |
+| `folder` | The folder of a name, made if it is not there. Asked twice, it is made once. |
+| `upload` | Sends a file. One already there under that name with the same content is not sent again; another content under that name is refused unless `replace` is true. What arrived is compared with Drive's own checksum before the link is given. |
+| `download` | Fetches a file by its id, compared with Drive's checksum before it is written. |
+
+Uploading is safe to repeat, so after a failure half way (a full Drive, a lost connection) the same
+uploads are simply asked again and only what is missing is sent.
+
+## Setting it up
+
+`./one setup gdrive`, once, by the owner. It asks for:
+
+1. **A client ID and a client secret of your own.** Google gives no sign-in to a program without
+   them. At console.cloud.google.com: make a project, enable Google Drive API, set up Google Auth
+   Platform (audience External, then **Publish app**: an app left in testing loses its sign-in
+   after 7 days), and create a client of type Desktop app. Publishing asks for no review by Google.
+2. **The sign-in.** The setup shows an address. Open it in a browser where you are logged in to
+   Google as the agent's account, allow, and paste back the address the browser ends on (a page at
+   127.0.0.1 that cannot be opened: expected, nothing listens there). The setup names the account
+   and asks whether it is the agent's own before anything is kept.
+3. **The folder to work in**, by its address in Drive, shared with the agent's account as Editor.
+   The agent then touches nothing outside it. With none, or the word `all`, it works in the whole of its own Drive.
+
+Run again, it keeps the sign-in when nothing is pasted, so the folder can be changed alone.
+
+What is kept: the client's ID and secret, the sign-in that lasts (a refresh token), the account's
+address and the folder, in the kit's answers (`TENERAL_AUTH/kits/gdrive/settings.json`, mode 600).
+The agent is never shown them, and none of this passes through a conversation.
+
+The sign-in is for the whole of that account's Drive (Google's `drive` scope): the narrower one
+does not reach a folder somebody shared. That is why the account is the agent's own and not yours.
+
+## Tests
+
+`TENERAL_DIR=<a checkout of teneral> bun test ./gdrive/`. Google is answered by the tests
+themselves; nothing reaches it.

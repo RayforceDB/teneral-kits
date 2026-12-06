@@ -1,0 +1,73 @@
+{
+  "name": "gdrive",
+  "version": "1.0.0",
+  "api": 2,
+  "description": "Work with files in Google Drive as a Google account of the agent's own: list a folder, make folders, upload a file with its checksum verified and no duplicate made, download one. Not Gmail, Calendar or Docs editing.",
+  "keywords": [
+    "google drive",
+    "gdrive",
+    "drive",
+    "upload",
+    "files",
+    "folders",
+    "google"
+  ],
+  "entry": "index.ts",
+  "needs": [
+    "the owner signs the agent in to its Google account: ./one setup gdrive"
+  ],
+  "setup": {
+    "title": "Google Drive",
+    "about": "The agent lists, uploads and downloads files in Google Drive under a Google account of its own. Share a folder with that account and the agent works in it.",
+    "module": "setup.ts",
+    "steps": [
+      {
+        "note": "Two things are needed, once.\n\nFirst, a Google account for the agent, not yours: make one at accounts.google.com if it has none.\n\nSecond, a key of your own to Google's sign-in. About five minutes at console.cloud.google.com:\n  1. Make a project, under any name.\n  2. APIs & Services > Library: find Google Drive API, press Enable.\n  3. Google Auth Platform > Get started: any app name, audience External.\n  4. Audience > Publish app. Unpublished, the sign-in ends after 7 days.\n  5. Clients > Create client, of the type Desktop app.\n\nGoogle then shows a client ID and a client secret. They are asked for next."
+      },
+      {
+        "ask": "client_id",
+        "label": "Client ID",
+        "hint": "ends with .apps.googleusercontent.com",
+        "pattern": "^[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com$",
+        "mismatch": "A client ID ends with .apps.googleusercontent.com. It is shown beside the client secret."
+      },
+      {
+        "secret": "client_secret",
+        "label": "Client secret"
+      },
+      {
+        "note": "Now sign in. In a browser where you are logged in to Google as the agent's account, not your own, open this address:\n\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A47631&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive&access_type=offline&prompt=consent\n\nGoogle says it has not verified the app: it is your own, so choose Advanced, then Go to it, then Allow. The browser then says it cannot open a page at 127.0.0.1. That is expected: copy the whole address from the address bar."
+      },
+      {
+        "ask": "returned",
+        "label": "The address the browser ended on",
+        "hint": "begins with http://127.0.0.1:47631/?... Enter alone keeps a sign-in already made",
+        "optional": true
+      },
+      {
+        "check": "signIn",
+        "says": "Asking Google who signed in"
+      },
+      {
+        "confirm": "own",
+        "label": "Signed in as {account}. Whatever this account may open in Google Drive, the agent may open. Is this the agent's own account, and not yours?",
+        "default": "no",
+        "must": true,
+        "refused": "Nothing was stored. Log in to Google as the agent's account in that browser, then run ./one setup gdrive again."
+      },
+      {
+        "note": "Last, the folder the agent works in. In Google Drive, share a folder with {account} as Editor, open the folder and copy its address. The agent then touches nothing outside it."
+      },
+      {
+        "ask": "folder",
+        "label": "The folder's address in Google Drive",
+        "hint": "like https://drive.google.com/drive/folders/... or the word all for the whole of its Drive",
+        "optional": true
+      },
+      {
+        "check": "folder",
+        "says": "Asking Google Drive about the folder"
+      }
+    ]
+  }
+}
