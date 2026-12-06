@@ -8,8 +8,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The species, for the kits whose tests run over the body's real core (its test/body/kit-bench.ts).
+      - uses: actions/checkout@v4
+        with:
+          repository: RayforceDB/teneral
+          path: .teneral-species
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      # A kit's tests run here, against a stand-in for the body's core, and in no agent's gates.
-      - run: bun test
+      # A kit's tests run here and in no agent's gates. Only the kits': not the species' own, which lie in its checkout.
+      - run: TENERAL_DIR="$PWD/.teneral-species" bun test $(ls -d */ | sed 's|^|./|')

@@ -80,7 +80,7 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 A kit lies outside the agent's body and imports nothing of it. What it may ask of the agent it asks
 of `env.core`, and teneral's `body/kit-core.ts` is the whole of that promise, with its types. The
 manifest's `api` is the number of the promise the kit was written for: `1` for a kit that uses
-nothing of the core, `2` for one that does. A body loads any kit written for a promise it still
+nothing of the core, `2` for one that brings a chat service, `3` for one that also keeps notes or pictures. A body loads any kit written for a promise it still
 keeps, and not one written for a newer.
 
 - `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
@@ -90,6 +90,13 @@ keeps, and not one written for a newer.
   over (`line.paused`), hands over what is not talk (`line.notify`), and reads what it told the
   agent before (`line.delivered`) to know where it was after a restart. `spec.service` is how the
   agent's own chat tools reach the service: `reply`, `send`, `history`, `places` and the rest.
+- `core.notes(kind)`: the kit's own notes in the agent's journal, for what it must find again after
+  a restart and cannot ask the service: `put(data)` and `all()`. A kind begins with the kit's name
+  and a dot (`telegram.updates.cursor.v1`); a kit reads no other notes.
+- `core.keepImage(bytes)`: keeps a picture where the agent's pictures are kept, and gives the mark
+  that shows it in a message. `core.imageMaxBytes` is the largest that is kept.
+- `core.say(line)`: a line of the body's own, under the kit's name. One that says something failed
+  is shown to the agent and its owner as a trouble.
 - `core.maybeSent(message)`: the error for a send whose outcome is not known.
 - `core.reply(message, content, ctx, signal)`: answers as `chat_reply` does.
 
@@ -98,8 +105,11 @@ the service gives. Which accounts are the owner's the agent reads from the owner
 named by the manifest's `owner`, and the kit is not shown it. That an account speaks for the owner, when talk is worth waking for, and what is known of who spoke are
 the agent's own, and no kit can take them over.
 
-A kit's tests lie beside it (`*.test.ts`) and run in this repository's CI against a stand-in for
-the core. They run in no agent's gates.
+A kit's tests lie beside it (`*.test.ts`) and run in this repository's CI, in no agent's gates.
+A kit that brings a service is tested over the body's real core: the species keeps a bench for
+that, `test/body/kit-bench.ts`, which a test imports from a checkout of the species (`TENERAL_DIR`,
+or `../teneral` beside this repository). The chat engine and the chat tools are then the real
+ones, so the kit is tested with the attention, the wording and the hands it will have in an agent.
 
 ## Machines
 
