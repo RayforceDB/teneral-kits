@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, resolve } from 'node:path';
+import { agentServers, docTool, sheetTool } from './google';
 import { FOLDER, drive, folderId, tokens } from './setup';
 
 // Google Drive for a teneral agent, as a Google account of its own that its owner signed it in to
@@ -9,7 +10,7 @@ import { FOLDER, drive, folderId, tokens } from './setup';
 // content is not sent again, and what was sent is compared with Drive's own checksum of it.
 // When the owner named a folder to work in, nothing outside that folder is touched.
 
-interface Core { setting: (name: string) => string | undefined }
+export interface Core { setting: (name: string) => string | undefined; notes?: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] } }
 type Row = Record<string, unknown>;
 const FIELDS = 'id,name,mimeType,size,md5Checksum,modifiedTime,webViewLink,parents';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -23,8 +24,8 @@ const md5Of = (path: string): Promise<string> => new Promise((ok, no) => {
 const quoted = (text: string): string => `'${text.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 const line = (f: Row): string => `${f.mimeType === FOLDER ? 'folder' : 'file  '} ${String(f.id)}  ${String(f.name)}${f.mimeType === FOLDER ? '/' : `  ${String(f.size ?? '?')} bytes`}  ${String(f.modifiedTime ?? '').slice(0, 16)}`;
 
-export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: string } = {}) {
-  const send = o.send ?? fetch;
+/** The account at work: its token kept while it lasts, Drive's API as it, and the folder the owner gave to work in. */
+export function account(core: Core, send: typeof fetch = fetch) {
   let held: { access: string; until: number; of: string } | null = null;
   const access = async (): Promise<string> => {
     const id = core.setting('client_id'), secret = core.setting('client_secret'), refresh = core.setting('refresh_token');
@@ -70,6 +71,13 @@ export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: stri
     } while (page !== '' && out.length < 2000);
     return out;
   };
+  return { access, api, home, inside, place, children };
+}
+export type Account = ReturnType<typeof account>;
+
+export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: string } = {}) {
+  const send = o.send ?? fetch;
+  const { access, api, home, inside, place, children } = account(core, send);
   const local = (path: unknown, workspace: string): string => {
     if (typeof path !== 'string' || path === '') throw new Error('path must name a file');
     return isAbsolute(path) ? path : resolve(workspace, path);
@@ -162,12 +170,13 @@ export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: stri
 }
 
 export default (env: { core: Core; workspace: string }) => {
-  const account = env.core.setting('account');
+  const who = env.core.setting('account');
   const folder = env.core.setting('folder_name');
+  const acc = account(env.core), servers = agentServers(acc, env.core);
   return {
-    tools: [driveTool(env.core)],
-    prompt: env.core.setting('refresh_token') === undefined || account === undefined
-      ? `Google Drive (the \`drive\` tool) is not set up yet: ${NOT_SET_UP.slice(NOT_SET_UP.indexOf('your owner'))}.`
-      : `Google Drive: the \`drive\` tool works as your own Google account, ${account}, ${folder === undefined ? 'in the whole of its Drive' : `in the folder ${folder} and nowhere outside it`}. Uploading the same file again sends nothing twice.`,
+    tools: [driveTool(env.core), docTool(env.core, acc, servers), sheetTool(env.core, acc, servers)],
+    prompt: env.core.setting('refresh_token') === undefined || who === undefined
+      ? `Google Drive, Docs and Sheets (the \`drive\`, \`doc\` and \`sheet\` tools) are not set up yet: ${NOT_SET_UP.slice(NOT_SET_UP.indexOf('your owner'))}.`
+      : `Google Drive, Docs and Sheets: the \`drive\`, \`doc\` and \`sheet\` tools work as your own Google account, ${who}, ${folder === undefined ? 'in the whole of its Drive' : `in the folder ${folder} and nowhere outside it`}. Uploading the same file again sends nothing twice. Before some things in a document or a spreadsheet are done, those of another account above all, Google asks a person to allow them: that question is your owner's, the tool gives it to you to pass on, and you never choose for them.`,
   };
 };

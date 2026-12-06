@@ -1,6 +1,6 @@
 # gdrive
 
-Google Drive for the agent, under a Google account of its own: one tool, `drive`.
+Google Drive, Docs and Sheets for the agent, under a Google account of its own: three tools, `drive`, `doc` and `sheet`.
 
 | action | what it does |
 | --- | --- |
@@ -11,6 +11,24 @@ Google Drive for the agent, under a Google account of its own: one tool, `drive`
 
 Uploading is safe to repeat, so after a failure half way (a full Drive, a lost connection) the same
 uploads are simply asked again and only what is missing is sent.
+
+## Documents and spreadsheets
+
+`doc` makes a document, reads one and edits it; `sheet` makes a spreadsheet, reads and writes its
+cells and formulas, appends rows, and does the rest by Google's own batch requests. Both go through
+the servers Google keeps for AI agents (docsmcp.googleapis.com, sheetsmcp.googleapis.com), with the
+sign-in `drive` has, and stay within the folder the owner gave.
+
+**Google asks a person before some things are done**, those in what belongs to another account
+above all: "This agent wants to read "Orders" from an external user. Do you want to allow this?"
+with choices such as once, always for this owner, or no. That question is the owner's. The tool
+does nothing, hands the question to the agent with a short mark, and the agent puts it to its
+owner; the owner's choice is sent with `action: answer`. Google keeps a question for 7 days and an
+"always" for 90. What the account owns itself is worked on with no question, so a folder the agent
+made and shared with its owner asks nothing.
+
+Files stay with `drive`, which speaks to Drive's API directly: Google's servers for agents take no
+request over 10 MB (a file of some 7 MB) and tell no checksum.
 
 ## Setting it up
 
