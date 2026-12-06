@@ -31,18 +31,13 @@ test('replies preserve private recipients or stream topic, never guess destinati
 // --- Zulip behind the generic chat tools ---
 
 const realFetch = globalThis.fetch;
-const kept = { owner: process.env.TENERAL_ZULIP_OWNER_ID };
 afterEach(() => {
   globalThis.fetch = realFetch;
   for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
-  for (const [key, value] of [['TENERAL_ZULIP_OWNER_ID', kept.owner]] as const) {
-    if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  }
 });
 
 /** An agent with the kit, Zulip configured, and a Zulip that answers from `answer` and keeps what it was asked. */
 function zulipAt(answer: (url: URL, method: string, body: URLSearchParams) => unknown) {
-  delete process.env.TENERAL_ZULIP_OWNER_ID;
   const b = bench('zulip', MANIFEST, { settings: { site: 'https://example.test', email: 'mica@test', api_key: 'fake' } });
   benches.push(b);
   const { workspace, journal } = b;
@@ -206,7 +201,6 @@ test('a Zulip message names what was attached to it, and chat_fetch takes only s
 
 test('an account the owner paired is written to before it wrote; someone who only stood in the talk that came along is not', async () => {
   const z = zulipAt(() => ({ id: 702 }));
-  delete process.env.TENERAL_ZULIP_OWNER_ID;
   await expect(chatSend.run({ service: 'zulip', user: '7', content: 'paired' }, z.ctx)).rejects.toThrow('7 is none of these');
   appendEvent(z.ctx.journal, 'g', { type: 'stimulus', source: 'owner:pairing', text: 'zulip user 7 is me\nThis line is not typed: I asked for a pairing code.' });
   expect(await chatSend.run({ service: 'zulip', user: '7', content: 'The account is paired.' }, z.ctx)).toBe('Message sent as zulip:702.');

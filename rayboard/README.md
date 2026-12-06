@@ -11,14 +11,11 @@ talk is worth waking for and what is known of who spoke are the body's.
 
 ## Settings
 
-The owner sets these in `.env`; the kit reads no others.
-
-- `TENERAL_RAYBOARD_OWNER_ID`: the owner's own account on the board (`u_...`). Without it nobody
-  there speaks for the owner until an account is paired.
-- `TENERAL_RAYBOARD_CA_FILE`: a certificate authority in PEM, for a board with its own.
-- `TENERAL_RAYBOARD_AMBIENT`: `0` when channel talk that addresses nobody should not wake the agent.
-
 The owner sets it up with `./one setup rayboard`: the board's address (`https`, or `http` only for
-this machine or a private network), the agent's token there, and the id of their own account.
+this machine or a private network), the agent's token there, and, for a board with a certificate
+authority of its own, that authority's PEM file. Nothing is read from the environment.
+
+An account there becomes the owner's by pairing (`/owner rayboard` in their terminal). How the agent
+listens in a channel is its own choice, channel by channel.
 
 It serves every machine: it is a module and brings no program.

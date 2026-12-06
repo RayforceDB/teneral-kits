@@ -10,11 +10,10 @@ export const checks = {
   board(values: Record<string, string>): Checked {
     let url: string;
     try { url = rayboardUrl((values.url ?? '').trim()); } catch (err) { return { ok: false, why: err instanceof Error ? err.message : String(err) }; }
-    const owner = (values.TENERAL_RAYBOARD_OWNER_ID ?? '').trim();
     return {
       ok: true, values: { ...values, url },
       said: [`Kept: the board at ${new URL(url).host}. The board was not asked anything here; the agent says at its next turn if the board does not know the token.`],
-      left: owner === '' ? ['No account there is held to be yours yet: set it up again with the id of your own account, and the agent takes that account\'s words for yours.'] : [],
+      left: ['No account there is held to be yours until you pair one: /owner rayboard in ./one talk gives a code to send the agent from your own account.'],
     };
   },
 };

@@ -17,12 +17,9 @@ const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf
 
 const servers: { stop: () => void }[] = [];
 const benches: { dispose: () => void; dir: string }[] = [];
-const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT'];
-const kept = SETTINGS.map((name) => process.env[name]);
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop();
   for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
-  SETTINGS.forEach((name, n) => { if (kept[n] === undefined) delete process.env[name]; else process.env[name] = kept[n]; });
 });
 
 const DM = { update: 100, chat_id: 7, message_id: 50, type: 'private', sender_id: 7, sender: 'Ann', mentioned: false, content: 'which port?' };
@@ -33,7 +30,6 @@ const IN_TOPIC = { update: 102, chat_id: -1001234, message_id: 52, topic_id: 11,
 function telegramAt() {
   const s = standIn();
   servers.push(s);
-  for (const name of SETTINGS) delete process.env[name];
   const b = bench('telegram', MANIFEST, { settings: { token: TOKEN, api: s.api } });
   benches.push(b);
   const { workspace, journal, ctx } = b;

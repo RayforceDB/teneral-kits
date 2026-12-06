@@ -23,12 +23,9 @@ type Seed = { type: string; [more: string]: unknown };
 
 const servers: { stop: () => void }[] = [];
 const benches: { dispose: () => void; dir: string }[] = [];
-const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT'];
-const kept = SETTINGS.map((name) => process.env[name]);
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop();
   for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
-  SETTINGS.forEach((name, n) => { if (kept[n] === undefined) delete process.env[name]; else process.env[name] = kept[n]; });
 });
 const service = () => { const s = standIn(); servers.push(s); return s; };
 
@@ -42,11 +39,9 @@ interface More { ambient?: boolean; ownerId?: number; credentials?: () => undefi
  */
 function listener(s: ReturnType<typeof standIn>, more: More = {}, from: Seed[] | { b: { dir: string; dispose: () => void } } = []): any {
   const { ambient, ownerId, credentials, now, ...rest } = more;
-  process.env.TENERAL_TELEGRAM_AMBIENT = ambient === true ? '1' : '0';
-  if (ownerId === undefined) delete process.env.TENERAL_TELEGRAM_OWNER_ID; else process.env.TENERAL_TELEGRAM_OWNER_ID = String(ownerId);
   const again = Array.isArray(from) ? undefined : from.b;
   again?.dispose();
-  const b = bench('telegram', MANIFEST, { ...rest, ...(again ? { dir: again.dir } : {}), ...(credentials === undefined ? { settings: { token: TOKEN, api: s.api } } : {}) });
+  const b = bench('telegram', MANIFEST, { ...(ambient === true ? {} : { mode: () => 'mentions' }), ...(ownerId === undefined ? {} : { owners: { is: (id: string) => id === String(ownerId), claim: () => false, any: () => true } }), ...rest, ...(again ? { dir: again.dir } : {}), ...(credentials === undefined ? { settings: { token: TOKEN, api: s.api } } : {}) });
   benches.push(b);
   if (Array.isArray(from)) for (const { type, v: _v, id: _id, ts: _ts, gen: _gen, ...event } of from as any[]) appendEvent(b.journal, 'g', { type, ...event });
   mkdirSync(join(b.workspace, '.teneral'), { recursive: true });

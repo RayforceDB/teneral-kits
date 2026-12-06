@@ -1,6 +1,6 @@
 {
   "name": "codex",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "api": 2,
   "description": "A coding worker of another maker to set on a task: OpenAI's Codex, run on the owner's own plan there.",
   "keywords": [
@@ -13,9 +13,6 @@
     "second opinion"
   ],
   "entry": "index.ts",
-  "needs": [
-    "the owner signs it in: ./one setup codex"
-  ],
   "fetch": {
     "program": {
       "x64": {

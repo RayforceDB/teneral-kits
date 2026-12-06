@@ -952,8 +952,7 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
   const shared: Shared = { name: '', members: async () => null };
   const line = core.chat({
     title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams',
-    // TENERAL_ZULIP_AMBIENT=0: channel talk that does not address the agent never wakes it, and only accompanies the next message that does.
-    ambient: core.setting('TENERAL_ZULIP_AMBIENT') !== '0', ownName: () => shared.name, ...(o.now ? { now: o.now } : {}),
+    ownName: () => shared.name, ...(o.now ? { now: o.now } : {}),
     // Who is subscribed to a stream, as the service says, when the agent is first heard from there.
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
     service: zulipService,

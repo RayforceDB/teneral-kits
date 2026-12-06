@@ -29,11 +29,11 @@ export function slugOf(url: string): string | null {
  */
 export function githubWatches(core: Pick<Core, 'setting' | 'species'>): { repository: string; upstream?: Upstream; commitsOnly?: boolean }[] {
   const projects = new Map<string, string>();
-  for (const repository of watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: core.setting('TENERAL_GITHUB_REPOSITORIES'), TENERAL_GITHUB_REPOSITORY: core.setting('TENERAL_GITHUB_REPOSITORY') })) projects.set(repository.toLowerCase(), repository);
+  for (const repository of watchedRepositories(core.setting('repositories'))) projects.set(repository.toLowerCase(), repository);
   let upstream: Upstream | undefined;
   try {
     const species = core.species();
-    const slug = species === null ? null : core.setting('TENERAL_SPECIES_REPO') ?? slugOf(species.url);
+    const slug = species === null ? null : slugOf(species.url);
     if (species !== null && slug) upstream = { repository: githubRepository(slug), branch: species.branch };
   } catch { /* no species on GitHub; the repositories the owner named are still watched */ }
   const watches: { repository: string; upstream?: Upstream; commitsOnly?: boolean }[] = [];

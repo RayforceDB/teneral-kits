@@ -820,7 +820,7 @@ export function telegramAt(env: { core: Core; workspace: string }, o: { send?: t
   const line = core.chat({
     title: 'Telegram', kinds: { direct: 'private', mention: 'mention', channel: 'group', edit: 'edit' }, channels: 'groups',
     // The service sends a bot a group's ordinary talk only with privacy mode off.
-    ambient: core.setting('TENERAL_TELEGRAM_AMBIENT') !== '0', ownName: () => bot.name, ...(o.now ? { now: o.now } : {}),
+    ownName: () => bot.name, ...(o.now ? { now: o.now } : {}),
     // The Bot API does not say who is in a group: the agent learns of them as they speak.
     entered: (said: string) => (said !== '' && bot.all === false ? `${said} ${PRIVACY}` : said),
     service: telegramService,

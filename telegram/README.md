@@ -15,9 +15,8 @@ The owner connects a bot with `./one setup telegram`, at a terminal on their mac
 bot's token and asks Telegram which bot that is. How far the agent read and the
 questions it put are in its journal.
 
-- `TENERAL_TELEGRAM_OWNER_ID`: the owner's own numeric id on Telegram. The body reads it, not the
-  kit. Without it an account becomes the owner's by pairing (`/owner telegram` in their terminal).
-- `TENERAL_TELEGRAM_AMBIENT`: `0` when group talk that addresses nobody should not wake the agent.
+An account becomes the owner's by pairing (`/owner telegram` in their terminal). How the agent
+listens in a group is its own choice, group by group. Nothing is read from the environment.
 
 ## What a bot cannot do
 

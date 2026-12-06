@@ -1,6 +1,6 @@
 {
   "name": "agentmail",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "api": 2,
   "description": "Be told when a mail comes to the agent's inbox at AgentMail, the mail service for agents: from whom and about what, and nothing of what it says. Sends nothing and reads no message. Not a client for any other mailbox.",
   "keywords": [
@@ -11,9 +11,6 @@
     "notification"
   ],
   "entry": "index.ts",
-  "needs": [
-    "the owner gives the key of the agent's account there: ./one setup agentmail"
-  ],
   "setup": {
     "title": "AgentMail",
     "about": "The agent is told when a mail comes to its inbox at AgentMail: from whom and about what, and nothing of what it says.",

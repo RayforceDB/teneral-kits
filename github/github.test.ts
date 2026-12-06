@@ -455,14 +455,12 @@ test('a feed that did not change is asked for by its tag and answered with nothi
   expect(notices.map((n) => n.text.split('\n')[0])).toEqual(['GitHub commit ' + sha(2)]);
 });
 
-test('public repository watches are opt-in and the list takes precedence', async () => {
+test('repositories are watched only when the owner named them in the setup', async () => {
   const { watchedRepositories } = await import('./github');
-  expect(watchedRepositories({})).toEqual([]);
-  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: '' })).toEqual([]);
-  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: '', TENERAL_GITHUB_REPOSITORY: 'a/b' })).toEqual([]);
-  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: ' ' })).toEqual([]);
-  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORIES: 'a/b, c/d' })).toEqual(['a/b', 'c/d']);
-  expect(watchedRepositories({ TENERAL_GITHUB_REPOSITORY: 'a/b' })).toEqual(['a/b']);
+  expect(watchedRepositories(undefined)).toEqual([]);
+  expect(watchedRepositories(' ')).toEqual([]);
+  expect(watchedRepositories('a/b, c/d')).toEqual(['a/b', 'c/d']);
+  expect(watchedRepositories('a/b c/d')).toEqual(['a/b', 'c/d']);
 });
 
 test('startup watches the configured species branch independently of project activity', async () => {
@@ -470,7 +468,7 @@ test('startup watches the configured species branch independently of project act
   // What the body's core says of the species: where the agent's checkout says it is published. The owner's settings are the kit's own.
   const core = (settings: Record<string, string>, species: { url: string; branch: string } | null) => ({ setting: (name: string) => settings[name], species: () => species });
   {
-    const project = { TENERAL_GITHUB_REPOSITORIES: 'demo/project' };
+    const project = { repositories: 'demo/project' };
     expect(githubWatches(core({}, null))).toEqual([]);
     expect(githubWatches(core(project, null))).toEqual([{ repository: 'demo/project' }]);
     const origin = { url: 'https://github.com/demo/default.git', branch: 'main' };
@@ -478,7 +476,7 @@ test('startup watches the configured species branch independently of project act
     // A species published elsewhere than GitHub is not followed here.
     expect(githubWatches(core({}, { url: 'https://example.org/demo/default.git', branch: 'main' }))).toEqual([]);
     const vendor = { url: 'git@github.com:demo/species.git', branch: 'release/edge' };
-    const env = { TENERAL_GITHUB_REPOSITORIES: '' };
+    const env = { repositories: '' };
     const watches = githubWatches(core(env, vendor));
     expect(watches).toHaveLength(1);
     const f = fixture(); const notices: Stimulus[] = [];
@@ -491,7 +489,7 @@ test('startup watches the configured species branch independently of project act
     expect(notices).toHaveLength(1);
     expect(notices[0].text).toContain('normal mutate tool');
     expect(JSON.parse(notices[0].text.split('\n').at(-1)!)).toMatchObject({ repository: 'demo/species', upstream: 'release/edge', sha: sha(2) });
-    const mixed = githubWatches(core({ ...env, TENERAL_GITHUB_REPOSITORIES: 'demo/project,DEMO/Species,demo/project' }, vendor));
+    const mixed = githubWatches(core({ ...env, repositories: 'demo/project,DEMO/Species,demo/project' }, vendor));
     expect(mixed.map(w => w.repository)).toEqual(['demo/species', 'demo/project']);
     const feeds = fixture(); const activity: Stimulus[] = [];
     const workers = mixed.map(w => githubPoller({ ...w, events: () => [], send: feeds.send }, s => activity.push(s)));
@@ -585,8 +583,6 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
   const kit = await import('./index');
   const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf8'));
   const auth = mkdtempSync(join(tmpdir(), 'github-kit-auth-'));
-  const was = { repos: process.env.TENERAL_GITHUB_REPOSITORIES };
-  process.env.TENERAL_GITHUB_REPOSITORIES = 'demo/project';
   const realFetch = globalThis.fetch, realTimeout = globalThis.setTimeout;
   const f = fixture();
   const asked: string[] = [];
@@ -598,7 +594,7 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
   }) as unknown as typeof fetch;
   // The sensors wait before their first look, so that a start never hangs on GitHub; here they look at once.
   globalThis.setTimeout = ((fn: () => void, _ms?: number) => realTimeout(fn, 0)) as unknown as typeof setTimeout;
-  const b = bench('github', MANIFEST, { auth, settings: { token: 'ghp_test' }, species: { url: 'git@github.com:demo/species.git', branch: 'main' } });
+  const b = bench('github', MANIFEST, { auth, settings: { token: 'ghp_test', repositories: 'demo/project' }, species: { url: 'git@github.com:demo/species.git', branch: 'main' } });
   try {
     const made = kit.default({ core: b.core });
     // The owner's repository, the species' for its commits, the account, and the account's notifications.
@@ -617,7 +613,6 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
     expect(b.notes(GITHUB_CURSOR_KIND).map((c: GithubCursor) => c.repository).sort()).toEqual(['demo/project', 'demo/species']);
   } finally {
     globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout;
-    for (const [name, value] of [['TENERAL_GITHUB_REPOSITORIES', was.repos]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     b.dispose(); rmSync(b.dir, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true });
   }
 });

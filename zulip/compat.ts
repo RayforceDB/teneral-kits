@@ -18,13 +18,11 @@ export const drop = (): void => { for (const b of benches.splice(0)) { b.dispose
 type Emit = (s: { source: string; text: string; overheard?: string }) => void;
 
 function over(o: Record<string, any>, emit: Emit) {
-  if (o.ownerId === undefined) delete process.env.TENERAL_ZULIP_OWNER_ID; else process.env.TENERAL_ZULIP_OWNER_ID = String(o.ownerId);
-  process.env.TENERAL_ZULIP_AMBIENT = o.ambient === true ? '1' : '0';
   // One service of a name at a time, as in a body: the listener made before gives way.
   drop();
   const b = bench('zulip', MANIFEST, {
     owners: o.owners ?? { is: (id: string) => o.ownerId !== undefined && String(o.ownerId) === id, claim: () => false, any: () => true },
-    ...(o.who ? { who: o.who } : {}), ...(o.mode ? { mode: o.mode } : {}), ...(o.heard ? { heard: o.heard } : {}), ...(o.peer ? { peer: o.peer } : {}),
+    ...(o.who ? { who: o.who } : {}), ...(o.mode ? { mode: o.mode } : o.ambient === true ? {} : { mode: () => 'mentions' }), ...(o.heard ? { heard: o.heard } : {}), ...(o.peer ? { peer: o.peer } : {}),
     ...(o.entered ? { entered: o.entered } : {}), ...(o.keepImage ? { keepImage: async (bytes: Buffer) => o.keepImage(bytes) } : {}),
     emit,
     held: { events: o.events ?? (() => []), note: (kind: string, data: unknown) => { if (kind === kit.ZULIP_MESSAGE_CURSOR_KIND) o.reached?.(data); else if (kind === kit.ZULIP_QUEUE_CURSOR_KIND) o.checkpoint?.(data); } },

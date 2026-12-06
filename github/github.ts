@@ -74,14 +74,9 @@ export function githubRepository(value: string): string {
   return repository;
 }
 
-/**
- * Which public repositories are watched, from the owner's settings. `TENERAL_GITHUB_REPOSITORIES`
- * names them, separated by commas; set and empty, none is watched. `TENERAL_GITHUB_REPOSITORY` is
- * the older setting for one. With neither set, none is watched.
- */
-export function watchedRepositories(env: Record<string, string | undefined>): string[] {
-  const said = env.TENERAL_GITHUB_REPOSITORIES ?? env.TENERAL_GITHUB_REPOSITORY ?? '';
-  return said.split(',').map((name) => name.trim()).filter(Boolean);
+/** Which public repositories are watched: what the owner answered in the kit's setup, names separated by commas. Nothing answered, none is watched. */
+export function watchedRepositories(said: string | undefined): string[] {
+  return (said ?? '').split(/[\s,]+/).map((name) => name.trim()).filter(Boolean);
 }
 
 function object(value: unknown): Row {

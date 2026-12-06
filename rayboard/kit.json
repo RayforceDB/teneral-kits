@@ -1,6 +1,6 @@
 {
   "name": "rayboard",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "api": 2,
   "description": "Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",
   "keywords": [
@@ -14,15 +14,6 @@
     "service"
   ],
   "entry": "index.ts",
-  "settings": [
-    "TENERAL_RAYBOARD_CA_FILE",
-    "TENERAL_RAYBOARD_AMBIENT",
-    "TENERAL_RAYBOARD_START_MS"
-  ],
-  "owner": "TENERAL_RAYBOARD_OWNER_ID",
-  "needs": [
-    "the owner gives the board's address and the agent's token there: ./one setup rayboard"
-  ],
   "setup": {
     "title": "Rayboard",
     "about": "The agent takes part in a board through an account of its own there.",
@@ -40,9 +31,9 @@
         "mismatch": "That is not a board's token: it begins with rb_a_."
       },
       {
-        "ask": "TENERAL_RAYBOARD_OWNER_ID",
-        "label": "The id of your own account there, whose words the agent takes for yours",
-        "hint": "it begins with u_",
+        "ask": "ca_file",
+        "label": "A certificate authority of the board's own, as a PEM file on this machine",
+        "hint": "leave empty for a board with an ordinary certificate",
         "optional": true
       },
       {

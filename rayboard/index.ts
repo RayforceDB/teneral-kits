@@ -314,7 +314,7 @@ export function rayboardService(o: Reach, core: Core, line: () => Line) {
   };
 }
 
-const NOT_CONFIGURED = 'Rayboard is not configured, so nothing is heard from it and nothing can be said there: your owner sets it up with `./one setup rayboard` (the address of the board, your token there, and the id of their own account there); you have it from your next turn after that.';
+const NOT_CONFIGURED = 'Rayboard is not configured, so nothing is heard from it and nothing can be said there: your owner sets it up with `./one setup rayboard` (the address of the board and your token there); you have it from your next turn after that.';
 
 export default (env: { core: Core }) => {
   const core = env.core;
@@ -322,19 +322,17 @@ export default (env: { core: Core }) => {
   const address = core.setting('url');
   if (!address) return { prompt: NOT_CONFIGURED };
   const token = (): string | undefined => rayboardToken(core.setting('token'));
-  const caFile = core.setting('TENERAL_RAYBOARD_CA_FILE');
+  const caFile = core.setting('ca_file');
   const ca = caFile ? rayboardCa(caFile) : undefined;
   const url = rayboardUrl(address);
   let line: Line;
   const service = rayboardService({ url: () => url, token, ca: () => ca }, core, () => line);
   line = core.chat({
     title: 'Rayboard', kinds: { direct: 'dm', mention: 'mention', channel: 'message', edit: 'edit' }, channels: 'channels',
-    ambient: core.setting('TENERAL_RAYBOARD_AMBIENT') !== '0',
     service,
   });
-  const startMs = Number(core.setting('TENERAL_RAYBOARD_START_MS') ?? '');
   return {
-    sensors: [rayboard({ url, token, ...(ca === undefined ? {} : { ca }) }, line, Number.isFinite(startMs) && startMs >= 0 && core.setting('TENERAL_RAYBOARD_START_MS') ? startMs : 60_000)],
+    sensors: [rayboard({ url, token, ...(ca === undefined ? {} : { ca }) }, line, 60_000)],
     // The same answer as chat_reply gives, under the name an older generation's stimuli may still call it by.
     tools: [{
       spec: {

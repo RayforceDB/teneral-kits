@@ -21,9 +21,8 @@ The owner connects an account with `./one setup zulip`, at a terminal on their m
 the organization's address, the account's e-mail and its API key, and tries them. How far the agent read is in its
 journal.
 
-- `TENERAL_ZULIP_OWNER_ID`: the owner's own numeric user id there. The body reads it, not the kit.
-  Without it an account becomes the owner's by pairing (`/owner zulip` in their terminal).
-- `TENERAL_ZULIP_AMBIENT`: `0` when stream talk that addresses nobody should not wake the agent.
+An account becomes the owner's by pairing (`/owner zulip` in their terminal). How the agent
+listens in a stream is its own choice, stream by stream. Nothing is read from the environment.
 
 `zulip_reply` and `zulip_history` stay as tools, for the stimuli in a journal that still name them.
 

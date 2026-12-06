@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "api": 2,
   "description": "Be told what happens on GitHub, read only: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Primal: every agent has it.",
   "keywords": [
@@ -14,14 +14,6 @@
     "species"
   ],
   "entry": "index.ts",
-  "settings": [
-    "TENERAL_GITHUB_REPOSITORIES",
-    "TENERAL_GITHUB_REPOSITORY",
-    "TENERAL_SPECIES_REPO"
-  ],
-  "needs": [
-    "for its own account's notifications, the owner signs the agent in: ./one setup github"
-  ],
   "setup": {
     "title": "GitHub",
     "about": "With an account of its own on GitHub the agent pushes its branches, opens pull requests and answers reviews by itself, under its own name, and is told what GitHub notifies that account of.",
@@ -40,6 +32,12 @@
         "default": "no",
         "must": true,
         "refused": "Nothing was stored. Log in to GitHub as the agent's account in that browser, then run ./one setup github again."
+      },
+      {
+        "ask": "repositories",
+        "label": "Other repositories the agent is told of, as owner/name, separated by commas",
+        "hint": "their commits, issues, pull requests and comments; leave empty for none",
+        "optional": true
       }
     ]
   }

@@ -8,8 +8,7 @@ import { drop, zulipLive, zulipPoller, zulipReactionPoller } from './compat';
 type Stimulus = { source: string; text: string; overheard?: string; images?: string[] };
 type JournalEvent = any;
 const ZULIP_REACTION_SOURCE = 'agent:zulip-reaction';
-const kept = ['TENERAL_ZULIP_OWNER_ID', 'TENERAL_ZULIP_AMBIENT'].map((name) => [name, process.env[name]] as const);
-afterEach(() => { drop(); for (const [name, value] of kept) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
+afterEach(() => { drop(); });
 const credentials = () => ({ site: 'https://example.test', email: 'mica@test', api_key: 'fake' });
 test('Zulip DMs sorted, marked untrusted, deduplicated across restart and paginated forward', async () => {
   const notices: Stimulus[] = [];

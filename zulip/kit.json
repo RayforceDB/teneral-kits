@@ -1,6 +1,6 @@
 {
   "name": "zulip",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "api": 2,
   "description": "Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, fetch uploads. A chat service, used through the body's own chat tools.",
   "keywords": [
@@ -13,13 +13,6 @@
     "service"
   ],
   "entry": "index.ts",
-  "settings": [
-    "TENERAL_ZULIP_AMBIENT"
-  ],
-  "owner": "TENERAL_ZULIP_OWNER_ID",
-  "needs": [
-    "the owner connects an account: ./one setup zulip, at a terminal on their machine"
-  ],
   "setup": {
     "title": "Zulip",
     "about": "The agent takes part in your organization through an account of its own there: it hears what is said to it and may answer.",
