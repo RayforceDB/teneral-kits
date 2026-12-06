@@ -1,7 +1,7 @@
 {
   "name": "ripgrep",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "description": "Search text in files fast: the program `rg`. The body's `code grep` uses it in place of grep when it is there.",
   "keywords": [
     "search",

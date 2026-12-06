@@ -13,9 +13,8 @@ when talk is worth waking for and what is known of who spoke are the body's.
 
 The owner connects a bot with `./one setup telegram`, at a terminal on their machine: it asks for the
 bot's token and asks Telegram which bot that is. A bot connected before the kit had a setup of its
-own (`.teneral/telegram.json` in the agent's workspace) goes on working; an agent with such a bot and
-without this kit takes the kit at its start, with nobody asking, and goes on from where it was:
-how far it read and the questions it put are in its journal.
+own (`.teneral/telegram.json` in the agent's workspace) goes on working, and the
+agent goes on from where it was: how far it read and the questions it put are in its journal.
 
 - `TENERAL_TELEGRAM_OWNER_ID`: the owner's own numeric id on Telegram. The body reads it, not the
   kit. Without it an account becomes the owner's by pairing (`/owner telegram` in their terminal).

@@ -1,7 +1,7 @@
 {
   "name": "telegram",
-  "version": "1.1.0",
-  "api": 1,
+  "version": "1.2.0",
+  "api": 2,
   "description": "Take part in Telegram as a bot: hear direct messages and groups, answer where each was said, send files, put questions with buttons. A chat service, used through the body's own chat tools.",
   "keywords": [
     "telegram",
@@ -40,5 +40,6 @@
         "says": "Asking Telegram which bot that is"
       }
     ]
-  }
+  },
+  "prompt": "prompt.md"
 }

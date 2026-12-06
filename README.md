@@ -27,7 +27,7 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 {
   "name": "example",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "description": "One line: what it is for. This is what `kit list` shows and searches.",
   "keywords": ["words", "an", "agent", "would", "look", "for"],
   "entry": "index.ts",

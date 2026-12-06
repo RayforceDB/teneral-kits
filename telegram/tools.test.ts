@@ -297,7 +297,8 @@ test('there is no history and no list of places on Telegram, and the tools say s
   const t = telegramAt();
   await expect(chatHistory.run({ service: 'telegram', user: '7' }, t.ctx)).rejects.toThrow('telegram keeps no history that can be read back');
   await expect(chatPlaces.run({ service: 'telegram' }, t.ctx)).rejects.toThrow('telegram has no way to list its places');
-  expect(chatHistory.spec.description).toContain('Telegram keeps no history a bot can read');
+  // What is Telegram's alone is said by the kit, in its own lines of the prompt.
+  expect(await Bun.file(new URL('./prompt.md', import.meta.url)).text()).toContain('keeps no history a bot can read');
   expect(telegramService.history).toBeUndefined();
   expect(t.s.asked).toEqual([]);
 

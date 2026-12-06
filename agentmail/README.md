@@ -12,9 +12,9 @@ with one person is passed over, since Zulip already delivered the conversation i
 
 ## Setting it up
 
-The owner sets `AGENTMAIL_API_KEY` in `.env`, or in `.teneral/.env` of the agent's workspace
-(`TENERAL_MAIL_CONFIG_FILE` names another file). An agent with a key set and without this kit
-takes the kit at its start, with nobody asking. An agent that had mail when it was part of the body
+The owner gives the key with `./one setup agentmail`, which asks AgentMail whether it knows it. A key
+set before the kit had a setup of its own (`AGENTMAIL_API_KEY` in `.env`, or in `.teneral/.env` of
+the agent's workspace; `TENERAL_MAIL_CONFIG_FILE` names another file) goes on working. An agent that had mail when it was part of the body
 begins its look anew: it is told again of nothing that already lay in the mailbox.
 
 It serves every machine: it is a module and brings no program.

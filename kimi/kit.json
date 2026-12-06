@@ -1,7 +1,7 @@
 {
   "name": "kimi",
   "version": "1.2.0",
-  "api": 1,
+  "api": 2,
   "description": "A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there.",
   "keywords": [
     "worker",

@@ -20,8 +20,7 @@ loses nothing.
 The owner connects an account with `./one setup zulip`, at a terminal on their machine: it asks for
 the organization's address, the account's e-mail and its API key, and tries them. An account
 connected before the kit had a setup of its own (`.teneral/zulip.json` in the agent's workspace)
-goes on working; an agent with such an account and without this kit takes the kit at its start, with nobody asking, and goes on from where it was: how far it
-read is in its journal.
+goes on working, and the agent goes on from where it was: how far it read is in its journal.
 
 - `TENERAL_ZULIP_OWNER_ID`: the owner's own numeric user id there. The body reads it, not the kit.
   Without it an account becomes the owner's by pairing (`/owner zulip` in their terminal).

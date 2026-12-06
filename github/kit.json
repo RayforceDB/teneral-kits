@@ -1,7 +1,7 @@
 {
   "name": "github",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "description": "Be told what happens on GitHub, read only: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Primal: every agent has it.",
   "keywords": ["github", "repository", "commits", "issues", "pull requests", "reviews", "notifications", "species"],
   "entry": "index.ts",

@@ -20,7 +20,9 @@ The owner sets these in `.env`; the kit reads no others.
 - `TENERAL_RAYBOARD_CA_FILE`: a certificate authority in PEM, for a board with its own.
 - `TENERAL_RAYBOARD_AMBIENT`: `0` when channel talk that addresses nobody should not wake the agent.
 
-An agent whose owner had Rayboard set up before it was a kit takes this kit at its start, with
-nobody asking, and goes on from where it was: what was delivered is read from the journal.
+The owner sets it up with `./one setup rayboard`: the board's address, the agent's token there, and
+the id of their own account. A board configured before the kit had a setup of its own (the settings
+above) goes on working, and the agent goes on from where it was: what was delivered is read from
+the journal.
 
 It serves every machine: it is a module and brings no program.

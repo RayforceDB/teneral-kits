@@ -1,7 +1,7 @@
 {
   "name": "rayfall",
   "version": "1.0.0",
-  "api": 1,
+  "api": 2,
   "description": "Read Rayfall code (`.rfl`, the language of RayforceDB) by its syntax: the grammar the body's `code` needs for it. Needs the `ast-grep` kit too.",
   "keywords": [
     "rayfall",
