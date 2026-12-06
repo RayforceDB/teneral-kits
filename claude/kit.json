@@ -1,6 +1,6 @@
 {
   "name": "claude",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",
   "keywords": [
@@ -12,6 +12,10 @@
     "anthropic",
     "delegate",
     "second opinion"
+  ],
+  "entry": "index.ts",
+  "settings": [
+    "TENERAL_AUTH"
   ],
   "needs": [
     "the owner signs it in: ./one setup agents"

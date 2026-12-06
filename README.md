@@ -85,6 +85,12 @@ species: a kit and the species are changed together.
 
 - `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
 - `core.id`: the agent's id, for what must be unique to it.
+- `core.worker(spec)`: brings a kind of worker, a program somebody else makes, under the kit's own
+  name: `ready()` says whether one can be started, `turn(spec)` runs one turn, `tiers` says what
+  `light`, `standard` and `heavy` are for it, and `quota()` what was last learned of its plan, for
+  a kind that can ask. What it returns is what the body does for every such program: finding it
+  (`program`), running it with what it prints read a line at a time (`runLines`), and the worker's
+  own journal (`promptOf`, `scribe`), with `endedFromHere` and `saysLimit`.
 - `core.line()`: a plain line into the agent, for a kit that tells of something and brings no chat
   service: `emit(text)` tells under the kit's own source, `agent:<kit>`, as nobody's word, and
   `delivered()` is what it told before. A kit has this or a chat service, not both.

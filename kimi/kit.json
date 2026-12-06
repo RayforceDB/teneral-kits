@@ -1,6 +1,6 @@
 {
   "name": "kimi",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "description": "A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there.",
   "keywords": [
@@ -11,6 +11,10 @@
     "moonshot",
     "delegate",
     "second opinion"
+  ],
+  "entry": "index.ts",
+  "settings": [
+    "TENERAL_AUTH"
   ],
   "bin": "bin",
   "needs": [
