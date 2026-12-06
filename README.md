@@ -16,7 +16,7 @@ Taking a kit is no mutation and runs no gate. The kit is the agent's from its ne
 
 A few kits are **primal**: every agent has them, and none drops them. The species names them in
 teneral's `species/primal.json`, with the commit of this repository they are taken at; a body
-takes what it lacks of them at its start. `code` is the first. A newer version of a primal kit
+takes what it lacks of them at its start. `code` and `github` are the first two. A newer version of a primal kit
 reaches agents when the species moves its pin.
 
 ## What a kit is
@@ -90,6 +90,8 @@ species: a kit and the species are changed together.
 
 - `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
 - `core.id`: the agent's id, for what must be unique to it.
+- `core.species()`: where the species the agent comes of is published, as its own checkout names
+  it: the address of the remote and the branch there, or null.
 - `core.worker(spec)`: brings a kind of worker, a program somebody else makes, under the kit's own
   name: `ready()` says whether one can be started, `turn(spec)` runs one turn, `tiers` says what
   `light`, `standard` and `heavy` are for it, and `quota()` what was last learned of its plan, for
