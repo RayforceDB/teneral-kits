@@ -1,0 +1,11 @@
+{
+  "name": "telegram",
+  "version": "1.0.0",
+  "api": 3,
+  "description": "Take part in Telegram as a bot: hear direct messages and groups, answer where each was said, send files, put questions with buttons. A chat service, used through the body's own chat tools.",
+  "keywords": ["telegram", "bot", "chat", "messenger", "group", "messages", "service"],
+  "entry": "index.ts",
+  "settings": ["TENERAL_TELEGRAM_CREDENTIALS_FILE", "TENERAL_TELEGRAM_AMBIENT"],
+  "owner": "TENERAL_TELEGRAM_OWNER_ID",
+  "needs": ["the owner connects a bot with ./one setup chat, at a terminal on their machine"]
+}
