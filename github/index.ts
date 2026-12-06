@@ -13,7 +13,7 @@ import {
 /** The parts of the body's core this kit uses. */
 export interface Core {
   setting: (name: string) => string | undefined;
-  line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
   species: () => { url: string; branch: string } | null;
 }
@@ -48,7 +48,7 @@ export function githubWatches(core: Pick<Core, 'setting' | 'species'>): { reposi
 export default (env: { core: Core }): { sensors: Sensor[] } => {
   const { core } = env;
   const line = core.line();
-  const emit = (s: { text: string }): void => { line.emit(s.text); };
+  const emit = (s: { text: string; about?: string }): void => { line.emit(s.text, s.about === undefined ? undefined : { about: s.about }); };
   /** What a sensor reads to know where it was: the kit's notes of one kind, and what it told. */
   const read = (kind: string) => (): JournalEvent[] => [
     ...core.notes(kind).all().map((data) => ({ type: 'note', kind, data, text: '' })),

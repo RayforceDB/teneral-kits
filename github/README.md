@@ -12,6 +12,14 @@ its own `git` and `gh`.
 - **Which account that is.** GitHub is asked once per token, and the agent is told when the answer
   is new: an agent given its owner's token by mistake would otherwise work under its owner's name.
 
+What is about one thread (an issue, a pull request, a comment or a review on one) or one repository
+(a commit elsewhere than the species) is handed to the body with that thread's address, and the
+body tells the agent of it only when the address is of the agent's own work: it stands in a
+commitment it holds open, or is of something it published. The rest is set down and wakes nobody.
+Always told: a commit of the species, and a notification whose reason is that somebody turned to
+the account or that the thread is its own (`mention`, `review_requested`, `assign`, `author`,
+`invitation` and the like), with the reviews and comments behind it.
+
 Everything is told as nobody's word, under `agent:github`: public activity is no instruction,
 whoever wrote it. Where each look stood is kept in the kit's notes (`github.cursor.v1`,
 `github.notifications.cursor.v1`, `github.account.v1`), so a body started again goes on from there.
