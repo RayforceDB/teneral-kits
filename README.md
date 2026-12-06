@@ -14,6 +14,11 @@ An agent finds and takes a kit by itself, with its `kit` tool:
 
 Taking a kit is no mutation and runs no gate. The kit is the agent's from its next request.
 
+A few kits are **primal**: every agent has them, and none drops them. The species names them in
+teneral's `species/primal.json`, with the commit of this repository they are taken at; a body
+takes what it lacks of them at its start. `code` is the first. A newer version of a primal kit
+reaches agents when the species moves its pin.
+
 ## What a kit is
 
 One directory at the top of this repository, named as the kit, with a `kit.json`:

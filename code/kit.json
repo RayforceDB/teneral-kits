@@ -1,0 +1,9 @@
+{
+  "name": "code",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Read a codebase without reading files whole: the command `code`, which says what a file defines, gives the body of one symbol, where a name is defined and used, code of a given shape, and what a compiler says. Primal: every agent has it, and reads its own code with it.",
+  "keywords": ["code", "read code", "outline", "symbol", "definition", "references", "search", "diagnostics", "codebase"],
+  "bin": "bin",
+  "prompt": "prompt.md"
+}
