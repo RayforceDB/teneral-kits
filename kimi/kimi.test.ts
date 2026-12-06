@@ -134,7 +134,7 @@ test('what broke off before the program named its session is no answer; a stop a
 
 test('Kimi Code is ready only when its program is there and the owner signed it in', () => {
   const out = stage('ok', { signedIn: false });
-  expect(out.driver.ready()).toEqual({ ok: false, why: 'Kimi Code is not signed in: your owner signs it in with ./one setup agents' });
+  expect(out.driver.ready()).toEqual({ ok: false, why: 'Kimi Code is not signed in: your owner signs it in with ./one setup kimi' });
   expect(kimiDriver({ gen: 'g1', program: ['/nowhere/kimi'], home: out.home }).ready().ok).toBe(false);
 });
 

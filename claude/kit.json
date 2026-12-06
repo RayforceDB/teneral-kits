@@ -1,6 +1,6 @@
 {
   "name": "claude",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 1,
   "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",
   "keywords": [
@@ -18,7 +18,7 @@
     "TENERAL_AUTH"
   ],
   "needs": [
-    "the owner signs it in: ./one setup agents"
+    "the owner signs it in: ./one setup claude"
   ],
   "fetch": {
     "program": {
@@ -29,5 +29,25 @@
         "path": ""
       }
     }
+  },
+  "setup": {
+    "title": "Claude Code",
+    "about": "A coding agent somebody else makes, which your agent may set on a task as it does a subagent of its own. It runs on a plan you sign it in to here, not on the plan your agent thinks on.",
+    "steps": [
+      {
+        "run": [
+          "claude",
+          "auth",
+          "login"
+        ],
+        "label": "Sign Claude Code in",
+        "how": "It shows an address. Open it in a browser where you are logged in to the account it is to use, and paste the code that page gives you here.",
+        "env": {
+          "CLAUDE_CONFIG_DIR": "{profile}"
+        },
+        "types": true,
+        "proof": ".credentials.json"
+      }
+    ]
   }
 }

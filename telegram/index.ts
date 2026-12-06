@@ -512,7 +512,7 @@ const WAIT_MAX_S = 15;
 
 function credentials(): TelegramCredentials {
   const c = K.credentials();
-  if (!c) throw new Error('Telegram is not configured: your owner connects it with ./one setup chat, at a terminal on their machine');
+  if (!c) throw new Error('Telegram is not configured: your owner connects it with ./one setup telegram, at a terminal on their machine');
   return c;
 }
 
@@ -815,7 +815,11 @@ export const telegramService = {
 export function telegramAt(env: { core: Core; workspace: string }, o: { send?: typeof fetch; waitSeconds?: number; now?: () => number } = {}) {
   const core = env.core;
   const path = core.setting('TENERAL_TELEGRAM_CREDENTIALS_FILE') || join(env.workspace, '.teneral', 'telegram.json');
-  const credentials = (): TelegramCredentials | undefined => telegramCredentials(path);
+  // What the owner answered at `./one setup telegram`; or the file a bot was connected with before a kit had a setup of its own.
+  const credentials = (): TelegramCredentials | undefined => {
+    const token = core.setting('token');
+    return token && TOKEN.test(token) ? { token, api: 'https://api.telegram.org' } : telegramCredentials(path);
+  };
   if (core.imageMaxBytes > 0) imageMax = core.imageMaxBytes;
   const bot: Bot = { name: '', all: undefined };
   const line = core.chat({

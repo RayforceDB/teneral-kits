@@ -1,6 +1,6 @@
 {
   "name": "kimi",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 1,
   "description": "A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there.",
   "keywords": [
@@ -18,7 +18,7 @@
   ],
   "bin": "bin",
   "needs": [
-    "the owner signs it in: ./one setup agents"
+    "the owner signs it in: ./one setup kimi"
   ],
   "fetch": {
     "program": {
@@ -26,5 +26,24 @@
       "sha256": "7e33abab6740bd0eeea9acc04fc050925be0406173683017f41332c1b5a0f10a",
       "dir": "package"
     }
+  },
+  "setup": {
+    "title": "Kimi Code",
+    "about": "A coding agent somebody else makes, which your agent may set on a task as it does a subagent of its own. It runs on a plan you sign it in to here, not on the plan your agent thinks on.",
+    "steps": [
+      {
+        "run": [
+          "kimi",
+          "login"
+        ],
+        "label": "Sign Kimi Code in",
+        "how": "It shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and enter the code there. It may first ask which region the account is of.",
+        "env": {
+          "KIMI_CODE_HOME": "{profile}"
+        },
+        "types": true,
+        "proof": "credentials/"
+      }
+    ]
   }
 }

@@ -64,9 +64,10 @@ export function rayboardCa(path: string | undefined): string | undefined {
   if (!pem.includes('-----BEGIN CERTIFICATE-----') || !pem.includes('-----END CERTIFICATE-----')) throw new Error('Rayboard CA must be PEM');
   return pem;
 }
+const TOKEN = /^rb_a_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/;
 export function rayboardToken(path: string | undefined): string | undefined {
   if (!path) return;
-  try { const token = readFileSync(path, 'utf8').trim(); return /^rb_a_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined; } catch { return; }
+  try { const token = readFileSync(path, 'utf8').trim(); return TOKEN.test(token) ? token : undefined; } catch { return; }
 }
 /** Whether a host is this machine or lies in a private network: a loopback, private or link-local address, or a name no public resolver answers for. */
 function nearby(host: string): boolean {
@@ -312,13 +313,14 @@ export function rayboardService(o: Reach, core: Core, line: () => Line) {
   };
 }
 
-const NOT_CONFIGURED = 'Rayboard is not configured, so nothing is heard from it and nothing can be said there: your owner sets TENERAL_RAYBOARD_URL and TENERAL_RAYBOARD_TOKEN_FILE in `.env` (and TENERAL_RAYBOARD_OWNER_ID for their own account there), and starts you again.';
+const NOT_CONFIGURED = 'Rayboard is not configured, so nothing is heard from it and nothing can be said there: your owner sets it up with `./one setup rayboard` (the address of the board, your token there, and the id of their own account there); you have it from your next turn after that.';
 
 export default (env: { core: Core }) => {
   const core = env.core;
-  const address = core.setting('TENERAL_RAYBOARD_URL');
+  // What the owner answered at `./one setup rayboard`; or the settings a board was configured with before a kit had a setup of its own.
+  const address = core.setting('url') || core.setting('TENERAL_RAYBOARD_URL');
   if (!address) return { prompt: NOT_CONFIGURED };
-  const token = (): string | undefined => rayboardToken(core.setting('TENERAL_RAYBOARD_TOKEN_FILE'));
+  const token = (): string | undefined => { const own = core.setting('token')?.trim(); return own && TOKEN.test(own) ? own : rayboardToken(core.setting('TENERAL_RAYBOARD_TOKEN_FILE')); };
   const caFile = core.setting('TENERAL_RAYBOARD_CA_FILE');
   const ca = caFile ? rayboardCa(caFile) : undefined;
   const url = rayboardUrl(address);

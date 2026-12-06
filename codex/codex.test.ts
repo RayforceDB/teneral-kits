@@ -152,7 +152,7 @@ test('a worker that is stopped ends for the keeper\'s reason, and one that print
 
 test('Codex is ready only when its program is there and the owner signed it in; a reader is not its kind', async () => {
   const out = stage('ok', { signedIn: false });
-  expect(out.driver.ready()).toEqual({ ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup agents' });
+  expect(out.driver.ready()).toEqual({ ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup codex' });
   const none = codexDriver({ gen: 'g1', program: ['/nowhere/codex'], home: out.home });
   expect(none.ready()).toEqual({ ok: false, why: 'Codex is not installed: its program comes with the kit `codex`. Take it (`kit` with `take`, name `codex`) and start the worker again' });
   const s = stage('ok');

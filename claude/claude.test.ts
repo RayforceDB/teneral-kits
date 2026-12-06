@@ -147,6 +147,6 @@ test('a worker that is stopped ends for the keeper\'s reason, and one that print
 
 test('Claude Code is ready only when its program is there and the owner signed it in', () => {
   const out = stage('ok', { signedIn: false });
-  expect(out.driver.ready()).toEqual({ ok: false, why: 'Claude Code is not signed in: your owner signs it in with ./one setup agents' });
+  expect(out.driver.ready()).toEqual({ ok: false, why: 'Claude Code is not signed in: your owner signs it in with ./one setup claude' });
   expect(claudeDriver({ gen: 'g1', program: ['/nowhere/claude'], home: out.home }).ready()).toEqual({ ok: false, why: 'Claude Code is not installed: its program comes with the kit `claude`. Take it (`kit` with `take`, name `claude`) and start the worker again' });
 });

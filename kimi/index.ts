@@ -44,6 +44,7 @@ type Ready = { ok: true } | { ok: false; why: string };
 /** The parts of the body's core this kit uses. */
 export interface Core {
   setting: (name: string) => string | undefined;
+  profile: () => string | null;
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
   worker: (spec: { ready: () => Ready; turn: (spec: TurnSpec) => Promise<TurnEnd>; quota?: () => { key: string; status: string; observed: number; expires: number } | null; tiers?: Record<string, { model?: string; effort?: string }> }) => {
     program: (name: string) => string | null;
@@ -159,7 +160,7 @@ export function kimiWorker(core: Core, o: KimiOptions): void {
     },
     ready() {
       if (!existsSync(programNow()[0]!)) return { ok: false, why: 'Kimi Code is not installed: its program comes with the kit `kimi`. Take it (`kit` with `take`, name `kimi`) and start the worker again' };
-      if (!kimiSignedIn(o.home)) return { ok: false, why: 'Kimi Code is not signed in: your owner signs it in with ./one setup agents' };
+      if (!kimiSignedIn(o.home)) return { ok: false, why: 'Kimi Code is not signed in: your owner signs it in with ./one setup kimi' };
       if (held()) return { ok: false, why: checking ? "Checking Kimi Code quota status." : `Kimi Code was held by a limit of its plan; try again after ${new Date(heldUntil).toISOString().slice(11, 16)} UTC` };
       return { ok: true };
     },
@@ -261,9 +262,11 @@ export function kimiUsageCheck(runLines: ReturnType<Core['worker']>['runLines'],
   };
 }
 
-// The profile lies with the owner's sign-ins, where `./one setup agents` put it.
 export default (env: { core: Core }) => {
+  // Where `./one setup kimi` signs it in: the kit's own directory. One signed in before a kit had a setup of its own lies with the owner's other sign-ins, and is used where it is.
   const auth = env.core.setting('TENERAL_AUTH');
-  kimiWorker(env.core, { home: auth ? join(auth, 'agents', 'kimi') : '/no/sign-in' });
+  const own = env.core.profile(), before = auth ? join(auth, 'agents', 'kimi') : null;
+  const signedIn = (dir: string | null): dir is string => dir !== null && kimiSignedIn(dir);
+  kimiWorker(env.core, { home: signedIn(own) ? own : signedIn(before) ? before : own ?? '/no/sign-in' });
   return {};
 };

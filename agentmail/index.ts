@@ -162,5 +162,5 @@ export function mail(options: Options): () => () => void {
 
 // Without a key it asks nobody anything.
 export default (env: { core: Core; workspace: string }) => ({
-  sensors: [mail({ core: env.core, key: () => mailKey({ AGENTMAIL_API_KEY: env.core.setting('AGENTMAIL_API_KEY') }, env.core.setting('TENERAL_MAIL_CONFIG_FILE') || join(env.workspace, '.teneral', '.env')) })],
+  sensors: [mail({ core: env.core, key: () => env.core.setting('api_key')?.trim() || mailKey({ AGENTMAIL_API_KEY: env.core.setting('AGENTMAIL_API_KEY') }, env.core.setting('TENERAL_MAIL_CONFIG_FILE') || join(env.workspace, '.teneral', '.env')) })],
 });

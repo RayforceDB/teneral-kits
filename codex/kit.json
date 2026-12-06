@@ -1,6 +1,6 @@
 {
   "name": "codex",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 1,
   "description": "A coding worker of another maker to set on a task: OpenAI's Codex, run on the owner's own plan there.",
   "keywords": [
@@ -17,7 +17,7 @@
     "TENERAL_AUTH"
   ],
   "needs": [
-    "the owner signs it in: ./one setup agents"
+    "the owner signs it in: ./one setup codex"
   ],
   "fetch": {
     "program": {
@@ -28,5 +28,24 @@
         "path": "vendor/x86_64-unknown-linux-musl/bin"
       }
     }
+  },
+  "setup": {
+    "title": "Codex",
+    "about": "A coding agent somebody else makes, which your agent may set on a task as it does a subagent of its own. It runs on a plan you sign it in to here, not on the plan your agent thinks on.",
+    "steps": [
+      {
+        "run": [
+          "codex",
+          "login",
+          "--device-auth"
+        ],
+        "label": "Sign Codex in",
+        "how": "It shows an address and a one-time code. Open the address in a browser where you are logged in to the account it is to use, and type the code there.",
+        "env": {
+          "CODEX_HOME": "{profile}"
+        },
+        "proof": "auth.json"
+      }
+    ]
   }
 }

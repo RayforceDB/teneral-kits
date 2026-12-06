@@ -40,6 +40,7 @@ type Ready = { ok: true } | { ok: false; why: string };
 /** The parts of the body's core this kit uses. */
 export interface Core {
   setting: (name: string) => string | undefined;
+  profile: () => string | null;
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
   worker: (spec: { ready: () => Ready; turn: (spec: TurnSpec) => Promise<TurnEnd>; quota?: () => { key: string; status: string; observed: number; expires: number } | null; tiers?: Record<string, { model?: string; effort?: string }> }) => {
     program: (name: string) => string | null;
@@ -74,7 +75,7 @@ export function codexWorker(core: Core, o: CodexOptions): void {
     tiers: {"light": {"effort": "low"}, "standard": {"effort": "medium"}, "heavy": {"effort": "high"}},
     ready() {
       if (!existsSync(programNow()[0]!)) return { ok: false, why: 'Codex is not installed: its program comes with the kit `codex`. Take it (`kit` with `take`, name `codex`) and start the worker again' };
-      if (!existsSync(join(o.home, 'auth.json'))) return { ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup agents' };
+      if (!existsSync(join(o.home, 'auth.json'))) return { ok: false, why: 'Codex is not signed in: your owner signs it in with ./one setup codex' };
       if (now() < heldUntil) return { ok: false, why: `Codex was held by a limit of its plan; try again after ${new Date(heldUntil).toISOString().slice(11, 16)} UTC` };
       return { ok: true };
     },
@@ -133,9 +134,11 @@ export function codexWorker(core: Core, o: CodexOptions): void {
   });
 }
 
-// The profile lies with the owner's sign-ins, where `./one setup agents` put it.
 export default (env: { core: Core }) => {
+  // Where `./one setup codex` signs it in: the kit's own directory. One signed in before a kit had a setup of its own lies with the owner's other sign-ins, and is used where it is.
   const auth = env.core.setting('TENERAL_AUTH');
-  codexWorker(env.core, { home: auth ? join(auth, 'agents', 'codex') : '/no/sign-in' });
+  const own = env.core.profile(), before = auth ? join(auth, 'agents', 'codex') : null;
+  const signedIn = (dir: string | null): dir is string => dir !== null && existsSync(join(dir, 'auth.json'));
+  codexWorker(env.core, { home: signedIn(own) ? own : signedIn(before) ? before : own ?? '/no/sign-in' });
   return {};
 };

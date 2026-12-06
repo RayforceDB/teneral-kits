@@ -1,11 +1,44 @@
 {
   "name": "telegram",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1,
   "description": "Take part in Telegram as a bot: hear direct messages and groups, answer where each was said, send files, put questions with buttons. A chat service, used through the body's own chat tools.",
-  "keywords": ["telegram", "bot", "chat", "messenger", "group", "messages", "service"],
+  "keywords": [
+    "telegram",
+    "bot",
+    "chat",
+    "messenger",
+    "group",
+    "messages",
+    "service"
+  ],
   "entry": "index.ts",
-  "settings": ["TENERAL_TELEGRAM_CREDENTIALS_FILE", "TENERAL_TELEGRAM_AMBIENT"],
+  "settings": [
+    "TENERAL_TELEGRAM_CREDENTIALS_FILE",
+    "TENERAL_TELEGRAM_AMBIENT"
+  ],
   "owner": "TENERAL_TELEGRAM_OWNER_ID",
-  "needs": ["the owner connects a bot with ./one setup chat, at a terminal on their machine"]
+  "needs": [
+    "the owner connects a bot: ./one setup telegram, at a terminal on their machine"
+  ],
+  "setup": {
+    "title": "Telegram",
+    "about": "The agent takes part as a bot, which you make for it. Everything said to a bot passes through Telegram readable to Telegram.",
+    "module": "setup.ts",
+    "steps": [
+      {
+        "note": "In Telegram, open a conversation with @BotFather, send /newbot and answer its two questions. It answers with the bot's token, a line like 123456789:AA... Whoever holds it is the bot."
+      },
+      {
+        "secret": "token",
+        "label": "The bot's token",
+        "pattern": "^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}$",
+        "mismatch": "That is not a token: it is digits, a colon, and thirty-five or so letters and digits."
+      },
+      {
+        "check": "bot",
+        "says": "Asking Telegram which bot that is"
+      }
+    ]
+  }
 }

@@ -74,6 +74,19 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   is told where each lies: its module in `env.fetched.<name>`, its programs in the variable
   `TENERAL_KIT_<KIT>_<NAME>`.
 
+- `setup`, optional: what the kit asks of the owner, asked by `./one setup <kit>` the same way for
+  every kit: `title`, `about`, and `steps`, each one of
+  `{"note": "..."}`, `{"ask": "site", "label": "..."}`, `{"secret": "api_key", "label": "..."}`,
+  `{"choice": "mode", "label": "...", "options": [{"value": "a", "label": "..."}]}`,
+  `{"confirm": "groups", "label": "..."}`, `{"run": ["codex", "login"], "label": "..."}` (a program
+  the kit brings, at the owner's terminal) and `{"check": "account", "says": "..."}`. A question may
+  carry `hint`, `default`, `optional`, and `pattern` with `mismatch`; a `run` may carry `env`
+  (`{profile}` is the kit's own directory for a sign-in), `types`, `how` and `proof` (a path under
+  the profile that is there once it worked). A check is `checks.<name>` of the file `module` names:
+  it is called with what was answered and `{ fetch }`, and answers
+  `{ ok: true, values?, said?, left? }` or `{ ok: false, why, stop? }`; after a refusal the
+  questions since the last check are asked again. It says nothing of a secret back. What was
+  answered is kept for this kit alone, and read with `core.setting(<name>)`.
 - `needs`, optional: what the kit cannot work without and only the owner can give (an account, a
   key, a sign-in), each in a few words. `kit list` shows it, so the agent asks its owner once, for
   that, when it takes the kit.
@@ -88,7 +101,10 @@ manifest's `api` is the kit api the kit was written for, and a body loads only a
 its own. While kits are being worked out there is one kit api, `1`, and the core changes with the
 species: a kit and the species are changed together.
 
-- `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
+- `core.setting(name)`: what the owner answered at the kit's setup under that name; or a setting of
+  the owner's environment, for the names in the manifest's `settings`.
+- `core.profile()`: the kit's own directory among the owner's sign-ins, where a `run` step of its
+  setup signed a program in; null where there is none.
 - `core.id`: the agent's id, for what must be unique to it.
 - `core.species()`: where the species the agent comes of is published, as its own checkout names
   it: the address of the remote and the branch there, or null.
