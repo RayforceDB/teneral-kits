@@ -85,6 +85,9 @@ species: a kit and the species are changed together.
 
 - `core.setting(name)`: a setting of the owner's, for the names in the manifest's `settings`.
 - `core.id`: the agent's id, for what must be unique to it.
+- `core.line()`: a plain line into the agent, for a kit that tells of something and brings no chat
+  service: `emit(text)` tells under the kit's own source, `agent:<kit>`, as nobody's word, and
+  `delivered()` is what it told before. A kit has this or a chat service, not both.
 - `core.chat(spec)`: brings a chat service, under the kit's own name, and returns the kit's line
   into the agent. The kit hands over every message in order (`line.take`), says when a batch is
   over (`line.paused`), hands over what is not talk (`line.notify`), and reads what it told the

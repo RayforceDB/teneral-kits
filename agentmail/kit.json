@@ -1,0 +1,10 @@
+{
+  "name": "agentmail",
+  "version": "1.0.0",
+  "api": 1,
+  "description": "Be told when a mail comes to the agent's inbox at AgentMail, the mail service for agents: from whom and about what, and nothing of what it says. Sends nothing and reads no message. Not a client for any other mailbox.",
+  "keywords": ["agentmail", "mail", "email", "inbox", "notification"],
+  "entry": "index.ts",
+  "settings": ["AGENTMAIL_API_KEY", "TENERAL_MAIL_CONFIG_FILE"],
+  "needs": ["the owner sets AGENTMAIL_API_KEY in .env, or in .teneral/.env of the agent's workspace"]
+}
