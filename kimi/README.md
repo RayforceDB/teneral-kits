@@ -9,8 +9,8 @@ A worker of another maker, which the agent sets on a task with its `subagent` to
 Beside the program the kit brings the kind of worker itself, through the body's core
 (`core.worker`): what a turn of Kimi Code is told, and what of the lines it prints is the worker's
 words, its commands, its cost and its end. The body runs the program and keeps the worker's
-journal, the same for every kind. Its profile (`KIMI_CODE_HOME`) lies with the owner's sign-ins, under
-`TENERAL_AUTH`.
+journal, the same for every kind. Its profile (`KIMI_CODE_HOME`) is the kit's own directory among the
+owner's sign-ins, where `./one setup kimi` signs it in.
 
 It has no tiers. When a turn is refused for a limit of the plan the kind is held for half an hour,
 and that is kept in the agent's journal (notes of the kind `kimi.hold.v1`), so that a restart does

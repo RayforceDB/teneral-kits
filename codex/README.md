@@ -11,8 +11,8 @@ Pinned for x86-64 alone: it was run there and nowhere else.
 Beside the program the kit brings the kind of worker itself, through the body's core
 (`core.worker`): what a turn of Codex is told, and what of the lines it prints is the worker's
 words, its commands, its cost and its end. The body runs the program and keeps the worker's
-journal, the same for every kind. Its profile (`CODEX_HOME`) lies with the owner's sign-ins, under
-`TENERAL_AUTH`.
+journal, the same for every kind. Its profile (`CODEX_HOME`) is the kit's own directory among the
+owner's sign-ins, where `./one setup codex` signs it in.
 
 The tiers are `-c model_reasoning_effort` low, medium and high; `body/agents.json` is the agent's to say them otherwise.
 

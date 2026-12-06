@@ -1,6 +1,6 @@
 {
   "name": "zulip",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 2,
   "description": "Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, fetch uploads. A chat service, used through the body's own chat tools.",
   "keywords": [
@@ -14,7 +14,6 @@
   ],
   "entry": "index.ts",
   "settings": [
-    "TENERAL_ZULIP_CREDENTIALS_FILE",
     "TENERAL_ZULIP_AMBIENT"
   ],
   "owner": "TENERAL_ZULIP_OWNER_ID",

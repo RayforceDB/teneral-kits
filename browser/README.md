@@ -43,8 +43,8 @@ sign-in itself, without its owner:
 
 prints a one-time code and waits. The agent types the code at `https://github.com/login/device` in
 the browser and approves. `gh auth token --hostname github.com`, with the same `GH_CONFIG_DIR`,
-then gives the token, which goes into `TENERAL_AUTH/github-token` (mode 600, the token and nothing
-else) straight from that command, never through a message or a line of the agent's. Then the
+then gives the token, which goes among the answers of the kit `github`
+(`TENERAL_AUTH/kits/github/settings.json`, mode 600, as `token` in it) straight from that command, never through a message or a line of the agent's. Then the
 scratch directory is deleted and `gh auth status` checked.
 
 ## What it needs from the owner

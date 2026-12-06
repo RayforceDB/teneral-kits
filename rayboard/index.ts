@@ -65,9 +65,10 @@ export function rayboardCa(path: string | undefined): string | undefined {
   return pem;
 }
 const TOKEN = /^rb_a_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$/;
-export function rayboardToken(path: string | undefined): string | undefined {
-  if (!path) return;
-  try { const token = readFileSync(path, 'utf8').trim(); return TOKEN.test(token) ? token : undefined; } catch { return; }
+/** The token as the owner gave it at the setup, when it is a board's token. */
+export function rayboardToken(given: string | undefined): string | undefined {
+  const token = given?.trim();
+  return token !== undefined && TOKEN.test(token) ? token : undefined;
 }
 /** Whether a host is this machine or lies in a private network: a loopback, private or link-local address, or a name no public resolver answers for. */
 function nearby(host: string): boolean {
@@ -317,10 +318,10 @@ const NOT_CONFIGURED = 'Rayboard is not configured, so nothing is heard from it 
 
 export default (env: { core: Core }) => {
   const core = env.core;
-  // What the owner answered at `./one setup rayboard`; or the settings a board was configured with before a kit had a setup of its own.
-  const address = core.setting('url') || core.setting('TENERAL_RAYBOARD_URL');
+  // What the owner answered at `./one setup rayboard`.
+  const address = core.setting('url');
   if (!address) return { prompt: NOT_CONFIGURED };
-  const token = (): string | undefined => { const own = core.setting('token')?.trim(); return own && TOKEN.test(own) ? own : rayboardToken(core.setting('TENERAL_RAYBOARD_TOKEN_FILE')); };
+  const token = (): string | undefined => rayboardToken(core.setting('token'));
   const caFile = core.setting('TENERAL_RAYBOARD_CA_FILE');
   const ca = caFile ? rayboardCa(caFile) : undefined;
   const url = rayboardUrl(address);

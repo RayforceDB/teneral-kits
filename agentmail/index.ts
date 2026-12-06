@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -11,15 +10,6 @@ interface Core {
   setting: (name: string) => string | undefined;
   line: () => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
-}
-
-/** Read only this setting; never return or log the configuration file itself. */
-export function mailKey(env: Record<string, string | undefined>, file: string): string | undefined {
-  if (env.AGENTMAIL_API_KEY?.trim()) return env.AGENTMAIL_API_KEY.trim();
-  try {
-    return readFileSync(file, 'utf8').split(/\r?\n/)
-      .find(line => line.startsWith('AGENTMAIL_API_KEY='))?.slice('AGENTMAIL_API_KEY='.length).trim() || undefined;
-  } catch { return undefined; }
 }
 
 const PREFIX = 'AgentMail notification ';
@@ -162,5 +152,5 @@ export function mail(options: Options): () => () => void {
 
 // Without a key it asks nobody anything.
 export default (env: { core: Core; workspace: string }) => ({
-  sensors: [mail({ core: env.core, key: () => env.core.setting('api_key')?.trim() || mailKey({ AGENTMAIL_API_KEY: env.core.setting('AGENTMAIL_API_KEY') }, env.core.setting('TENERAL_MAIL_CONFIG_FILE') || join(env.workspace, '.teneral', '.env')) })],
+  sensors: [mail({ core: env.core, key: () => env.core.setting('api_key')?.trim() || undefined })],
 });

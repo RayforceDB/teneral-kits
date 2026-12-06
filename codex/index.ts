@@ -135,10 +135,7 @@ export function codexWorker(core: Core, o: CodexOptions): void {
 }
 
 export default (env: { core: Core }) => {
-  // Where `./one setup codex` signs it in: the kit's own directory. One signed in before a kit had a setup of its own lies with the owner's other sign-ins, and is used where it is.
-  const auth = env.core.setting('TENERAL_AUTH');
-  const own = env.core.profile(), before = auth ? join(auth, 'agents', 'codex') : null;
-  const signedIn = (dir: string | null): dir is string => dir !== null && existsSync(join(dir, 'auth.json'));
-  codexWorker(env.core, { home: signedIn(own) ? own : signedIn(before) ? before : own ?? '/no/sign-in' });
+  // Where `./one setup codex` signs it in: the kit's own directory among the owner's sign-ins.
+  codexWorker(env.core, { home: env.core.profile() ?? '/no/sign-in' });
   return {};
 };

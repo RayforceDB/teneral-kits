@@ -40,10 +40,10 @@ let imageMax = 10 * 1024 * 1024;
 let K: { core: Core; line: Line; credentials: () => Credentials | undefined; send?: typeof fetch };
 
 interface Credentials { site: string; email: string; api_key: string }
-export function zulipCredentials(path: string): Credentials | undefined {
+/** What the owner answered at `./one setup zulip`, as it may be used: an address over https that holds no name or password. */
+export function zulipCredentials(d: { site?: string; email?: string; api_key?: string }): Credentials | undefined {
   try {
-    const d = JSON.parse(readFileSync(path, 'utf8'));
-    if (typeof d.email !== 'string' || typeof d.api_key !== 'string') return;
+    if (!d.email || !d.api_key || !d.site) return;
     const url = new URL(d.site);
     if (url.protocol !== 'https:' || url.username || url.password) return;
     return { site: url.origin, email: d.email, api_key: d.api_key };
@@ -946,12 +946,8 @@ export const zulipService = {
 /** The kit over one agent's core: the line into the body, and what its listeners are made of. */
 export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Options> = {}) {
   const core = env.core;
-  const path = core.setting('TENERAL_ZULIP_CREDENTIALS_FILE') || join(env.workspace, '.teneral', 'zulip.json');
-  // What the owner answered at `./one setup zulip`; or the file an account was connected with before a kit had a setup of its own.
-  const credentials = o.credentials ?? ((): Credentials | undefined => {
-    const site = core.setting('site'), email = core.setting('email'), api_key = core.setting('api_key');
-    return site && email && api_key ? { site, email, api_key } : zulipCredentials(path);
-  });
+  // What the owner answered at `./one setup zulip`.
+  const credentials = o.credentials ?? ((): Credentials | undefined => zulipCredentials({ site: core.setting('site'), email: core.setting('email'), api_key: core.setting('api_key') }));
   if (core.imageMaxBytes > 0) imageMax = core.imageMaxBytes;
   const shared: Shared = { name: '', members: async () => null };
   const line = core.chat({

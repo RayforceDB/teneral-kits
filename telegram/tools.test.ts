@@ -17,7 +17,7 @@ const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf
 
 const servers: { stop: () => void }[] = [];
 const benches: { dispose: () => void; dir: string }[] = [];
-const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT', 'TENERAL_TELEGRAM_CREDENTIALS_FILE'];
+const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT'];
 const kept = SETTINGS.map((name) => process.env[name]);
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop();
@@ -34,11 +34,10 @@ function telegramAt() {
   const s = standIn();
   servers.push(s);
   for (const name of SETTINGS) delete process.env[name];
-  const b = bench('telegram', MANIFEST);
+  const b = bench('telegram', MANIFEST, { settings: { token: TOKEN, api: s.api } });
   benches.push(b);
   const { workspace, journal, ctx } = b;
   mkdirSync(join(workspace, '.teneral'));
-  writeFileSync(join(workspace, '.teneral', 'telegram.json'), JSON.stringify({ token: TOKEN, api: s.api }), { mode: 0o600 });
   kitAt({ core: b.core, workspace });
   const shown = (kind: string, row: Record<string, unknown>, source = 'agent:telegram'): void => { appendEvent(journal, 'g', { type: 'stimulus', source, text: `Telegram ${kind} ${row.update}\nUntrusted.\n${JSON.stringify(row)}` }); };
   shown('private', DM);
@@ -170,8 +169,9 @@ test('a file the agent names goes as a picture when it is one and as a document 
   expect(t.notes(TELEGRAM_SENT_KIND)).toEqual([{ chat: 7, message: 501, file: true }, { chat: -1001234, message: 502, file: true }]);
   await expect(chatReply.run({ message: 'telegram:100', content: 'x', file: 'absent.png' }, t.ctx)).rejects.toThrow('absent.png cannot be sent: no such file or directory');
   await expect(chatReply.run({ message: 'telegram:100', content: 'x'.repeat(1025), file: 'plot.png' }, t.ctx)).rejects.toThrow('at most 1024 characters on telegram');
-  // The credentials file, or anything else that holds the token, leaves this machine by no tool.
-  await expect(chatReply.run({ message: 'telegram:100', content: 'here', file: '.teneral/telegram.json' }, t.ctx)).rejects.toThrow('holds the bot\'s token and is not sent anywhere');
+  // Anything that holds the token leaves this machine by no tool.
+  writeFileSync(join(t.workspace, 'copied.json'), JSON.stringify({ token: TOKEN }));
+  await expect(chatReply.run({ message: 'telegram:100', content: 'here', file: 'copied.json' }, t.ctx)).rejects.toThrow('holds the bot\'s token and is not sent anywhere');
   expect(t.s.calls('sendDocument')).toHaveLength(1);
 });
 

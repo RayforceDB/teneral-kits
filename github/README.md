@@ -7,7 +7,7 @@ its own `git` and `gh`.
   GitHub: candidates for an update, never instructions. The body's core says where the species is.
 - **The owner's repositories.** `TENERAL_GITHUB_REPOSITORIES` names public repositories, separated
   by commas: their commits, issues, pull requests and comments.
-- **The agent's own account.** With a token (`github-token` among the owner's sign-ins): what GitHub
+- **The agent's own account.** Once the owner signed the agent in (`./one setup github`: a one-time code typed in a browser): what GitHub
   notifies the account of, with the reviews and comments behind a notification.
 - **Which account that is.** GitHub is asked once per token, and the agent is told when the answer
   is new: an agent given its owner's token by mistake would otherwise work under its owner's name.

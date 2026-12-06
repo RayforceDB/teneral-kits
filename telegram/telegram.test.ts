@@ -23,7 +23,7 @@ type Seed = { type: string; [more: string]: unknown };
 
 const servers: { stop: () => void }[] = [];
 const benches: { dispose: () => void; dir: string }[] = [];
-const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT', 'TENERAL_TELEGRAM_CREDENTIALS_FILE'];
+const SETTINGS = ['TENERAL_TELEGRAM_OWNER_ID', 'TENERAL_TELEGRAM_AMBIENT'];
 const kept = SETTINGS.map((name) => process.env[name]);
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop();
@@ -44,14 +44,12 @@ function listener(s: ReturnType<typeof standIn>, more: More = {}, from: Seed[] |
   const { ambient, ownerId, credentials, now, ...rest } = more;
   process.env.TENERAL_TELEGRAM_AMBIENT = ambient === true ? '1' : '0';
   if (ownerId === undefined) delete process.env.TENERAL_TELEGRAM_OWNER_ID; else process.env.TENERAL_TELEGRAM_OWNER_ID = String(ownerId);
-  delete process.env.TENERAL_TELEGRAM_CREDENTIALS_FILE;
   const again = Array.isArray(from) ? undefined : from.b;
   again?.dispose();
-  const b = bench('telegram', MANIFEST, { ...rest, ...(again ? { dir: again.dir } : {}) });
+  const b = bench('telegram', MANIFEST, { ...rest, ...(again ? { dir: again.dir } : {}), ...(credentials === undefined ? { settings: { token: TOKEN, api: s.api } } : {}) });
   benches.push(b);
   if (Array.isArray(from)) for (const { type, v: _v, id: _id, ts: _ts, gen: _gen, ...event } of from as any[]) appendEvent(b.journal, 'g', { type, ...event });
   mkdirSync(join(b.workspace, '.teneral'), { recursive: true });
-  if (credentials === undefined) writeFileSync(join(b.workspace, '.teneral', 'telegram.json'), JSON.stringify({ token: TOKEN, api: s.api }), { mode: 0o600 });
   const p = telegramPoller(telegramAt({ core: b.core, workspace: b.workspace }, { waitSeconds: 0, ...(now ? { now } : {}) }).options);
   return { p, b, got: b.got as Stimulus[], logs: b.logs as string[], get events(): any[] { return b.events(); } };
 }
@@ -61,13 +59,13 @@ const first = (s: Stimulus): Record<string, any> => telegramLines(s.text)[0]!;
 
 test('the credentials file holds the token and, for a test, where the Bot API is; anywhere but this machine it is asked over https only', () => {
   const dir = mkdtempSync(join(tmpdir(), 'teneral-telegram-'));
-  const file = (data: unknown): string => { const path = join(dir, 'telegram.json'); writeFileSync(path, JSON.stringify(data)); return path; };
+  const file = <T>(data: T): T => data;
   expect(telegramCredentials(file({ token: TOKEN }))).toEqual({ token: TOKEN, api: 'https://api.telegram.org' });
   expect(telegramCredentials(file({ token: TOKEN, api: 'http://127.0.0.1:8081/' }))).toEqual({ token: TOKEN, api: 'http://127.0.0.1:8081' });
   expect(telegramCredentials(file({ token: TOKEN, api: 'http://example.test' }))).toBeUndefined();
   expect(telegramCredentials(file({ token: TOKEN, api: 'https://user:pass@example.test' }))).toBeUndefined();
   expect(telegramCredentials(file({ token: 'not a token' }))).toBeUndefined();
-  expect(telegramCredentials(join(dir, 'absent.json'))).toBeUndefined();
+  expect(telegramCredentials({})).toBeUndefined();
 });
 
 test('with no credentials nothing is asked of anyone', async () => {

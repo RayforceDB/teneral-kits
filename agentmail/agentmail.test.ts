@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { afterEach } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import * as kit from './index';
-import { duplicateZulipNotice, mailKey, MAIL_LOOKED_KIND } from './index';
+import { duplicateZulipNotice, MAIL_LOOKED_KIND } from './index';
 
 // The kit over the body's real core, from a checkout of the species (TENERAL_DIR, or ../teneral
 // beside this repository), with a journal the test holds. Each test answers the service itself:
@@ -29,17 +29,6 @@ function mailPoller(o: { key: () => string | undefined; events: () => JournalEve
 const response = (data: unknown) => new Response(JSON.stringify(data));
 /** A journal in which the mail was looked at long ago: whatever lies in the mailbox is new. */
 const LOOKED = [{ type: 'note', kind: MAIL_LOOKED_KIND, data: '2000-01-01T00:00:00.000Z' }] as JournalEvent[];
-
-test('credential selection and absent configuration', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'mail-'));
-  try {
-    const path = join(dir, '.env');
-    expect(mailKey({}, path)).toBeUndefined();
-    writeFileSync(path, 'OTHER=private\nAGENTMAIL_API_KEY=test-file\n');
-    expect(mailKey({}, path)).toBe('test-file');
-    expect(mailKey({ AGENTMAIL_API_KEY: 'test-env' }, path)).toBe('test-env');
-  } finally { rmSync(dir, { recursive: true }); }
-});
 
 test('metadata notification, pagination, durable deduplication, read-only requests', async () => {
   const notices: Stimulus[] = [];
@@ -183,9 +172,7 @@ test('a receipt of Zulip is told by the address it is from and by its being one 
   expect(duplicateZulipNotice({ from: '"Zulip <noreply@zulip.com>" <mallory@example.com>', subject: 'DMs with Ann Lee' })).toBe(false);
 });
 
-test('the kit, as an agent loads it, asks nobody anything without a key, and reads the key from the settings its manifest names', async () => {
-  const was = process.env.AGENTMAIL_API_KEY;
-  delete process.env.AGENTMAIL_API_KEY;
+test('the kit, as an agent loads it, asks nobody anything without a key, and reads the key its owner gave at its setup', async () => {
   const realFetch = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = (async (url: string, init?: RequestInit) => { asked.push(`${url} ${(init?.headers as Record<string, string>).Authorization}`); return response({ inboxes: [] }); }) as unknown as typeof fetch;
@@ -198,8 +185,7 @@ test('the kit, as an agent loads it, asks nobody anything without a key, and rea
     await Bun.sleep(20);
     expect(asked).toEqual([]);
     b.dispose();
-    process.env.AGENTMAIL_API_KEY = 'from-settings';
-    const c = bench('agentmail', MANIFEST);
+    const c = bench('agentmail', MANIFEST, { settings: { api_key: 'from-settings' } });
     benches.push(c);
     const stop = kit.default({ core: c.core, workspace: c.workspace }).sensors[0]!();
     await Bun.sleep(20);
@@ -208,5 +194,5 @@ test('the kit, as an agent loads it, asks nobody anything without a key, and rea
     // The first look: nothing told, and when it was is set down under the kit's own kind.
     expect(c.got).toEqual([]);
     expect(c.notes(MAIL_LOOKED_KIND)).toHaveLength(1);
-  } finally { globalThis.fetch = realFetch; if (was === undefined) delete process.env.AGENTMAIL_API_KEY; else process.env.AGENTMAIL_API_KEY = was; }
+  } finally { globalThis.fetch = realFetch; }
 });

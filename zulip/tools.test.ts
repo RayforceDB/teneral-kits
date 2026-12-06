@@ -31,24 +31,22 @@ test('replies preserve private recipients or stream topic, never guess destinati
 // --- Zulip behind the generic chat tools ---
 
 const realFetch = globalThis.fetch;
-const kept = { file: process.env.TENERAL_ZULIP_CREDENTIALS_FILE, owner: process.env.TENERAL_ZULIP_OWNER_ID };
+const kept = { owner: process.env.TENERAL_ZULIP_OWNER_ID };
 afterEach(() => {
   globalThis.fetch = realFetch;
   for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
-  for (const [key, value] of [['TENERAL_ZULIP_CREDENTIALS_FILE', kept.file], ['TENERAL_ZULIP_OWNER_ID', kept.owner]] as const) {
+  for (const [key, value] of [['TENERAL_ZULIP_OWNER_ID', kept.owner]] as const) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
 });
 
 /** An agent with the kit, Zulip configured, and a Zulip that answers from `answer` and keeps what it was asked. */
 function zulipAt(answer: (url: URL, method: string, body: URLSearchParams) => unknown) {
-  delete process.env.TENERAL_ZULIP_CREDENTIALS_FILE;
   delete process.env.TENERAL_ZULIP_OWNER_ID;
-  const b = bench('zulip', MANIFEST);
+  const b = bench('zulip', MANIFEST, { settings: { site: 'https://example.test', email: 'mica@test', api_key: 'fake' } });
   benches.push(b);
   const { workspace, journal } = b;
   mkdirSync(join(workspace, '.teneral'));
-  writeFileSync(join(workspace, '.teneral', 'zulip.json'), JSON.stringify({ site: 'https://example.test', email: 'mica@test', api_key: 'fake' }));
   kitAt({ core: b.core, workspace });
   const asked: { path: string; method: string; body: Record<string, string>; query: Record<string, string> }[] = [];
   globalThis.fetch = (async (input: URL, init: RequestInit = {}) => {

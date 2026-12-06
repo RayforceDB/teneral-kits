@@ -20,7 +20,6 @@ type Emit = (s: { source: string; text: string; overheard?: string }) => void;
 function over(o: Record<string, any>, emit: Emit) {
   if (o.ownerId === undefined) delete process.env.TENERAL_ZULIP_OWNER_ID; else process.env.TENERAL_ZULIP_OWNER_ID = String(o.ownerId);
   process.env.TENERAL_ZULIP_AMBIENT = o.ambient === true ? '1' : '0';
-  delete process.env.TENERAL_ZULIP_CREDENTIALS_FILE;
   // One service of a name at a time, as in a body: the listener made before gives way.
   drop();
   const b = bench('zulip', MANIFEST, {

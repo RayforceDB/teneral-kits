@@ -216,9 +216,7 @@ test('the kit brings the service under the settings its owner gave, and says so 
   expect(kit({ core: core() as never })).toEqual({ prompt: expect.stringContaining('Rayboard is not configured') } as never);
   const dir = mkdtempSync(join(tmpdir(), 'rayboard-kit-'));
   try {
-    const token = join(dir, 'token');
-    writeFileSync(token, `rb_a_abcdefgh_${'A'.repeat(43)}`);
-    const c = core({ TENERAL_RAYBOARD_URL: 'https://board.example', TENERAL_RAYBOARD_TOKEN_FILE: token, TENERAL_RAYBOARD_OWNER_ID: 'u_owner', TENERAL_RAYBOARD_AMBIENT: '0' });
+    const c = core({ url: 'https://board.example', token: `rb_a_abcdefgh_${'A'.repeat(43)}`, TENERAL_RAYBOARD_OWNER_ID: 'u_owner', TENERAL_RAYBOARD_AMBIENT: '0' });
     const made = kit({ core: c as never }) as { sensors: unknown[]; tools: { spec: { name: string }; run: (args: unknown, ctx: unknown) => Promise<string> }[] };
     expect(c.made.spec).toMatchObject({ title: 'Rayboard', channels: 'channels', ambient: false });
     // Whose account is the owner's is not the kit's: it neither reads that setting nor names anyone.

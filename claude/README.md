@@ -11,8 +11,8 @@ Pinned for x86-64 alone: it was run there and nowhere else.
 Beside the program the kit brings the kind of worker itself, through the body's core
 (`core.worker`): what a turn of Claude Code is told, and what of the lines it prints is the worker's
 words, its commands, its cost and its end. The body runs the program and keeps the worker's
-journal, the same for every kind. Its profile (`CLAUDE_CONFIG_DIR`) lies with the owner's sign-ins, under
-`TENERAL_AUTH`.
+journal, the same for every kind. Its profile (`CLAUDE_CONFIG_DIR`) is the kit's own directory among the
+owner's sign-ins, where `./one setup claude` signs it in.
 
 The tiers are the model `sonnet` at low effort for `light`, and medium and high effort for the other two; `body/agents.json` is the agent's to say them otherwise.
 

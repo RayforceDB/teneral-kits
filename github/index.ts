@@ -1,4 +1,3 @@
-import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubAccount, GITHUB_ACCOUNT_KIND } from './account';
 import {
@@ -55,9 +54,9 @@ export default (env: { core: Core }): { sensors: Sensor[] } => {
     ...core.notes(kind).all().map((data) => ({ type: 'note', kind, data, text: '' })),
     ...line.delivered().map((told) => ({ type: 'stimulus', source: GITHUB_SOURCE, text: told.text })),
   ];
-  const auth = core.setting('TENERAL_AUTH');
-  const token = (): string => { try { return auth ? readFileSync(join(auth, 'github-token'), 'utf8') : ''; } catch { return ''; } };
-  const hasToken = (): boolean => { try { return auth !== undefined && statSync(join(auth, 'github-token')).size > 0; } catch { return false; } };
+  // The agent's own account: what `./one setup github` signed it in to.
+  const token = (): string => core.setting('token')?.trim() ?? '';
+  const hasToken = (): boolean => token() !== '';
   const cursors = core.notes(GITHUB_CURSOR_KIND);
   const sensors: Sensor[] = githubWatches(core).map((watch) => () => github({
     ...watch,
@@ -70,7 +69,7 @@ export default (env: { core: Core }): { sensors: Sensor[] } => {
     },
   })(emit as never));
   // Which account the stored token belongs to, told when it is new.
-  if (auth) sensors.push(() => githubAccount({
+  if (hasToken()) sensors.push(() => githubAccount({
     token,
     events: () => core.notes(GITHUB_ACCOUNT_KIND).all().map((data) => ({ type: 'note', kind: GITHUB_ACCOUNT_KIND, data })),
     note: (login) => { core.notes(GITHUB_ACCOUNT_KIND).put({ login }); },

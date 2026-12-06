@@ -1,9 +1,46 @@
 {
   "name": "github",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "api": 2,
   "description": "Be told what happens on GitHub, read only: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Primal: every agent has it.",
-  "keywords": ["github", "repository", "commits", "issues", "pull requests", "reviews", "notifications", "species"],
+  "keywords": [
+    "github",
+    "repository",
+    "commits",
+    "issues",
+    "pull requests",
+    "reviews",
+    "notifications",
+    "species"
+  ],
   "entry": "index.ts",
-  "settings": ["TENERAL_AUTH", "TENERAL_GITHUB_REPOSITORIES", "TENERAL_GITHUB_REPOSITORY", "TENERAL_SPECIES_REPO"]
+  "settings": [
+    "TENERAL_GITHUB_REPOSITORIES",
+    "TENERAL_GITHUB_REPOSITORY",
+    "TENERAL_SPECIES_REPO"
+  ],
+  "needs": [
+    "for its own account's notifications, the owner signs the agent in: ./one setup github"
+  ],
+  "setup": {
+    "title": "GitHub",
+    "about": "With an account of its own on GitHub the agent pushes its branches, opens pull requests and answers reviews by itself, under its own name, and is told what GitHub notifies that account of.",
+    "module": "setup.ts",
+    "steps": [
+      {
+        "note": "Make the account at github.com first if the agent has none. You are shown a one-time code: in a browser where you are logged in as the agent's account, not your own, open the address and type it."
+      },
+      {
+        "check": "signIn",
+        "says": "Asking GitHub for a code"
+      },
+      {
+        "confirm": "own",
+        "label": "The code was typed by {account}. Whatever this account may do on GitHub, the agent may do. Is this the agent's own account, and not yours?",
+        "default": "no",
+        "must": true,
+        "refused": "Nothing was stored. Log in to GitHub as the agent's account in that browser, then run ./one setup github again."
+      }
+    ]
+  }
 }

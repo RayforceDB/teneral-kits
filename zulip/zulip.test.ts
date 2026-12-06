@@ -8,7 +8,7 @@ import { drop, zulipLive, zulipPoller, zulipReactionPoller } from './compat';
 type Stimulus = { source: string; text: string; overheard?: string; images?: string[] };
 type JournalEvent = any;
 const ZULIP_REACTION_SOURCE = 'agent:zulip-reaction';
-const kept = ['TENERAL_ZULIP_OWNER_ID', 'TENERAL_ZULIP_AMBIENT', 'TENERAL_ZULIP_CREDENTIALS_FILE'].map((name) => [name, process.env[name]] as const);
+const kept = ['TENERAL_ZULIP_OWNER_ID', 'TENERAL_ZULIP_AMBIENT'].map((name) => [name, process.env[name]] as const);
 afterEach(() => { drop(); for (const [name, value] of kept) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
 const credentials = () => ({ site: 'https://example.test', email: 'mica@test', api_key: 'fake' });
 test('Zulip DMs sorted, marked untrusted, deduplicated across restart and paginated forward', async () => {
@@ -32,7 +32,9 @@ test('Zulip DMs sorted, marked untrusted, deduplicated across restart and pagina
   restart.stop(); const count = urls.length; await restart.poll(); expect(urls).toHaveLength(count);
 });
 test('Zulip absent credentials do not fetch; failure retries without advancing cursor', async () => {
-  expect(zulipCredentials('/nonexistent/mica-zulip.json')).toBeUndefined();
+  expect(zulipCredentials({})).toBeUndefined();
+  expect(zulipCredentials({ site: 'http://example.test', email: 'a@b.c', api_key: 'k' })).toBeUndefined();
+  expect(zulipCredentials({ site: 'https://example.test/x', email: 'a@b.c', api_key: 'k' })).toEqual({ site: 'https://example.test', email: 'a@b.c', api_key: 'k' });
   let calls = 0, attempts = 0;
   const send = (async (url: URL) => {
     if (url.pathname === "/api/v1/users/me") return new Response(JSON.stringify({user_id:99}));

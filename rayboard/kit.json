@@ -1,6 +1,6 @@
 {
   "name": "rayboard",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "api": 2,
   "description": "Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",
   "keywords": [
@@ -15,8 +15,6 @@
   ],
   "entry": "index.ts",
   "settings": [
-    "TENERAL_RAYBOARD_URL",
-    "TENERAL_RAYBOARD_TOKEN_FILE",
     "TENERAL_RAYBOARD_CA_FILE",
     "TENERAL_RAYBOARD_AMBIENT",
     "TENERAL_RAYBOARD_START_MS"

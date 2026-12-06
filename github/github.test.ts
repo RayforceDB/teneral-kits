@@ -573,9 +573,8 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
   const kit = await import('./index');
   const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf8'));
   const auth = mkdtempSync(join(tmpdir(), 'github-kit-auth-'));
-  writeFileSync(join(auth, 'github-token'), 'ghp_test\n');
-  const was = { auth: process.env.TENERAL_AUTH, repos: process.env.TENERAL_GITHUB_REPOSITORIES };
-  process.env.TENERAL_AUTH = auth; process.env.TENERAL_GITHUB_REPOSITORIES = 'demo/project';
+  const was = { repos: process.env.TENERAL_GITHUB_REPOSITORIES };
+  process.env.TENERAL_GITHUB_REPOSITORIES = 'demo/project';
   const realFetch = globalThis.fetch, realTimeout = globalThis.setTimeout;
   const f = fixture();
   const asked: string[] = [];
@@ -587,7 +586,7 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
   }) as unknown as typeof fetch;
   // The sensors wait before their first look, so that a start never hangs on GitHub; here they look at once.
   globalThis.setTimeout = ((fn: () => void, _ms?: number) => realTimeout(fn, 0)) as unknown as typeof setTimeout;
-  const b = bench('github', MANIFEST, { species: { url: 'git@github.com:demo/species.git', branch: 'main' } });
+  const b = bench('github', MANIFEST, { auth, settings: { token: 'ghp_test' }, species: { url: 'git@github.com:demo/species.git', branch: 'main' } });
   try {
     const made = kit.default({ core: b.core });
     // The owner's repository, the species' for its commits, the account, and the account's notifications.
@@ -606,7 +605,7 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
     expect(b.notes(GITHUB_CURSOR_KIND).map((c: GithubCursor) => c.repository).sort()).toEqual(['demo/project', 'demo/species']);
   } finally {
     globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout;
-    for (const [name, value] of [['TENERAL_AUTH', was.auth], ['TENERAL_GITHUB_REPOSITORIES', was.repos]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    for (const [name, value] of [['TENERAL_GITHUB_REPOSITORIES', was.repos]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     b.dispose(); rmSync(b.dir, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true });
   }
 });

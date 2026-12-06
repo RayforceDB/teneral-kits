@@ -61,10 +61,9 @@ const maybe = (message: string): Error => { const err = K.core.maybeSent(message
 
 export interface TelegramCredentials { token: string; api: string }
 const TOKEN = /^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}$/;
-/** The token and where the Bot API is, from the owner's file. The address is the service's own unless the file names another, and is plain http only on this machine. */
-export function telegramCredentials(path: string): TelegramCredentials | undefined {
+/** The token and where the Bot API is, from what the owner answered at `./one setup telegram`. The address is the service's own unless another was kept, and is plain http only on this machine. */
+export function telegramCredentials(d: { token?: string; api?: string }): TelegramCredentials | undefined {
   try {
-    const d = JSON.parse(readFileSync(path, 'utf8'));
     if (typeof d.token !== 'string' || !TOKEN.test(d.token)) return;
     const url = new URL(typeof d.api === 'string' && d.api !== '' ? d.api : 'https://api.telegram.org');
     const here = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
@@ -814,12 +813,8 @@ export const telegramService = {
 /** The kit over one agent's core: the line into the body, and what its listener is made of. */
 export function telegramAt(env: { core: Core; workspace: string }, o: { send?: typeof fetch; waitSeconds?: number; now?: () => number } = {}) {
   const core = env.core;
-  const path = core.setting('TENERAL_TELEGRAM_CREDENTIALS_FILE') || join(env.workspace, '.teneral', 'telegram.json');
-  // What the owner answered at `./one setup telegram`; or the file a bot was connected with before a kit had a setup of its own.
-  const credentials = (): TelegramCredentials | undefined => {
-    const token = core.setting('token');
-    return token && TOKEN.test(token) ? { token, api: 'https://api.telegram.org' } : telegramCredentials(path);
-  };
+  // What the owner answered at `./one setup telegram`.
+  const credentials = (): TelegramCredentials | undefined => telegramCredentials({ token: core.setting('token'), api: core.setting('api') });
   if (core.imageMaxBytes > 0) imageMax = core.imageMaxBytes;
   const bot: Bot = { name: '', all: undefined };
   const line = core.chat({
