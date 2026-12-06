@@ -16,10 +16,11 @@ uploads are simply asked again and only what is missing is sent.
 
 `./one setup gdrive`, once, by the owner. It asks for:
 
-1. **A client ID and a client secret of your own.** Google gives no sign-in to a program without
-   them. At console.cloud.google.com: make a project, enable Google Drive API, set up Google Auth
-   Platform (audience External, then **Publish app**: an app left in testing loses its sign-in
-   after 7 days), and create a client of type Desktop app. Publishing asks for no review by Google.
+1. **A client ID and a client secret**, made under the agent's own Google account. Google gives no
+   sign-in to a program without them. The setup shows one address of Google's console, its quick
+   setup for personal use: everything on that page is chosen already, so it is a tick and a
+   button. The client it makes is marked as an AI agent's, works for that one account, and needs
+   no consent screen, no publishing and no review by Google.
 2. **The sign-in.** The setup shows an address. Open it in a browser where you are logged in to
    Google as the agent's account, allow, and paste back the address the browser ends on (a page at
    127.0.0.1 that cannot be opened: expected, nothing listens there). The setup names the account

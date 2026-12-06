@@ -1,6 +1,6 @@
 {
   "name": "gdrive",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "description": "Work with files in Google Drive as a Google account of the agent's own: list a folder, make folders, upload a file with its checksum verified and no duplicate made, download one. Not Gmail, Calendar or Docs editing.",
   "keywords": [
@@ -22,7 +22,7 @@
     "module": "setup.ts",
     "steps": [
       {
-        "note": "Two things are needed, once.\n\nFirst, a Google account for the agent, not yours: make one at accounts.google.com if it has none.\n\nSecond, a key of your own to Google's sign-in. About five minutes at console.cloud.google.com:\n  1. Make a project, under any name.\n  2. APIs & Services > Library: find Google Drive API, press Enable.\n  3. Google Auth Platform > Get started: any app name, audience External.\n  4. Audience > Publish app. Unpublished, the sign-in ends after 7 days.\n  5. Clients > Create client, of the type Desktop app.\n\nGoogle then shows a client ID and a client secret. They are asked for next."
+        "note": "The agent needs a Google account of its own, not yours: make one at accounts.google.com if it has none.\n\nIn a browser where you are logged in to Google as that account, open this address:\n\nhttps://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true\n\nLook at the account at the top right: it must be the agent's, since the key Google makes here works for that account alone. Everything on the page is chosen already. Tick the agreement and press Continue.\n\nGoogle then gives a client ID and a client secret. They are asked for next."
       },
       {
         "ask": "client_id",
@@ -36,7 +36,7 @@
         "label": "Client secret"
       },
       {
-        "note": "Now sign in. In a browser where you are logged in to Google as the agent's account, not your own, open this address:\n\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A47631&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive&access_type=offline&prompt=consent\n\nGoogle says it has not verified the app: it is your own, so choose Advanced, then Go to it, then Allow. The browser then says it cannot open a page at 127.0.0.1. That is expected: copy the whole address from the address bar."
+        "note": "Now sign in. In the same browser, as the same account, open this address:\n\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id={client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A47631&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive&access_type=offline&prompt=consent\n\nAllow what it asks. Should Google say it has not verified the app, it is your own: choose Advanced, then Go to it. The browser then says it cannot open a page at 127.0.0.1. That is expected: copy the whole address from the address bar."
       },
       {
         "ask": "returned",

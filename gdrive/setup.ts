@@ -36,11 +36,11 @@ export async function tokens(form: Record<string, string>, send: typeof fetch): 
   try { d = await r.json() as Record<string, unknown>; } catch { /* said below */ }
   if (r.status !== 200) {
     const error = typeof d.error === 'string' ? d.error : '';
-    if (error === 'invalid_client') throw new Error('Google does not know this client ID with this client secret. Copy both again from Google Auth Platform > Clients.');
+    if (error === 'invalid_client') throw new Error('Google does not know this client ID with this client secret. Copy both again: console.cloud.google.com, Google Auth Platform > Clients, as the account of the agent.');
     if (error === 'invalid_grant') throw new Error(form.grant_type === 'refresh_token'
-      ? 'Google no longer accepts the sign-in: it was withdrawn, or the app was not published and 7 days passed. The owner signs in again: ./one setup gdrive'
+      ? 'Google no longer accepts the sign-in: it was withdrawn or has run out. The owner signs in again: ./one setup gdrive'
       : 'Google no longer accepts that address: it serves once, for a few minutes. Open the sign-in address again and paste the new one.');
-    if (error === 'redirect_uri_mismatch') throw new Error('The client is not of the type Desktop app. Create one of that type and give its ID and secret.');
+    if (error === 'redirect_uri_mismatch') throw new Error('The client is not of the type Desktop app. The address in the first step of ./one setup gdrive makes one of that type.');
     throw new Error(`Google answered ${r.status}${error ? ` (${error.slice(0, 80)})` : ''}`);
   }
   if (typeof d.access_token !== 'string') throw new Error('Google gave no token');
