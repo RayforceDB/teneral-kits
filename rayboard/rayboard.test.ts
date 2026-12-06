@@ -86,13 +86,14 @@ test('a configured certificate authority goes with every request, is read from i
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('talk is handed over as a message: who said it by the board\'s own account, where, and never as the owner\'s', async () => {
+test('talk is handed over as a message: who said it by the board\'s own account, where, and with no word on whose it is', async () => {
   const b = board([said(41, 'mention', 'c_6ayj5jkn', 'u_person1', 'person in #general: why?'), said(42, 'dm', 'dm:a_aaaaaaaa:u_k2wxzyex', 'u_k2wxzyex', 'anton in @agent: hello'), said(43, 'message', 'c_6ayj5jkn', 'a_other001', 'bot in #general: noise')]);
   const l = line(['u_k2wxzyex']);
   await rayboardPoller({ ...at, send: b.send }, l).poll();
   const [mention, dm, talk] = l.got.map((g) => g.message!);
-  expect(mention).toMatchObject({ id: 41, kind: 'channel', mentioned: true, sender: { id: 'u_person1', name: 'person' }, channel: { id: 'c_6ayj5jkn', name: '#general' }, body: 'why?', bot: false, owner: false });
-  expect(dm).toMatchObject({ id: 42, kind: 'direct', where: 'a direct message', sender: { id: 'u_k2wxzyex', name: 'anton' }, owner: false });
+  expect(mention).toMatchObject({ id: 41, kind: 'channel', mentioned: true, sender: { id: 'u_person1', name: 'person' }, channel: { id: 'c_6ayj5jkn', name: '#general' }, body: 'why?', bot: false });
+  expect(dm).toMatchObject({ id: 42, kind: 'direct', where: 'a direct message', sender: { id: 'u_k2wxzyex', name: 'anton' } });
+  for (const g of l.got) expect('owner' in g.message!).toBe(false);
   expect(talk).toMatchObject({ id: 43, kind: 'channel', mentioned: false, bot: true });
   expect(b.calls.at(-1)).toEqual({ through: 43 });
 });

@@ -57,8 +57,6 @@ export function rayboardChat(given: Row) {
     sender: { id: sender, name: head?.[1] ?? sender }, where: direct ? 'a direct message' : head?.[2] ?? subject,
     ...(!direct && /^c_[a-z0-9]{8}$/.test(subject) ? { channel: { id: subject, name: head?.[2] ?? subject } } : {}),
     own: false, bot: sender.startsWith('a_') ? true : sender.startsWith('u_') ? false : undefined,
-    // Whose word it is, is the body's to say.
-    owner: false,
     // A mention names the agent; a comment on a task of the agent's is said to it as well.
     mentioned: n.type === 'mention' || n.type === 'comment', text: said, ...(head ? { body: said.slice(head[0].length) } : {}), line: JSON.stringify(n), ...(cut === true ? { partial: true } : {}),
   };
