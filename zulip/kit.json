@@ -1,0 +1,11 @@
+{
+  "name": "zulip",
+  "version": "1.0.0",
+  "api": 4,
+  "description": "Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, fetch uploads. A chat service, used through the body's own chat tools.",
+  "keywords": ["zulip", "chat", "stream", "topic", "team", "messages", "service"],
+  "entry": "index.ts",
+  "settings": ["TENERAL_ZULIP_CREDENTIALS_FILE", "TENERAL_ZULIP_AMBIENT"],
+  "owner": "TENERAL_ZULIP_OWNER_ID",
+  "needs": ["the owner connects an account with ./one setup chat, at a terminal on their machine"]
+}
