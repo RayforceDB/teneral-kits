@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as kit from './index';
 
@@ -12,7 +12,9 @@ import * as kit from './index';
 const TENERAL = process.env.TENERAL_DIR ?? join(import.meta.dir, '..', '..', 'teneral');
 const { bench } = await import(join(TENERAL, 'test', 'body', 'kit-bench.ts'));
 export const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf8'));
-export const benches: { dispose: () => void }[] = [];
+const benches: { dispose: () => void; dir: string }[] = [];
+/** Takes away every listener made so far, and what it left on the machine. */
+export const drop = (): void => { for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); } };
 type Emit = (s: { source: string; text: string; overheard?: string }) => void;
 
 function over(o: Record<string, any>, emit: Emit) {
@@ -20,7 +22,7 @@ function over(o: Record<string, any>, emit: Emit) {
   process.env.TENERAL_ZULIP_AMBIENT = o.ambient === true ? '1' : '0';
   delete process.env.TENERAL_ZULIP_CREDENTIALS_FILE;
   // One service of a name at a time, as in a body: the listener made before gives way.
-  for (const b of benches.splice(0)) b.dispose();
+  drop();
   const b = bench('zulip', MANIFEST, {
     owners: o.owners ?? { is: (id: string) => o.ownerId !== undefined && String(o.ownerId) === id, claim: () => false, any: () => true },
     ...(o.who ? { who: o.who } : {}), ...(o.mode ? { mode: o.mode } : {}), ...(o.heard ? { heard: o.heard } : {}), ...(o.peer ? { peer: o.peer } : {}),

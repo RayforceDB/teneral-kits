@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test';
 import { afterEach } from 'bun:test';
 import { zulipCredentials, ZULIP_QUEUE_CURSOR_KIND, ZULIP_MESSAGE_CURSOR_KIND, type ZulipQueueCursor } from './index';
-import { benches, zulipLive, zulipPoller, zulipReactionPoller } from './compat';
+import { drop, zulipLive, zulipPoller, zulipReactionPoller } from './compat';
 
 // The kit's listeners over the body's real core (compat.ts). Nothing here reaches Zulip: each test answers the service itself.
 
@@ -9,7 +9,7 @@ type Stimulus = { source: string; text: string; overheard?: string; images?: str
 type JournalEvent = any;
 const ZULIP_REACTION_SOURCE = 'agent:zulip-reaction';
 const kept = ['TENERAL_ZULIP_OWNER_ID', 'TENERAL_ZULIP_AMBIENT', 'TENERAL_ZULIP_CREDENTIALS_FILE'].map((name) => [name, process.env[name]] as const);
-afterEach(() => { for (const b of benches.splice(0)) b.dispose(); for (const [name, value] of kept) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
+afterEach(() => { drop(); for (const [name, value] of kept) { if (value === undefined) delete process.env[name]; else process.env[name] = value; } });
 const credentials = () => ({ site: 'https://example.test', email: 'mica@test', api_key: 'fake' });
 test('Zulip DMs sorted, marked untrusted, deduplicated across restart and paginated forward', async () => {
   const notices: Stimulus[] = [];
