@@ -1,0 +1,12 @@
+#!/bin/sh
+# Prints the program of the given name that would run were this kit not on the PATH: the one the
+# wrappers beside this file hand over to.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+old="$IFS"; IFS=:
+for dir in $PATH; do
+  IFS="$old"
+  [ -n "$dir" ] || continue
+  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  if [ -x "$dir/$1" ] && [ ! -d "$dir/$1" ]; then printf '%s\n' "$dir/$1"; exit 0; fi
+done
+exit 1

@@ -1,0 +1,9 @@
+#!/bin/sh
+# gh, signed in as the agent's own account: the token is given to this one run and to nothing else.
+here="$(dirname "$0")"
+real="$("$here/teneral-github-next" gh)" || { echo "gh is not installed on this machine" >&2; exit 127; }
+if [ -z "${GH_TOKEN:-}" ]; then
+  t="$("$here/teneral-github-token")"
+  if [ -n "$t" ]; then GH_TOKEN="$t"; export GH_TOKEN; fi
+fi
+exec "$real" "$@"

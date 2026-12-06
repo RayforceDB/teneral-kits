@@ -1,8 +1,8 @@
 {
   "name": "github",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "api": 2,
-  "description": "Be told what happens on GitHub, read only: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Primal: every agent has it.",
+  "description": "Be told what happens on GitHub: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Its `git` and `gh` act there as that account. Primal: every agent has it.",
   "keywords": [
     "github",
     "repository",
@@ -14,6 +14,8 @@
     "species"
   ],
   "entry": "index.ts",
+  "bin": "bin",
+  "prompt": "prompt.md",
   "setup": {
     "title": "GitHub",
     "about": "With an account of its own on GitHub the agent pushes its branches, opens pull requests and answers reviews by itself, under its own name, and is told what GitHub notifies that account of.",

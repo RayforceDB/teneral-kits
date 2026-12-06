@@ -1,0 +1,6 @@
+#!/bin/sh
+# git, which asks this kit for the agent's own token when github.com asks who it is. Everything
+# else about git is as it was: its configuration, its other helpers, its other hosts.
+here="$(cd "$(dirname "$0")" && pwd -P)"
+real="$("$here/teneral-github-next" git)" || { echo "git is not installed on this machine" >&2; exit 127; }
+exec "$real" -c "credential.https://github.com.helper=$here/teneral-github-credential" "$@"

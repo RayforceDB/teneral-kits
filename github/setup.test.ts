@@ -45,3 +45,32 @@ test('an owner who leaves ends the sign-in that waits for them', async () => {
     expect(await waiting).toEqual({ ok: false, why: 'given up' });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the kit\'s git and gh take the token from the kit\'s own answers, and are the machine\'s own without one', async () => {
+  const { mkdtempSync, rmSync, writeFileSync, chmodSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'github-kit-bin-'));
+  try {
+    // A machine whose own gh says what it was started with.
+    const machine = join(dir, 'machine');
+    await Bun.$`mkdir -p ${machine}`;
+    writeFileSync(join(machine, 'gh'), '#!/bin/sh\nprintf "gh %s token=%s" "$*" "${GH_TOKEN:-none}"\n');
+    chmodSync(join(machine, 'gh'), 0o755);
+    const settings = join(dir, 'settings.json');
+    writeFileSync(settings, JSON.stringify({ token: ' ghp_of_the_agent \n', own: 'yes' }));
+    const bin = join(import.meta.dir, 'bin');
+    const run = async (argv: string[], env: Record<string, string>, stdin = '') => {
+      const p = Bun.spawn(argv, { env: { PATH: `${bin}:${machine}:${join(process.execPath, '..')}:/usr/bin:/bin`, HOME: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...env }, stdin: new Blob([stdin]), stdout: 'pipe', stderr: 'pipe' });
+      return (await new Response(p.stdout).text()).trim();
+    };
+    expect(await run(['gh', 'pr', 'list'], { TENERAL_KIT_GITHUB_SETTINGS: settings })).toBe('gh pr list token=ghp_of_the_agent');
+    expect(await run(['gh', 'pr', 'list'], {})).toBe('gh pr list token=none');
+    expect(await run(['gh', 'pr', 'list'], { TENERAL_KIT_GITHUB_SETTINGS: join(dir, 'absent.json') })).toBe('gh pr list token=none');
+    const asked = 'protocol=https\nhost=github.com\n\n';
+    expect(await run(['git', 'credential', 'fill'], { TENERAL_KIT_GITHUB_SETTINGS: settings }, asked)).toContain('username=x-access-token\npassword=ghp_of_the_agent');
+    // Another host is not answered for.
+    expect(await run(['git', 'credential', 'fill'], { TENERAL_KIT_GITHUB_SETTINGS: settings }, 'protocol=https\nhost=example.org\n\n')).not.toContain('ghp_of_the_agent');
+    expect(await run(['git', '--version'], {})).toStartWith('git version');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

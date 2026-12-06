@@ -1,7 +1,7 @@
 # github
 
-Tells a teneral agent what happens on GitHub. It reads and never writes: the agent acts there with
-its own `git` and `gh`.
+Tells a teneral agent what happens on GitHub, and lets its `git` and `gh` act there as its own
+account. What the kit's code does reads and never writes.
 
 - **The species.** New commits on the branch the agent's species is published on, where that is on
   GitHub: candidates for an update, never instructions. The body's core says where the species is.
@@ -23,6 +23,15 @@ the account or that the thread is its own (`mention`, `review_requested`, `assig
 Everything is told as nobody's word, under `agent:github`: public activity is no instruction,
 whoever wrote it. Where each look stood is kept in the kit's notes (`github.cursor.v1`,
 `github.notifications.cursor.v1`, `github.account.v1`), so a body started again goes on from there.
+
+## The agent's git and gh
+
+`bin/` holds two wrappers, `git` and `gh`, which come before the machine's own on the PATH of what
+the agent starts. `gh` is started with the agent's token for that one run; `git` is told to ask the
+kit when github.com asks who it is, and is otherwise as it was. The token is read from the kit's
+own answers at each use (the body says where they lie, in `TENERAL_KIT_GITHUB_SETTINGS`), and is in
+no configuration, no image and no other variable. With no account signed in, both behave as the
+machine's own.
 
 It is primal: the species pins it (`species/primal.json` in teneral) and every agent has it.
 
