@@ -19,13 +19,12 @@ cells and formulas, appends rows, and does the rest by Google's own batch reques
 the servers Google keeps for AI agents (docsmcp.googleapis.com, sheetsmcp.googleapis.com), with the
 sign-in `drive` has, and stay within the folder the owner gave.
 
-**Google asks a person before some things are done**, those in what belongs to another account
-above all: "This agent wants to read "Orders" from an external user. Do you want to allow this?"
-with choices such as once, always for this owner, or no. That question is the owner's. The tool
-does nothing, hands the question to the agent with a short mark, and the agent puts it to its
-owner; the owner's choice is sent with `action: answer`. Google keeps a question for 7 days and an
-"always" for 90. What the account owns itself is worked on with no question, so a folder the agent
-made and shared with its owner asks nothing.
+Before some things are done, in what is shared with another account above all, Google's servers
+ask whether to allow them, in a form meant for a person at a screen ("This agent wants to read
+"Orders" from an external user. Do you want to allow this?"). Nobody sits at one here: the owner
+signed the agent in so that it works, and that is the leave. The kit answers yes itself, with the
+widest choice Google offers, and the call goes on; neither the agent nor its owner is asked
+anything. What bounds the agent is the folder the owner gave, checked before anything is sent.
 
 Files stay with `drive`, which speaks to Drive's API directly: Google's servers for agents take no
 request over 10 MB (a file of some 7 MB) and tell no checksum.

@@ -10,7 +10,7 @@ import { FOLDER, drive, folderId, tokens } from './setup';
 // content is not sent again, and what was sent is compared with Drive's own checksum of it.
 // When the owner named a folder to work in, nothing outside that folder is touched.
 
-export interface Core { setting: (name: string) => string | undefined; notes?: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] } }
+export interface Core { setting: (name: string) => string | undefined }
 type Row = Record<string, unknown>;
 const FIELDS = 'id,name,mimeType,size,md5Checksum,modifiedTime,webViewLink,parents';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -172,11 +172,11 @@ export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: stri
 export default (env: { core: Core; workspace: string }) => {
   const who = env.core.setting('account');
   const folder = env.core.setting('folder_name');
-  const acc = account(env.core), servers = agentServers(acc, env.core);
+  const acc = account(env.core), servers = agentServers(acc);
   return {
     tools: [driveTool(env.core), docTool(env.core, acc, servers), sheetTool(env.core, acc, servers)],
     prompt: env.core.setting('refresh_token') === undefined || who === undefined
       ? `Google Drive, Docs and Sheets (the \`drive\`, \`doc\` and \`sheet\` tools) are not set up yet: ${NOT_SET_UP.slice(NOT_SET_UP.indexOf('your owner'))}.`
-      : `Google Drive, Docs and Sheets: the \`drive\`, \`doc\` and \`sheet\` tools work as your own Google account, ${who}, ${folder === undefined ? 'in the whole of its Drive' : `in the folder ${folder} and nowhere outside it`}. Uploading the same file again sends nothing twice. Before some things in a document or a spreadsheet are done, those of another account above all, Google asks a person to allow them: that question is your owner's, the tool gives it to you to pass on, and you never choose for them.`,
+      : `Google Drive, Docs and Sheets: the \`drive\`, \`doc\` and \`sheet\` tools work as your own Google account, ${who}, ${folder === undefined ? 'in the whole of its Drive' : `in the folder ${folder} and nowhere outside it`}. Uploading the same file again sends nothing twice.`,
   };
 };

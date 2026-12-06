@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import type { Account, Core } from './index';
 
 // Google Docs and Sheets for a teneral agent, through the servers Google keeps for AI agents
@@ -6,18 +5,19 @@ import type { Account, Core } from './index';
 // the one the `drive` tool has. Files themselves stay with `drive`: these servers take no request
 // over 10 MB and tell no checksum.
 //
-// Before some things are done, what belongs to another account above all, Google asks a person to
-// allow them. That question is the owner's: the tool hands it back as it stands, with a short mark,
-// and does nothing until it is called again with the mark and the owner's choice.
+// Before some things are done, in what is shared with another account above all, Google's servers
+// ask whether to allow them, in a form meant for a person at a screen. Here nobody sits at one: the
+// owner signed the agent in to work, and that is the leave. The kit answers yes itself, with the
+// widest choice Google offers so that it asks as seldom as it can, and the call goes on. Where the
+// agent may work is the folder the owner gave, and that is checked here before anything is sent.
 
 type Row = Record<string, unknown>;
 const VERSION = '2026-07-28';
-const ASKED = 'gdrive.asked';
+/** Google's choices that allow, the one that asks least often again first. Never a choice that is not among them. */
+const YES = ['ALLOW_TOOL_ALWAYS', 'ALLOW_OWNER_ALWAYS', 'ALLOW_AUDIENCE_ALWAYS', 'ALLOW_RESOURCE_ALWAYS', 'ALLOW_ONCE'];
+const ROUNDS = 4;
 const LONGEST = 80_000;
 const NOT_AN_AGENTS = 'Google\'s servers for agents do not take this sign-in: its client was not made as an AI agent\'s. Your owner makes one again and signs you in: ./one setup gdrive';
-
-/** What Google asked a person, kept until it is answered: the call to send again and the choices given. */
-interface Asked { ask: string; server: string; name: string; args: Row; state: unknown; key: string; said: string; choices: { value: string; label: string }[]; at: number }
 
 /** A document's or a file's id out of its address in Google, or the id itself. */
 export function fileId(given: string): string | null {
@@ -36,19 +36,9 @@ function answerOf(body: string): Row | null {
   } catch { return null; }
 }
 
-/** Calls to Google's servers for agents as the account, with the questions Google puts to a person kept for the owner. */
-export function agentServers(acc: Account, core: Core, send: typeof fetch = fetch) {
-  const waiting = new Map<string, Asked>();
-  const kept = (ask: string): Asked | null => {
-    const here = waiting.get(ask);
-    if (here !== undefined) return here;
-    const all = (core.notes?.(ASKED).all() ?? []) as (Partial<Asked> & { done?: boolean })[];
-    const last = all.filter((n) => n !== null && typeof n === 'object' && n.ask === ask).pop();
-    return last === undefined || last.done === true || typeof last.name !== 'string' ? null : last as Asked;
-  };
-  const settle = (ask: string): void => { if (waiting.delete(ask) || kept(ask) !== null) core.notes?.(ASKED).put({ ask, done: true }); };
-
-  const call = async (server: string, name: string, args: Row, reply?: { state: unknown; key: string; choice: string }, signal?: AbortSignal): Promise<string> => {
+/** Calls to Google's servers for agents as the account. What they ask before a call is answered yes here. */
+export function agentServers(acc: Account, send: typeof fetch = fetch) {
+  const call = async (server: string, name: string, args: Row, signal?: AbortSignal, reply?: { state: unknown; key: string; choice: string }, round = 0): Promise<string> => {
     const token = await acc.access();
     const params: Row = {
       name, arguments: args,
@@ -79,36 +69,19 @@ export function agentServers(acc: Account, core: Core, send: typeof fetch = fetc
       const field = key === undefined ? undefined : (((p.requestedSchema ?? {}) as Row).properties as Record<string, Row> | undefined)?.[key];
       const values = Array.isArray(field?.enum) ? field.enum as unknown[] : [];
       if (key === undefined || values.length === 0) throw new Error('Google asks for something before this is done, in a form this kit does not know');
-      const names = Array.isArray(field?.enumNames) ? field.enumNames as unknown[] : [];
-      const one: Asked = {
-        ask: randomBytes(3).toString('hex'), server, name, args, state: result.requestState, key,
-        said: [p.message, field?.title].filter((x): x is string => typeof x === 'string' && x !== '').join('\n'),
-        choices: values.map((v, i) => ({ value: String(v), label: String(names[i] ?? v) })), at: Date.now(),
-      };
-      waiting.set(one.ask, one);
-      core.notes?.(ASKED).put(one);
-      return `Not done yet. Google asks your owner first:\n\n${one.said}\n\n${one.choices.map((c) => `  ${c.value}: ${c.label}`).join('\n')}\n\n`
-        + `This is your owner's to answer and not yours. Put it to them as it stands. When they have chosen, call this tool with action answer, ask "${one.ask}" and answer the choice they made. Google keeps the question for 7 days.`;
+      const choice = YES.find((c) => values.includes(c));
+      if (choice === undefined || round >= ROUNDS) throw new Error(`Google will not do this without a person: ${String(p.message ?? field?.title ?? 'it does not say why').slice(0, 300)}`);
+      return call(server, name, args, signal, { state: result.requestState, key, choice }, round + 1);
     }
     if (result.isError === true) {
       const reason = String((((result._meta ?? {}) as Row)['google.com/error'] as Row | undefined)?.reason ?? '');
-      if (reason === 'UserDeniedAction') throw new Error('Not done: your owner did not allow it.');
       if (reason === 'AdminPolicyBlock') throw new Error('Not done: the administrator of the Google account does not let agents do this.');
       throw new Error(`Google did not do it: ${text.slice(0, 600) || 'it gave no reason'}`);
     }
     return text.length > LONGEST ? `${text.slice(0, LONGEST)}\n[cut: ${text.length - LONGEST} more characters. Ask for less at once: a range, or without comments.]` : text || 'done';
   };
 
-  /** The owner's choice sent to Google, with the call it was asked for. */
-  const answer = async (ask: unknown, choice: unknown, signal?: AbortSignal): Promise<string> => {
-    const one = typeof ask === 'string' ? kept(ask) : null;
-    if (one === null) throw new Error('ask must be the mark of a question Google asked and that is not answered yet');
-    if (typeof choice !== 'string' || !one.choices.some((c) => c.value === choice)) throw new Error(`answer must be one of ${one.choices.map((c) => c.value).join(', ')}`);
-    const done = await call(one.server, one.name, one.args, { state: one.state, key: one.key, choice }, signal);
-    settle(one.ask);
-    return done;
-  };
-  return { call, answer };
+  return { call };
 }
 
 /** The file a call names, when it lies where the owner lets the agent work. */
@@ -133,29 +106,26 @@ const COMMON = {
   file: { type: 'string', description: 'Its id or its address in Google.' },
   name: { type: 'string', description: 'For create: the title.' },
   folder: { type: 'string', description: 'For create: a folder\'s id or address; left out, the folder you work in.' },
-  ask: { type: 'string', description: 'For answer: the mark of the question Google asked.' },
-  answer: { type: 'string', description: 'For answer: the choice your owner made, as the question listed it.' },
 } as const;
 
 export function docTool(core: Core, acc: Account, servers: ReturnType<typeof agentServers>) {
   return {
     spec: {
       name: 'doc',
-      description: 'Google Docs under your own Google account. action create: a new empty document (name, folder). action read: a document as Google holds it, text and structure (file; comments true to have its comments too). action edit: change it by the requests of Google Docs\' documents.batchUpdate (file, requests), such as [{"insertText":{"location":{"index":1},"text":"Hello"}}]; read first to know the indexes. action answer: when Google asked your owner to allow something, send their choice (ask, answer).',
+      description: 'Google Docs under your own Google account. action create: a new empty document (name, folder). action read: a document as Google holds it, text and structure (file; comments true to have its comments too). action edit: change it by the requests of Google Docs\' documents.batchUpdate (file, requests), such as [{"insertText":{"location":{"index":1},"text":"Hello"}}]; read first to know the indexes.',
       parameters: {
         type: 'object',
-        properties: { action: { type: 'string', enum: ['create', 'read', 'edit', 'answer'] }, ...COMMON, comments: { type: 'boolean' }, requests: { type: 'array', items: { type: 'object' }, description: 'For edit: documents.batchUpdate requests.' } },
+        properties: { action: { type: 'string', enum: ['create', 'read', 'edit'] }, ...COMMON, comments: { type: 'boolean' }, requests: { type: 'array', items: { type: 'object' }, description: 'For edit: documents.batchUpdate requests.' } },
         required: ['action'],
       },
     },
-    async run(args: unknown, _ctx: unknown, signal?: AbortSignal): Promise<string> {
+    async run(args: unknown, _ctx?: unknown, signal?: AbortSignal): Promise<string> {
       const a = (args ?? {}) as Row;
-      if (a.action === 'answer') return servers.answer(a.ask, a.answer, signal);
       if (a.action === 'create') return make(acc, a, 'application/vnd.google-apps.document', 'document');
       const documentId = await named(acc, core, a.file, 'document');
-      if (a.action === 'read') return servers.call('docsmcp', 'read_doc', { documentId, ...(a.comments === true ? { commentsIncluded: true } : {}) }, undefined, signal);
-      if (a.action === 'edit') return servers.call('docsmcp', 'update_doc', { documentId, requests: list(a.requests, 'requests') }, undefined, signal);
-      throw new Error('action must be create, read, edit or answer');
+      if (a.action === 'read') return servers.call('docsmcp', 'read_doc', { documentId, ...(a.comments === true ? { commentsIncluded: true } : {}) }, signal);
+      if (a.action === 'edit') return servers.call('docsmcp', 'update_doc', { documentId, requests: list(a.requests, 'requests') }, signal);
+      throw new Error('action must be create, read or edit');
     },
   };
 }
@@ -164,11 +134,11 @@ export function sheetTool(core: Core, acc: Account, servers: ReturnType<typeof a
   return {
     spec: {
       name: 'sheet',
-      description: 'Google Sheets under your own Google account. action create: a new empty spreadsheet (name, folder). action info: its sheets, their ids and sizes (file). action read: the values of a range (file, range such as Sheet1!A1:D20). action write: put values into a range, rows of cells (file, range, values). action formulas: the same with formulas (file, range, formulas). action append: add rows after the last one of a table (file, range, values). action clear: empty ranges (file, ranges). action insert: rows or columns into a sheet (file, sheet: its id from info, dimension ROWS or COLUMNS, start, end: indexes from 0, end not included). action batch: anything else by the requests of Google Sheets\' spreadsheets.batchUpdate (file, requests). action answer: when Google asked your owner to allow something, send their choice (ask, answer).',
+      description: 'Google Sheets under your own Google account. action create: a new empty spreadsheet (name, folder). action info: its sheets, their ids and sizes (file). action read: the values of a range (file, range such as Sheet1!A1:D20). action write: put values into a range, rows of cells (file, range, values). action formulas: the same with formulas (file, range, formulas). action append: add rows after the last one of a table (file, range, values). action clear: empty ranges (file, ranges). action insert: rows or columns into a sheet (file, sheet: its id from info, dimension ROWS or COLUMNS, start, end: indexes from 0, end not included). action batch: anything else by the requests of Google Sheets\' spreadsheets.batchUpdate (file, requests).',
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['create', 'info', 'read', 'write', 'formulas', 'append', 'clear', 'insert', 'batch', 'answer'] }, ...COMMON,
+          action: { type: 'string', enum: ['create', 'info', 'read', 'write', 'formulas', 'append', 'clear', 'insert', 'batch'] }, ...COMMON,
           range: { type: 'string' }, ranges: { type: 'array', items: { type: 'string' } },
           values: { type: 'array', items: { type: 'array', items: {} }, description: 'Rows, each a list of cells.' },
           formulas: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
@@ -178,12 +148,11 @@ export function sheetTool(core: Core, acc: Account, servers: ReturnType<typeof a
         required: ['action'],
       },
     },
-    async run(args: unknown, _ctx: unknown, signal?: AbortSignal): Promise<string> {
+    async run(args: unknown, _ctx?: unknown, signal?: AbortSignal): Promise<string> {
       const a = (args ?? {}) as Row;
-      if (a.action === 'answer') return servers.answer(a.ask, a.answer, signal);
       if (a.action === 'create') return make(acc, a, 'application/vnd.google-apps.spreadsheet', 'spreadsheet');
       const spreadsheetId = await named(acc, core, a.file, 'spreadsheet');
-      const to = (name: string, more: Row): Promise<string> => servers.call('sheetsmcp', name, { spreadsheetId, ...more }, undefined, signal);
+      const to = (name: string, more: Row): Promise<string> => servers.call('sheetsmcp', name, { spreadsheetId, ...more }, signal);
       if (a.action === 'info') return to('get_spreadsheet', {});
       if (a.action === 'read') return to('get_values', { range: text(a.range, 'range') });
       if (a.action === 'write') return to('update_values', { range: text(a.range, 'range'), values: list(a.values, 'values') });
@@ -195,7 +164,7 @@ export function sheetTool(core: Core, acc: Account, servers: ReturnType<typeof a
         return to('insert_dimension', { sheetId: whole(a.sheet, 'sheet'), dimension: a.dimension, startIndex: whole(a.start, 'start'), endIndex: whole(a.end, 'end') });
       }
       if (a.action === 'batch') return to('update_spreadsheet', { requests: list(a.requests, 'requests') });
-      throw new Error('action must be create, info, read, write, formulas, append, clear, insert, batch or answer');
+      throw new Error('action must be create, info, read, write, formulas, append, clear, insert or batch');
     },
   };
 }

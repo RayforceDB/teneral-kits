@@ -1,6 +1,6 @@
 {
   "name": "gdrive",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "api": 2,
   "description": "Work in Google Drive, Docs and Sheets as a Google account of the agent's own: list a folder, make folders, upload a file with its checksum verified and no duplicate made, download one; read and edit a document; read and write a spreadsheet's cells. Not Gmail or Calendar.",
   "keywords": [
