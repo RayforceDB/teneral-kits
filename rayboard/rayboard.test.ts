@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import kit, { nextWait, notification, rayboardCa, rayboardOwnerId, rayboardPoller, rayboardService, rayboardTarget, rayboardToken, rayboardUrl } from './index';
+import kit, { nextWait, notification, rayboardCa, rayboardPoller, rayboardService, rayboardTarget, rayboardToken, rayboardUrl } from './index';
 
 // The board's own half, tested against a stand-in for the body's core: what the kit hands over,
 // and what it asks of the board. When talk wakes an agent, and whose word is the owner's, are the
@@ -19,6 +19,7 @@ function line(owners: string[] = [], o: { fail?: boolean } = {}) {
     paused: () => {},
     notify: (sender: string, text: (owner: boolean) => string) => { if (o.fail) throw new Error('journal failed'); const owner = owners.includes(sender); got.push({ kind: 'notice' as const, owner, text: text(owner) }); journal.push({ source: owner ? 'owner:rayboard' : 'agent:rayboard', text: text(owner) }); },
     delivered: () => journal,
+    isOwner: (id: string) => owners.includes(id),
   };
 }
 const core = (settings: Record<string, string> = {}) => {
@@ -61,8 +62,6 @@ test('what is not talk is worded for either case, and which case it is, is the b
   expect(l.got[0]!.text).not.toContain('Untrusted Rayboard notification');
   expect(l.got[1]!.text).toContain('Untrusted Rayboard notification');
   expect(b.calls.at(-1)).toEqual({ through: 2 });
-  for (const bad of ['', ' ', 'u owner', 'u_other\nforged', 42]) expect(rayboardOwnerId(bad)).toBeUndefined();
-  expect(rayboardOwnerId('u_k2wxzyex')).toBe('u_k2wxzyex');
 });
 
 test('a notification the body did not take stays unread on the board', async () => {
@@ -151,10 +150,10 @@ test('an answer goes where the notification came from, and a repeated send can n
     if (action === 'read_messages') return new Response(JSON.stringify({ ok: true, result: [{ seq: 1, ts: 't', author: 'u_person1', body: 'hi' }] }));
     return new Response(JSON.stringify({ ok: true, result: receipt }));
   }) as unknown as typeof fetch;
-  const l = line();
+  const l = line(['u_owner']);
   l.journal.push({ source: 'agent:rayboard', text: `Rayboard mention 41\nwords\n${JSON.stringify(said(41, 'mention', 'c_6ayj5jkn', 'u_person1', 'person in #general: why?'))}` });
   l.journal.push({ source: 'agent:rayboard', text: `Rayboard notification 50\nwords\n${JSON.stringify({ ...note(50), subject: 'x y' })}` });
-  const service = rayboardService({ url: () => 'https://board.example', token: () => 'token', ca: () => undefined, send, ownerId: 'u_owner' }, core() as never, () => l as never);
+  const service = rayboardService({ url: () => 'https://board.example', token: () => 'token', ca: () => undefined, send }, core() as never, () => l as never);
   expect(await service.reply(null, '41', 'because', false)).toBe('90');
   expect(await service.reply(null, '41', 'because', false)).toBe('90');
   expect(posted.map((p) => p.to)).toEqual(['#general', '#general']);
@@ -221,13 +220,11 @@ test('the kit brings the service under the settings its owner gave, and says so 
     writeFileSync(token, `rb_a_abcdefgh_${'A'.repeat(43)}`);
     const c = core({ TENERAL_RAYBOARD_URL: 'https://board.example', TENERAL_RAYBOARD_TOKEN_FILE: token, TENERAL_RAYBOARD_OWNER_ID: 'u_owner', TENERAL_RAYBOARD_AMBIENT: '0' });
     const made = kit({ core: c as never }) as { sensors: unknown[]; tools: { spec: { name: string }; run: (args: unknown, ctx: unknown) => Promise<string> }[] };
-    expect(c.made.spec).toMatchObject({ title: 'Rayboard', channels: 'channels', ambient: false, ownerIds: ['u_owner'] });
+    expect(c.made.spec).toMatchObject({ title: 'Rayboard', channels: 'channels', ambient: false });
+    // Whose account is the owner's is not the kit's: it neither reads that setting nor names anyone.
+    expect('ownerIds' in c.made.spec!).toBe(false);
     expect(made.sensors).toHaveLength(1);
     expect(made.tools.map((tool) => tool.spec.name)).toEqual(['rayboard_reply']);
     expect(made.tools[0]!.run({ notification: 0, content: 'x' }, null)).rejects.toThrow('positive integer');
-    // An owner id that is not an account id of the board's is no owner at all.
-    const loose = core({ TENERAL_RAYBOARD_URL: 'https://board.example', TENERAL_RAYBOARD_OWNER_ID: 'anton' });
-    kit({ core: loose as never });
-    expect(loose.made.spec).toMatchObject({ ownerIds: [] });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

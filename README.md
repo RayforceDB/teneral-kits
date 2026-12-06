@@ -53,6 +53,8 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   ```
 
   `env.core` is everything a kit may ask of the agent; see "The core" below.
+- `owner`, optional, for a chat service: the name of the owner's setting that holds their own
+  account ids there. The body reads it; the kit cannot, and never says who the owner is.
 - `settings`, optional: the names of the owner's settings the kit reads (`TENERAL_..._URL`). The core
   answers for these and for no others: a kit never sees the agent's keys.
 
@@ -92,8 +94,8 @@ keeps, and not one written for a newer.
 - `core.reply(message, content, ctx, signal)`: answers as `chat_reply` does.
 
 **A kit never says whose word is the owner's.** It says which account wrote a message, by the id
-the service gives, and may name the accounts the owner configured (`spec.ownerIds`). That such an
-account speaks for the owner, when talk is worth waking for, and what is known of who spoke are
+the service gives. Which accounts are the owner's the agent reads from the owner's own setting,
+named by the manifest's `owner`, and the kit is not shown it. That an account speaks for the owner, when talk is worth waking for, and what is known of who spoke are
 the agent's own, and no kit can take them over.
 
 A kit's tests lie beside it (`*.test.ts`) and run in this repository's CI against a stand-in for
