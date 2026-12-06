@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { githubAccount, GITHUB_ACCOUNT_KIND } from './account';
 import {
   github, githubNotificationPoller, githubRepository, sameGithubRepository, watchedRepositories,
-  GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, GITHUB_SOURCE,
+  GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, GITHUB_SPECIES_RECORD_KIND, GITHUB_SOURCE,
   type GithubCursor, type GithubNotificationCursor, type JournalEvent, type Sensor, type Upstream,
 } from './github';
 
@@ -50,8 +50,8 @@ export default (env: { core: Core }): { sensors: Sensor[] } => {
   const line = core.line();
   const emit = (s: { text: string }): void => { line.emit(s.text); };
   /** What a sensor reads to know where it was: the kit's notes of one kind, and what it told. */
-  const read = (kind: string) => (): JournalEvent[] => [
-    ...core.notes(kind).all().map((data) => ({ type: 'note', kind, data, text: '' })),
+  const read = (...kinds: string[]) => (): JournalEvent[] => [
+    ...kinds.flatMap(kind => core.notes(kind).all().map(data => ({ type: 'note', kind, data, text: '' }))),
     ...line.delivered().map((told) => ({ type: 'stimulus', source: GITHUB_SOURCE, text: told.text })),
   ];
   // The agent's own account: what `./one setup github` signed it in to.
@@ -60,7 +60,8 @@ export default (env: { core: Core }): { sensors: Sensor[] } => {
   const cursors = core.notes(GITHUB_CURSOR_KIND);
   const sensors: Sensor[] = githubWatches(core).map((watch) => () => github({
     ...watch,
-    events: read(GITHUB_CURSOR_KIND),
+    events: watch.upstream ? read(GITHUB_CURSOR_KIND, GITHUB_SPECIES_RECORD_KIND) : read(GITHUB_CURSOR_KIND),
+    recordSpeciesCommit: data => core.notes(GITHUB_SPECIES_RECORD_KIND).put(data),
     checkpoint: (cursor: GithubCursor) => {
       // One note replaces all feed cursors for a repository; one that says what the last already said is not set down again.
       const pending = cursors.all().findLast((data) => typeof data === 'object' && data !== null && !Array.isArray(data) && 'repository' in data && sameGithubRepository((data as { repository: unknown }).repository, watch.repository));

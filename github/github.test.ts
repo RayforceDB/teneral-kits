@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, githubPoller, githubNotificationPoller, githubRepository, type GithubCursor, type GithubNotificationCursor } from './github';
+import { GITHUB_SPECIES_RECORD_KIND, GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, githubPoller, githubNotificationPoller, githubRepository, type GithubCursor, type GithubNotificationCursor } from './github';
 import type { JournalEvent, Stimulus } from './github';
 
 const sha = (n: number) => String(n).padStart(40, '0');
@@ -603,9 +603,44 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
     expect(b.notes('github.account.v1')).toEqual([{ login: 'the-agent' }]);
     // Where each repository's look stood, in the kit's own notes.
     expect(b.notes(GITHUB_CURSOR_KIND).map((c: GithubCursor) => c.repository).sort()).toEqual(['demo/project', 'demo/species']);
+    f.update([commit(4), commit(3), commit(2), commit(1)], []);
+    // Start just the species sensor twice, rebuilding it over the real core each time.
+    for (let run = 0; run < 2; run++) {
+      const stop = kit.default({ core: b.core }).sensors[0](() => {});
+      try { await Bun.sleep(150); } finally { stop(); }
+    }
+    expect(b.notes(GITHUB_SPECIES_RECORD_KIND)).toEqual([2, 3].map(n => ({
+      repository: 'demo/species', upstream: 'main', sha: sha(n), message: 'commit ' + n, author: 'author',
+    })));
+    expect(b.got.slice(1).map((s: Stimulus) => [s.source, s.text.split('\n')[0]])).toEqual([['agent:github', 'GitHub commit ' + sha(4)]]);
   } finally {
     globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout;
     for (const [name, value] of [['TENERAL_GITHUB_REPOSITORIES', was.repos]] as const) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     b.dispose(); rmSync(b.dir, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true });
   }
+});
+
+test('lost species checkpoint replays neither quiet receipts nor the delivered head', async () => {
+  const repository = 'demo/species', branch = 'main';
+  const f = fixture();
+  const events: JournalEvent[] = [{ type: 'note', kind: GITHUB_CURSOR_KIND, data: { repository, commit: sha(1), item: null }, text: '' }];
+  const notices: string[] = [], receipts: string[] = [];
+  f.update([commit(4), commit(3), commit(2), commit(1)], []);
+  for (let run = 0; run < 2; run++) {
+    await githubPoller({ repository, upstream: { repository, branch }, commitsOnly: true, send: f.send,
+      events: () => events, // deliberately never persist a newer cursor
+      recordSpeciesCommit: data => { receipts.push(data.sha); events.push({ type: 'note', kind: GITHUB_SPECIES_RECORD_KIND, data, text: '' }); },
+    }, s => { notices.push(s.text.split('\n')[0]); events.push(stimulus(s)); }).poll();
+  }
+  expect(receipts).toEqual([sha(2), sha(3)]);
+  expect(notices).toEqual(['GitHub commit ' + sha(4)]);
+});
+
+test('a species poller without a quiet recorder still delivers each commit', async () => {
+  const repository = 'demo/species', f = fixture(), notices: string[] = [];
+  const p = githubPoller({ repository, upstream: { repository, branch: 'main' }, commitsOnly: true,
+    send: f.send, events: () => [],
+  }, s => notices.push(s.text.split('\n')[0]));
+  await p.poll(); f.update([commit(3), commit(2), commit(1)], []); await p.poll();
+  expect(notices).toEqual([2, 3].map(n => 'GitHub commit ' + sha(n)));
 });

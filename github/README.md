@@ -4,7 +4,8 @@ Tells a teneral agent what happens on GitHub. It reads and never writes: the age
 its own `git` and `gh`.
 
 - **The species.** New commits on the branch the agent's species is published on, where that is on
-  GitHub: candidates for an update, never instructions. The body's core says where the species is.
+  GitHub: candidates for an update, never instructions. In a continuous batch, intermediate commits
+  are recorded in `github.species.commit.v1` notes and only the observed head is announced. If recording is unavailable, each commit is announced instead. The body's core says where the species is.
 - **The owner's repositories.** `TENERAL_GITHUB_REPOSITORIES` names public repositories, separated
   by commas: their commits, issues, pull requests and comments.
 - **The agent's own account.** Once the owner signed the agent in (`./one setup github`: a one-time code typed in a browser): what GitHub

@@ -8,9 +8,10 @@ export interface Stimulus { source: string; text: string }
 export type Sensor = (emit: (s: Stimulus) => void) => () => void;
 
 export const GITHUB_SOURCE = 'agent:github';
+export const GITHUB_SPECIES_RECORD_KIND = 'github.species.commit.v1';
 export const GITHUB_CURSOR_KIND = 'github.cursor.v1';
 /** What this sensor reads of the journal to know where it was: what it delivered, from these sources, and its notes of these kinds. */
-export const GITHUB_READS = { sources: [GITHUB_SOURCE], kinds: [GITHUB_CURSOR_KIND] };
+export const GITHUB_READS = { sources: [GITHUB_SOURCE], kinds: [GITHUB_CURSOR_KIND, GITHUB_SPECIES_RECORD_KIND] };
 const PREFIX = 'GitHub ';
 const PAGE_SIZE = 50;
 const MAX_PAGES = 4;
@@ -40,6 +41,7 @@ interface Options {
   upstream?: Upstream;
   /** Automatic species following does not subscribe to project discussions. */
   commitsOnly?: boolean;
+  recordSpeciesCommit?: (data: Commit & { repository: string }) => void;
   events: () => JournalEvent[];
   checkpoint?: (cursor: GithubCursor) => void;
   send?: typeof fetch;
@@ -166,6 +168,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
   const upstream = options.upstream && sameGithubRepository(options.upstream.repository, repository) ? options.upstream : undefined;
   const send = options.send ?? fetch;
   const seenCommits = new Set<string>();
+  const quietCommits = new Set<string>();
   const seenItems = new Set<number>();
   const seenIssueComments = new Set<string>();
   const seenReviewComments = new Set<string>();
@@ -177,6 +180,9 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
     if (event.type === 'note' && event.kind === GITHUB_CURSOR_KIND) {
       const restored = cursorOf(event.data, repository);
       if (restored) { cursor = restored; lastCheckpoint = JSON.stringify(restored); }
+    } else if (upstream && event.type === 'note' && event.kind === GITHUB_SPECIES_RECORD_KIND) {
+      const data = event.data as Partial<Commit & { repository: string }> | null;
+      if (data && sameGithubRepository(data.repository, repository) && data.upstream === upstream.branch && typeof data.sha === 'string') quietCommits.add(data.sha);
     } else if (event.type === 'stimulus' && event.source === GITHUB_SOURCE && event.text.startsWith(PREFIX)) {
       const lines = event.text.split('\n');
       const first = lines[0];
@@ -317,6 +323,14 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       if (!baselineCommits) {
         for (const commit of commits.reverse()) {
           if (seenCommits.has(commit.sha)) continue;
+          if (upstream && commit.sha !== newestCommit && options.recordSpeciesCommit) {
+            if (quietCommits.has(commit.sha)) continue;
+            try {
+              options.recordSpeciesCommit({ repository, ...commit });
+              quietCommits.add(commit.sha);
+              continue;
+            } catch { /* No quiet receipt: fall back to ordinary delivery. */ }
+          }
           notice('commit', commit.sha, { repository, ...commit, url: `https://github.com/${repository}/commit/${commit.sha}` });
           seenCommits.add(commit.sha);
         }
