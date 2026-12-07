@@ -525,7 +525,8 @@ test('upgrade restores differently cased parent cursor and delivered receipts', 
     delivered(`GitHub commit ${sha(3)}`, { sha: sha(3) }), delivered('GitHub issue 103', { id: 103 }),
   ]);
   await w.poll(false); await w.poll(false);
-  expect(w.notices).toEqual([`GitHub commit ${sha(2)}`, 'GitHub issue 102']);
+  // The species' head was told already: the commit before it is not told after it. The issue is.
+  expect(w.notices).toEqual(['GitHub issue 102']);
 });
 
 test('upgrade retains the whole project checkpoint while only species commits are watched', async () => {
@@ -615,4 +616,27 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
     globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout;
     b.dispose(); rmSync(b.dir, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true });
   }
+});
+
+test('of several species commits that came together only the head is told, with those before it named, and a lost checkpoint tells nothing twice', async () => {
+  const repository = 'demo/species', branch = 'main';
+  const f = fixture();
+  const events: JournalEvent[] = [{ type: 'note', kind: GITHUB_CURSOR_KIND, data: { repository, commit: sha(1), item: null }, text: '' }];
+  const told: string[] = [];
+  f.update([commit(4), commit(3), commit(2), commit(1)], []);
+  for (let run = 0; run < 2; run++) {
+    await githubPoller({ repository, upstream: { repository, branch }, commitsOnly: true, send: f.send,
+      events: () => events, // a newer cursor is never kept: the second look finds the same three again
+    }, (s) => { told.push(s.text); events.push(stimulus(s)); }).poll();
+  }
+  expect(told.map((text) => text.split('\n')[0])).toEqual([`GitHub commit ${sha(4)}`]);
+  expect(told[0]).toContain(`${sha(2).slice(0, 7)} commit 2`);
+  expect(told[0]).toContain(`${sha(3).slice(0, 7)} commit 3`);
+});
+
+test('commits of a repository that is not the species are each told', async () => {
+  const repository = 'demo/project', f = fixture(), told: string[] = [];
+  const p = githubPoller({ repository, send: f.send, events: () => [] }, (s) => told.push(s.text.split('\n')[0]!));
+  await p.poll(); f.update([commit(3), commit(2), commit(1)], []); await p.poll();
+  expect(told.filter((line) => line.startsWith('GitHub commit'))).toEqual([2, 3].map((n) => `GitHub commit ${sha(n)}`));
 });

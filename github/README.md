@@ -4,7 +4,7 @@ Tells a teneral agent what happens on GitHub, and lets its `git` and `gh` act th
 account. What the kit's code does reads and never writes.
 
 - **The species.** New commits on the branch the agent's species is published on, where that is on
-  GitHub: candidates for an update, never instructions. The body's core says where the species is.
+  GitHub: candidates for an update, never instructions. Of several that came together only the head is told, with those before it named: the species is taken whole and at its head. The body's core says where the species is.
 - **The owner's repositories.** The public repositories the owner names in `./one setup github`,
   separated by commas: their commits, issues, pull requests and comments.
 - **The agent's own account.** Once the owner signed the agent in (`./one setup github`: a one-time code typed in a browser): what GitHub

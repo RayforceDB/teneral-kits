@@ -324,10 +324,16 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       }
       // Oldest first within a batch. Initial contact is a baseline, not hundreds of historical wakes.
       if (!baselineCommits) {
-        for (const commit of commits.reverse()) {
-          if (seenCommits.has(commit.sha)) continue;
+        // The species is taken whole and at its head, so of several commits that came together only the head is told,
+        // with what came before it named in the same telling: eight commits pushed at once were eight wakes, seven of
+        // them for a state nobody was to take. Nothing is kept of the others: they are never the head again.
+        const fresh = commits.reverse().filter((commit) => !seenCommits.has(commit.sha));
+        const before = fresh.filter((commit) => 'upstream' in commit && commit.sha !== newestCommit);
+        for (const commit of fresh) {
+          if (before.includes(commit)) continue;
+          const earlier = 'upstream' in commit && before.length > 0 ? { earlier: before.map((c) => `${c.sha.slice(0, 7)} ${String(c.message).split('\n')[0]!.slice(0, 120)}`) } : {};
           // A commit of the species is every agent's; one elsewhere is about its repository.
-          notice('commit', commit.sha, { repository, ...commit, url: `https://github.com/${repository}/commit/${commit.sha}` }, 'upstream' in commit ? undefined : `https://github.com/${repository}`);
+          notice('commit', commit.sha, { repository, ...commit, ...earlier, url: `https://github.com/${repository}/commit/${commit.sha}` }, 'upstream' in commit ? undefined : `https://github.com/${repository}`);
           seenCommits.add(commit.sha);
         }
       }
