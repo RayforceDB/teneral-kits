@@ -333,18 +333,5 @@ export default (env: { core: Core }) => {
   });
   return {
     sensors: [rayboard({ url, token, ...(ca === undefined ? {} : { ca }) }, line, 60_000)],
-    // The same answer as chat_reply gives, under the name an older generation's stimuli may still call it by.
-    tools: [{
-      spec: {
-        name: 'rayboard_reply',
-        description: 'Reply in the Rayboard place a notification came from: its channel, its direct conversation or its task thread. The same as chat_reply with message rayboard:<notification>.',
-        parameters: { type: 'object', properties: { notification: { type: 'integer' }, content: { type: 'string' } }, required: ['notification', 'content'] },
-      },
-      async run(args: unknown, ctx: unknown, signal?: AbortSignal): Promise<string> {
-        const a = args as Row;
-        if (!Number.isSafeInteger(a.notification) || (a.notification as number) <= 0) throw new Error('notification must be a positive integer');
-        return core.reply(`rayboard:${a.notification}`, String(a.content), ctx, signal);
-      },
-    }],
   };
 };

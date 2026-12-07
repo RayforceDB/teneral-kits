@@ -217,10 +217,10 @@ test('the kit brings the service under the settings its owner gave, and says so 
   const dir = mkdtempSync(join(tmpdir(), 'rayboard-kit-'));
   try {
     const c = core({ url: 'https://board.example', token: `rb_a_abcdefgh_${'A'.repeat(43)}` });
-    const made = kit({ core: c as never }) as { sensors: unknown[]; tools: { spec: { name: string }; run: (args: unknown, ctx: unknown) => Promise<string> }[] };
+    const made = kit({ core: c as never }) as { sensors: unknown[]; tools?: unknown[] };
     expect(c.made.spec).toMatchObject({ title: 'Rayboard', channels: 'channels' });
     expect(made.sensors).toHaveLength(1);
-    expect(made.tools.map((tool) => tool.spec.name)).toEqual(['rayboard_reply']);
-    expect(made.tools[0]!.run({ notification: 0, content: 'x' }, null)).rejects.toThrow('positive integer');
+    // It answers through the body's own chat tools and brings none.
+    expect(made.tools).toBeUndefined();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
