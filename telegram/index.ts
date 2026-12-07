@@ -796,11 +796,6 @@ export const telegramService = {
       say: async (writing: boolean) => { if (writing) await ask('sendChatAction', { ...to, action: 'typing' }, false); },
     };
   },
-  async channelKey(_ctx: unknown) {
-    const ids = new Map<string, string>();
-    for (const row of shown()) if (typeof row.chat === 'string' && Number.isSafeInteger(row.chat_id)) ids.set(row.chat.toLowerCase(), String(row.chat_id));
-    return (channel: string) => ids.get(channel.trim().toLowerCase()) ?? channel.trim().toLowerCase();
-  },
   knows(_ctx: unknown, events: { type: string; source?: string; text?: string }[], user: string) {
     const id = userId(user);
     if (K.line.isOwner(String(id))) return true;

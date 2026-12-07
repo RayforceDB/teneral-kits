@@ -925,12 +925,6 @@ export const zulipService = {
   },
   // A mention of everyone, written as Zulip's silent mention: it reads the same and notifies nobody.
   hush: (content: string) => content.replace(/@\*\*(all|everyone|channel|stream|topic)\*\*/g, '@_**$1**'),
-  async channelKey(_ctx: unknown) {
-    const subscribed = (await zulipRequest('users/me/subscriptions')).subscriptions;
-    const ids = new Map<string, string>();
-    if (Array.isArray(subscribed)) for (const s of subscribed) if (typeof s?.name === 'string' && Number.isSafeInteger(s.stream_id)) ids.set(s.name.toLowerCase(), String(s.stream_id));
-    return (channel: string) => { const plain = channel.trim().replace(/^#/, '').toLowerCase(); return ids.get(plain) ?? plain; };
-  },
   knows(_ctx: unknown, events: { type: string; source?: string; text?: string }[], user: string) {
     const id = userId(user);
     if (K.line.isOwner(String(id))) return true;

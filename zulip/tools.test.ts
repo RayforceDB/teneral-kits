@@ -226,14 +226,3 @@ test('a mention of everyone goes out as written only in a turn the owner\'s own 
   expect(z.asked.at(-1)!.body.content).toBe('@**all** the release is out');
 });
 
-test('one channel is one for the hourly bound, whatever it was called by', async () => {
-  const z = zulipAt((url) => (url.pathname.endsWith('/subscriptions') ? { subscriptions: [{ name: 'General', stream_id: 5 }] } : { id: 704 }));
-  const intent = (channel: string): void => { appendEvent(z.ctx.journal, 'g', { type: 'tool.intent', callId: `c-${channel}`, name: 'chat_send', args: { service: 'zulip', channel, thread: 't', content: 'x' } }); };
-  for (const called of ['general', '#General', '5']) intent(called);
-  // This call's own intent, as the turn journals it before the tool runs.
-  intent('GENERAL');
-  await expect(chatSend.run({ service: 'zulip', channel: 'GENERAL', thread: 't', content: 'a fourth' }, z.ctx)).rejects.toThrow('within the hour');
-  // Another channel is another.
-  intent('random');
-  expect(await chatSend.run({ service: 'zulip', channel: 'random', thread: 't', content: 'first there' }, z.ctx)).toBe('Message sent as zulip:704.');
-});
