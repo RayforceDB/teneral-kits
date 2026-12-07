@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { afterEach } from 'bun:test';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { files, replyRoute, typingTarget, zulipAt as kitAt, zulipReply, zulipService } from './index';
 
@@ -37,18 +37,18 @@ afterEach(() => {
 });
 
 /** An agent with the kit, Zulip configured, and a Zulip that answers from `answer` and keeps what it was asked. */
-function zulipAt(answer: (url: URL, method: string, body: URLSearchParams) => unknown) {
+function zulipAt(answer: (url: URL, method: string, body: URLSearchParams, init: RequestInit) => unknown) {
   const b = bench('zulip', MANIFEST, { settings: { site: 'https://example.test', email: 'mica@test', api_key: 'fake' } });
   benches.push(b);
-  const { workspace, journal } = b;
+  const { workspace } = b;
   mkdirSync(join(workspace, '.teneral'));
   kitAt({ core: b.core, workspace });
   const asked: { path: string; method: string; body: Record<string, string>; query: Record<string, string> }[] = [];
   globalThis.fetch = (async (input: URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
-    const body = new URLSearchParams(init.body === undefined ? '' : String(init.body));
+    const body = init.body instanceof URLSearchParams ? init.body : new URLSearchParams();
     asked.push({ path: url.pathname, method: init.method ?? 'GET', body: Object.fromEntries(body), query: Object.fromEntries(url.searchParams) });
-    const made = answer(url, init.method ?? 'GET', body);
+    const made = await answer(url, init.method ?? 'GET', body, init);
     return made instanceof Response ? made : new Response(JSON.stringify({ result: 'success', ...(made as object) }));
   }) as unknown as typeof fetch;
   return { asked, b, ctx: b.ctx };
@@ -92,6 +92,166 @@ test('a Zulip write that got no answer, or a server error, may have been applied
   await expect(chatReply.run({ message: 'zulip:641', content: 'x' }, down.ctx)).rejects.toThrow('part 1 of 1 may or may not have been sent: Zulip HTTP 502. Read the conversation back');
   const refused = zulipAt((url, method) => (url.pathname.endsWith('/users/me') ? { user_id: 99 } : method === 'GET' ? { message: { type: 'stream', stream_id: 5, subject: 't' } } : new Response('{}', { status: 400 })));
   await expect(chatReply.run({ message: 'zulip:641', content: 'x' }, refused.ctx)).rejects.toThrow('part 1 of 1 was not sent: Zulip HTTP 400');
+});
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a+XcAAAAASUVORK5CYII=', 'base64');
+const UPLOAD = '/user_uploads/1/ab/random/screen_shot.png';
+const STREAM = { service: 'zulip', channel: 'engineering', thread: 'release notes' };
+
+test('ordinary Zulip chat tools upload one image and keep caption, stream topic, and DM recipients', async () => {
+  const uploads: File[] = [];
+  const z = zulipAt((url, method, _body, init) => {
+    expect(url.origin).toBe('https://example.test');
+    expect(init.redirect).toBe('error');
+    expect(new Headers(init.headers).get('authorization')).toBe('Basic ' + Buffer.from('mica@test:fake').toString('base64'));
+    if (url.pathname === '/api/v1/user_uploads') {
+      expect(method).toBe('POST');
+      expect(new Headers(init.headers).has('content-type')).toBe(false);
+      expect(init.body).toBeInstanceOf(FormData);
+      const file = (init.body as FormData).get('filename');
+      expect(file).toBeInstanceOf(File);
+      uploads.push(file as File);
+      return uploads.length === 1 ? { url: UPLOAD } : { uri: url.origin + UPLOAD };
+    }
+    if (url.pathname.endsWith('/users/me')) return { user_id: 99 };
+    if (method === 'GET') return { message: url.pathname.endsWith('/640')
+      ? { type: 'stream', stream_id: 5, subject: 'original topic' }
+      : { type: 'private', sender_id: 7, display_recipient: [{ id: 99 }, { id: 7 }, { id: 8 }] } };
+    expect(url.pathname).toBe('/api/v1/messages');
+    return { id: 704 };
+  });
+  const relative = 'screen[shot.jpg';
+  const absolute = join(z.ctx.workspace, relative);
+  writeFileSync(absolute, PNG);
+  const caption = 'Screenshot with **details**.\n\n```';
+  const content = `[screen_shot.png](${UPLOAD})\n\n${caption}`;
+  expect(await chatSend.run({ ...STREAM, content: caption, file: relative }, z.ctx)).toBe('Message sent as zulip:704.');
+  expect(await chatReply.run({ message: 'zulip:640', content: caption, file: absolute }, z.ctx)).toBe('Reply sent as zulip:704.');
+  await chatReply.run({ message: 'zulip:641', content: caption, file: relative }, z.ctx);
+  await chatReply.run({ message: 'zulip:641', content: caption, file: relative, everyone: true }, z.ctx);
+  z.b.paired.add('7');
+  await chatSend.run({ service: 'zulip', user: '7', content: caption, file: relative }, z.ctx);
+  await expect(chatSend.run({ service: 'zulip', user: '123', content: caption, file: relative }, z.ctx)).rejects.toThrow('123 is none of these');
+  expect(z.asked.filter(request => request.method === 'POST').map(request => request.path)).toEqual(
+    Array.from({ length: 5 }, () => ['/api/v1/user_uploads', '/api/v1/messages']).flat(),
+  );
+  expect(z.asked.filter(request => request.path === '/api/v1/messages').map(request => request.body)).toEqual([
+    { type: 'stream', to: '"engineering"', topic: 'release notes', content },
+    { type: 'stream', to: '5', topic: 'original topic', content },
+    { type: 'direct', to: '[7]', content },
+    { type: 'direct', to: '[7,8]', content },
+    { type: 'direct', to: '[7]', content },
+  ]);
+  for (const upload of uploads) {
+    expect(upload.name).toBe('screen_shot.png');
+    expect(upload.type).toBe('image/png');
+    expect(Buffer.from(await upload.arrayBuffer())).toEqual(PNG);
+  }
+});
+
+test('invalid Zulip attachments and captions are rejected before uploading', async () => {
+  const z = zulipAt(() => { throw new Error('unexpected network request'); });
+  const file = (name: string) => join(z.ctx.workspace, name);
+  mkdirSync(file('directory.png'));
+  writeFileSync(file('empty.png'), '');
+  writeFileSync(file('markup.png'), '<svg></svg>');
+  writeFileSync(file('large.png'), PNG);
+  truncateSync(file('large.png'), 10 * 1024 * 1024 + 1);
+  writeFileSync(file('picture.png'), PNG);
+  symlinkSync(file('picture.png'), file('link.png'));
+  writeFileSync(file('contains.png'), Buffer.concat([PNG, Buffer.from('fake')]));
+  writeFileSync(file('encoded.png'), Buffer.concat([PNG, Buffer.from('bWljYUB0ZXN0OmZha2U=')]));
+  writeFileSync(file('fake.png'), PNG);
+  for (const [path, error] of [
+    ['https://elsewhere.test/remote.png', 'local file path'],
+    ['missing.png', 'local regular file'],
+    ['directory.png', 'local regular file'],
+    ['link.png', 'local regular file'],
+    ['empty.png', 'must be PNG'],
+    ['markup.png', 'must be PNG'],
+    ['large.png', 'exceeds 10 MiB'],
+    ['contains.png', 'contains account credentials'],
+    ['encoded.png', 'contains account credentials'],
+    ['fake.png', 'contains account credentials'],
+  ]) {
+    await expect(chatSend.run({ ...STREAM, file: path, content: 'caption' }, z.ctx)).rejects.toThrow(error!);
+  }
+  await expect(chatSend.run({ ...STREAM, file: 'picture.png', content: 'a'.repeat(9501) }, z.ctx)).rejects.toThrow('9500 characters');
+  await expect(chatSend.run({ ...STREAM, file: 'picture.png', content: 'caption', choices: ['yes'] }, z.ctx)).rejects.toThrow('shows no choices');
+  expect(z.asked).toEqual([]);
+});
+
+test('a Zulip image reply without a safe route stops before uploading', async () => {
+  const z = zulipAt(url => url.pathname.endsWith('/users/me') ? { user_id: 99 }
+    : { message: { type: 'private', sender_id: 99, display_recipient: [{ id: 99 }, { id: 7 }, { id: 8 }] } });
+  writeFileSync(join(z.ctx.workspace, 'image.png'), PNG);
+  await expect(chatReply.run({ message: 'zulip:641', file: 'image.png', content: 'caption' }, z.ctx)).rejects.toThrow('Cannot safely route a reply');
+  expect(z.asked.map(request => request.method)).toEqual(['GET', 'GET']);
+});
+
+test('failed uploads and unsafe upload receipts never send a Zulip message', async () => {
+  const urls = [
+    'https://elsewhere.test' + UPLOAD, '//' + 'example.test' + UPLOAD,
+    'https://fake@example.test' + UPLOAD, '/api/v1/users/me',
+    '/user_uploads/../users/me', '/user_uploads/1/%2e%2e/x.png', '/user_uploads/1/%2f/x.png',
+    '/user_uploads/thumbnail/1/x.png', '/user_uploads/temporary/123',
+    '/user_uploads/1/a\\x.png', '/user_uploads/1/x).png', '/user_uploads/1/x.png?y=1',
+    '/user_uploads/1/x.png#hash', '/user_uploads/1/x.png\n', '/user_uploads/1/fake.png',
+  ];
+  const attempts = [
+    ...urls.map(url => [() => ({ url }), 'Zulip returned an unsafe image upload link'] as const),
+    [() => new Response('', { status: 307, headers: { location: 'https://elsewhere.test/' } }), 'Zulip HTTP 307'],
+    [() => new Response('fake', { status: 502 }), 'Zulip HTTP 502'],
+    [() => new Response('fake'), 'Zulip returned an invalid response'],
+    [() => { throw new Error('fake'); }, 'no answer from Zulip for the image upload'],
+  ] as const;
+  for (const [answer, error] of attempts) {
+    const z = zulipAt(answer);
+    writeFileSync(join(z.ctx.workspace, 'image.png'), PNG);
+    await expect(chatSend.run({ ...STREAM, file: 'image.png', content: 'caption' }, z.ctx)).rejects.toThrow(`was not sent: ${error}`);
+    expect(z.asked.map(request => request.path)).toEqual(['/api/v1/user_uploads']);
+  }
+});
+
+test('after uploading, an ambiguous Zulip message send is reported once and never retried', async () => {
+  const attempts = [
+    [() => { throw new Error('fake'); }, 'no answer from Zulip'],
+    [() => new Response('fake', { status: 502 }), 'Zulip HTTP 502'],
+    [() => new Response('fake'), 'Zulip returned an invalid response'],
+    [() => ({}), 'no valid message id'],
+    [() => ({ id: '704' }), 'no valid message id'],
+  ] as const;
+  for (const [answer, error] of attempts) {
+    const z = zulipAt(url => url.pathname === '/api/v1/user_uploads' ? { url: UPLOAD } : answer());
+    writeFileSync(join(z.ctx.workspace, 'image.png'), PNG);
+    await expect(chatSend.run({ ...STREAM, file: 'image.png', content: 'caption' }, z.ctx)).rejects.toThrow(`may or may not have been sent: ${error}`);
+    expect(z.asked.map(request => request.path)).toEqual(['/api/v1/user_uploads', '/api/v1/messages']);
+  }
+});
+
+test('a maximum-length Zulip caption fits in one message, even with a long upload link', async () => {
+  const url = '/user_uploads/1/' + 'a'.repeat(298);
+  const z = zulipAt(request => request.pathname === '/api/v1/user_uploads' ? { url } : { id: 704 });
+  const file = 'f'.repeat(76) + '.png';
+  writeFileSync(join(z.ctx.workspace, file), PNG);
+  const caption = 'a'.repeat(9500);
+  expect(await chatSend.run({ ...STREAM, file, content: caption }, z.ctx)).toBe('Message sent as zulip:704.');
+  expect(z.asked.map(request => request.path)).toEqual(['/api/v1/user_uploads', '/api/v1/messages']);
+  const content = z.asked.at(-1)!.body.content!;
+  expect(content).toBe(`[${file}](${url})\n\n${caption}`);
+  expect(content.length).toBeLessThanOrEqual(10_000);
+});
+
+test('an aborted Zulip image send does not post after uploading', async () => {
+  const controller = new AbortController();
+  const z = zulipAt((_url, _method, _body, init) => {
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+    return { url: UPLOAD };
+  });
+  writeFileSync(join(z.ctx.workspace, 'image.png'), PNG);
+  await expect(chatSend.run({ ...STREAM, file: 'image.png', content: 'caption' }, z.ctx, controller.signal)).rejects.toThrow('was not sent: Zulip request cancelled');
+  expect(z.asked.map(request => request.path)).toEqual(['/api/v1/user_uploads']);
 });
 
 test('chat_history on Zulip reads a topic or a conversation back, each message named as the tools take it', async () => {

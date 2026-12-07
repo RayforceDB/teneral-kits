@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 
 // Zulip for a teneral agent: what is said to it and around it in, the agent's answers out.
 //
@@ -37,7 +37,7 @@ interface Shared { name: string; members: (place: Place) => Promise<Member[] | n
 /** The largest picture fetched to be shown, as the body keeps them. */
 let imageMax = 10 * 1024 * 1024;
 /** What the hands below work with: set when the kit is loaded. */
-let K: { core: Core; line: Line; credentials: () => Credentials | undefined; send?: typeof fetch };
+let K: { core: Core; line: Line; workspace: string; credentials: () => Credentials | undefined; send?: typeof fetch };
 
 interface Credentials { site: string; email: string; api_key: string }
 /** What the owner answered at `./one setup zulip`, as it may be used: an address over https that holds no name or password. */
@@ -739,24 +739,48 @@ export function zulipReactionPoller(o: Options) {
 
 // --- the agent's hands ---
 
-export async function zulipRequest(path: string, method = 'GET', fields?: Record<string, string>, send: typeof fetch = K.send ?? fetch): Promise<any> {
+function configured(): Credentials {
   const c = K.credentials();
   if (!c) throw new Error('Zulip is not configured: your owner connects it with ./one setup zulip, at a terminal on their machine');
+  return c;
+}
+
+function authorization(c: Credentials): string {
+  return 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64');
+}
+
+export async function zulipRequest(path: string, method = 'GET', fields?: Record<string, string>, send: typeof fetch = K.send ?? fetch): Promise<any> {
+  return request(configured(), send, path, method, fields);
+}
+
+async function request(c: Credentials, send: typeof fetch, path: string, method: string, fields?: Record<string, string> | FormData, signal?: AbortSignal): Promise<any> {
   const url = new URL('/api/v1/' + path, c.site);
-  if (method === 'GET' && fields) url.search = new URLSearchParams(fields).toString();
+  const form = fields instanceof FormData ? fields : new URLSearchParams(fields);
+  if (method === 'GET' && fields) url.search = form.toString();
+  const upload = path === 'user_uploads';
+  const message = path === 'messages' && method === 'POST';
+  const uncertain = method !== 'GET' && !upload;
+  const timeout = AbortSignal.timeout(upload ? 30_000 : 20_000);
+  const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (stop.aborted) throw new Error('Zulip request cancelled before it started');
   let r: Response;
   try {
-    r = await send(url, { method, headers: { Authorization: 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64') },
-      body: method === 'GET' ? undefined : new URLSearchParams(fields), redirect: 'error', signal: AbortSignal.timeout(20_000) });
-  } catch (err) {
-    // A write that was cut off may have arrived: only a read is safe to call failed.
-    if (method !== 'GET') throw K.core.maybeSent(`no answer from Zulip (${err instanceof Error ? err.name : 'error'})`);
-    throw err;
+    r = await send(url, { method, headers: { Authorization: authorization(c) },
+      body: method === 'GET' ? undefined : form, redirect: 'error', signal: stop });
+  } catch {
+    if (uncertain) throw K.core.maybeSent('no answer from Zulip');
+    throw new Error(upload ? 'no answer from Zulip for the image upload' : 'no answer from Zulip');
   }
-  if (r.status >= 500 && method !== 'GET') throw K.core.maybeSent(`Zulip HTTP ${r.status}`);
+  if (uncertain && (r.status >= 500 || (message && (r.status === 408 || r.status < 400 && !r.ok)))) throw K.core.maybeSent(`Zulip HTTP ${r.status}`);
   if (!r.ok) throw new Error(`Zulip HTTP ${r.status}; response omitted`);
-  const data = await r.json();
-  if (data.result !== 'success') throw new Error('Zulip request was not successful');
+  const invalidReceipt = 'Zulip returned an invalid response';
+  let data;
+  try { data = await r.json(); }
+  catch { throw message ? K.core.maybeSent(invalidReceipt) : new Error(invalidReceipt); }
+  if (message && data?.result !== 'error' && (data?.result !== 'success' || !Number.isSafeInteger(data.id) || data.id < 1)) {
+    throw K.core.maybeSent('no valid message id in Zulip’s receipt');
+  }
+  if (data?.result !== 'success') throw new Error('Zulip request was not successful');
   return data;
 }
 export function replyRoute(message: any, self: number, group = false): Record<string, string> {
@@ -845,6 +869,75 @@ const userId = (value: string): number => {
 };
 const HISTORY_CHARS = 2000;
 const FILE_MAX_BYTES = 5_000_000;
+const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+const MESSAGE_LIMIT = 10_000;
+// Leave space for the Markdown link, including the upload path.
+const CAPTION_LIMIT = 9_500;
+
+function imageType(bytes: Buffer): { mime: string; ext: string } {
+  const at = (offset: number, header: string) => bytes.subarray(offset, offset + header.length).toString('latin1') === header;
+  if (at(0, '\x89PNG\r\n\x1a\n')) return { mime: 'image/png', ext: '.png' };
+  if (at(0, '\xff\xd8\xff')) return { mime: 'image/jpeg', ext: '.jpg' };
+  if (at(0, 'GIF87a') || at(0, 'GIF89a')) return { mime: 'image/gif', ext: '.gif' };
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return { mime: 'image/webp', ext: '.webp' };
+  throw new Error('Zulip attachments must be PNG, JPEG, GIF, or WebP images');
+}
+
+function readUpload(workspace: string, file: string): Buffer {
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(file)) throw new Error('Zulip attachments require a local file path');
+  const path = isAbsolute(file) ? file : join(workspace, file);
+  let fd: number;
+  try {
+    // Nonblocking open avoids waiting on a pipe before we can check the opened file's type.
+    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  } catch { throw new Error('cannot open the Zulip attachment as a local regular file'); }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error('Zulip attachments require a local regular file');
+    if (stat.size > UPLOAD_MAX_BYTES) throw new Error('the Zulip attachment exceeds 10 MiB');
+    const bytes = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const read = readSync(fd, bytes, length, bytes.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    if (length !== stat.size) throw new Error('the Zulip attachment changed while it was read');
+    return bytes.subarray(0, length);
+  } finally { closeSync(fd); }
+}
+
+function uploadPath(value: unknown, site: string): string | undefined {
+  if (typeof value !== 'string') return;
+  const path = value.startsWith(site + '/') ? value.slice(site.length) : value;
+  // The filename we submit is ASCII. Only accept plain upload paths that can be used in Markdown.
+  if (!/^\/user_uploads\/[A-Za-z0-9_./+-]{1,300}$/.test(path) || path.trim() !== path || path.includes('..')) return;
+  const segments = path.slice('/user_uploads/'.length).split('/');
+  if (segments.length < 2 || segments.some(segment => segment === '' || segment === '.') ||
+      segments[0] === 'thumbnail' || segments[0] === 'temporary') return;
+  return path;
+}
+
+async function post(c: Credentials, send: typeof fetch, fields: Record<string, string>, content: string, signal?: AbortSignal, file?: string): Promise<string> {
+  if (file !== undefined) {
+    if (content.length > CAPTION_LIMIT) throw new Error(`a Zulip image caption can contain up to ${CAPTION_LIMIT} characters`);
+    const bytes = readUpload(K.workspace, file);
+    const { mime, ext } = imageType(bytes);
+    const name = basename(file, extname(file)).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 76) + ext;
+    const secrets = [c.api_key, authorization(c).slice('Basic '.length)];
+    if (secrets.some(secret => bytes.includes(secret) || basename(file).includes(secret) || name.includes(secret))) {
+      throw new Error('the Zulip attachment contains account credentials');
+    }
+    const form = new FormData();
+    form.set('filename', new Blob([new Uint8Array(bytes)], { type: mime }), name);
+    const receipt = await request(c, send, 'user_uploads', 'POST', form, signal);
+    const path = uploadPath(receipt.url ?? receipt.uri, c.site);
+    if (path === undefined || secrets.some(secret => path.includes(secret))) throw new Error('Zulip returned an unsafe image upload link');
+    // Put the link on its own line before the caption, whose Markdown may open a code block.
+    content = `[${name}](${path})\n\n${content}`;
+  }
+  return String((await request(c, send, 'messages', 'POST', { ...fields, content }, signal)).id);
+}
 
 /** GET /users is a single snapshot. The listener cache can outlive renames and deactivations. */
 async function lookupName(credentials: Options['credentials'], send: typeof fetch, name: string, signal?: AbortSignal): Promise<Place[] | null> {
@@ -889,18 +982,20 @@ async function lookupName(credentials: Options['credentials'], send: typeof fetc
 
 /** Zulip, as the body's chat tools use it. */
 export const zulipService = {
-  limit: 10_000,
-  async reply(_ctx: unknown, id: string, content: string, everyone: boolean) {
-    if (!/^[1-9][0-9]{0,18}$/.test(id)) throw new Error('a Zulip message is named by its numeric id');
-    const original = await zulipRequest(`messages/${id}`, 'GET', { apply_markdown: 'false' });
-    const me = await zulipRequest('users/me');
-    const result = await zulipRequest('messages', 'POST', { ...replyRoute(original.message, me.user_id, everyone), content });
-    return String(result.id);
+  limit: MESSAGE_LIMIT,
+  carries: { file: { caption: CAPTION_LIMIT } },
+  async reply(_ctx: unknown, id: string, content: string, everyone: boolean, signal?: AbortSignal, more?: { file?: string }) {
+    const path = `messages/${messageId(id)}`;
+    const c = configured();
+    const send = K.send ?? fetch;
+    const original = await request(c, send, path, 'GET', { apply_markdown: 'false' }, signal);
+    const me = await request(c, send, 'users/me', 'GET', undefined, signal);
+    return post(c, send, replyRoute(original.message, me.user_id, everyone), content, signal, more?.file);
   },
-  async send(_ctx: unknown, to: any, content: string) {
+  async send(_ctx: unknown, to: { user: string } | { channel: string; thread: string }, content: string, signal?: AbortSignal, more?: { file?: string }) {
     const fields: Record<string, string> = 'user' in to ? { type: 'direct', to: JSON.stringify([userId(to.user)]) }
       : { type: 'stream', to: /^[1-9][0-9]*$/.test(to.channel) ? to.channel : JSON.stringify(to.channel), topic: to.thread };
-    return String((await zulipRequest('messages', 'POST', { ...fields, content })).id);
+    return post(configured(), K.send ?? fetch, fields, content, signal, more?.file);
   },
   async history(_ctx: unknown, where: any) {
     const narrow: { operator: string; operand: unknown }[] = [];
@@ -992,7 +1087,7 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
     service: { ...zulipService, lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
   });
-  K = { core, line, credentials, ...(o.send ? { send: o.send } : {}) };
+  K = { core, line, workspace: env.workspace, credentials, ...(o.send ? { send: o.send } : {}) };
   return { line, options: { conversations: true, ...o, credentials, core, line, shared } as Options };
 }
 
