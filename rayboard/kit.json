@@ -1,6 +1,6 @@
 {
   "name": "rayboard",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "api": 2,
   "description": "Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",
   "keywords": [
@@ -41,5 +41,6 @@
         "says": "Looking at the address"
       }
     ]
-  }
+  },
+  "prompt": "prompt.md"
 }

@@ -1,0 +1,1 @@
+Rayboard: only what people say there, in a channel, a direct conversation or a task's thread, is chat, and you answer it where it was said. A task handed to you, a review or a verdict is work, and is told to you as a notification.
