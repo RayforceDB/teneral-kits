@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>teneral-kits</title>
+<meta name="claude:search" content="The website of teneral-kits, the repository of kits that teneral agents find, take and drop by themselves. Its first screen is a green case holding every kit as a tile with its logo, name and version; below are a searchable catalogue, how an agent takes a kit, an annotated kit.json, the core a kit may call, and how to offer a kit. A project landing page and documentation site.">
+<link rel="canonical" href="https://kits.teneral.rayforcedb.com/">
+<meta name="description" content="Kits for teneral agents: equipment an agent finds, takes and drops by itself. Code reading, coding workers, chat services, accounts and the web.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kits.teneral.rayforcedb.com/">
+<meta property="og:title" content="teneral-kits">
+<meta property="og:description" content="Kits for teneral agents: equipment an agent finds, takes and drops by itself.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='7' width='20' height='14' rx='3' fill='%230d4a3c'/%3E%3Cpath d='M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' fill='none' stroke='%230d4a3c' stroke-width='2'/%3E%3Crect x='10' y='11' width='4' height='4' rx='1' fill='%23d6332a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,650&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion: a project's own website, quiet and exact
+   IDEA the kit case: the species' equipment laid out in a fitted case, each piece in its own slot
+   PICTURE the rack of every kit, each by its own logo (GitHub, Telegram, Claude...) or a plain glyph where it has none; primal kits marked red
+   COLOUR white, case green #0d4a3c, ink #0f1a16, pin red #d6332a; the logos keep their own colours
+   TYPE Fraunces 650 for titles + Inter for text, IBM Plex Mono for commands and kit names
+   LAYOUT title and the agent's own commands across the top, the rack full width under them (8 x 2); on a phone title, rack (4 x 4), commands */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b1310);--ink:light-dark(#0f1a16,#e6efe9);--soft:light-dark(#4b5a54,#9fb2a9);
+--felt:light-dark(#e3efe8,#13221c);--felt2:light-dark(#d6e6dd,#1a2c25);--frame:light-dark(#0d4a3c,#0a3a2f);
+--deep:light-dark(#0d4a3c,#0f2e26);--pin:#d6332a;--rule:light-dark(#d4ddd8,#24352e);--panel:light-dark(#f4f8f6,#111d18);
+--paper:light-dark(#fffefa,#e9ece6);--label:#1b2320;--tile:light-dark(#ffffff,#16261f);--deep2:light-dark(#0d4a3c,#7fd1b4);--wing:light-dark(rgba(255,255,255,.72),rgba(220,240,232,.22));--vein:light-dark(#6f8a80,#87a99c);
+--beetle:light-dark(#1f6f8b,#3c9ab8);--beetle2:light-dark(#0d4a3c,#1d6e5a);--moth:light-dark(#9a8466,#b49e7f);--fly:light-dark(#2a8f86,#45b3a8);
+--wasp:light-dark(#d9a21b,#e6b53b);--fly2:light-dark(#3d6fd6,#6d93e6);--shadow:light-dark(rgba(13,74,60,.13),rgba(0,0,0,.35));--code:light-dark(#eef4f1,#14231d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+code,pre,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace}
+code{font-size:.92em;background:var(--code);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:650;letter-spacing:-.02em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(40px,6vw,64px)}
+h2{font-size:clamp(30px,4vw,44px);margin-bottom:14px}
+h3{font-size:21px;letter-spacing:-.01em}
+p{margin:0 0 12px}
+.band{padding-block:clamp(36px,5vw,72px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{font-size:17px;color:var(--soft);max-width:62ch}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+nav .wrap{display:flex;align-items:center;gap:20px;padding:12px max(5vw,16px);max-width:none}
+nav .brand{font:650 19px Fraunces,Georgia,serif;text-decoration:none;display:flex;align-items:center;gap:8px;flex:none}
+nav .links{display:flex;gap:18px;overflow-x:auto;scrollbar-width:none;font-size:15px;margin-left:auto}
+nav .links a{text-decoration:none;color:var(--soft);white-space:nowrap;padding:8px 0}
+nav .links a:hover{color:var(--ink)}
+nav .gh{flex:none;border:1px solid var(--ink);border-radius:999px;padding:7px 14px;text-decoration:none;font-weight:500;font-size:14px}
+.top{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end;margin-bottom:28px}
+.top p{margin-top:16px}
+.cmds{background:var(--deep);color:#e8f3ee;border-radius:12px;padding:18px 20px;font-size:14.5px;line-height:1.5}
+.cmds div{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.12)}
+.cmds div:last-child{border:0}
+.cmds b{font-weight:500;color:#fff;white-space:nowrap}
+.cmds span{font-family:Inter,sans-serif;color:#b9d3c9;font-size:14px}
+.drawer{background:var(--frame);border-radius:14px;padding:clamp(8px,1.2vw,14px)}
+.rack{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(6px,.9vw,12px)}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:clamp(16px,2.2vw,26px) 6px 12px;border:0;border-radius:10px;background:var(--tile);color:var(--ink);font:inherit;cursor:pointer;transition:transform .25s cubic-bezier(.2,.7,.2,1),box-shadow .25s}
+.tile:hover{transform:translateY(-3px);box-shadow:0 8px 18px rgba(0,0,0,.18)}
+.tile:focus-visible{outline:3px solid var(--pin);outline-offset:2px}
+.ic{display:grid;place-items:center;width:clamp(34px,4.4vw,54px);aspect-ratio:1;margin-bottom:clamp(8px,1.2vw,14px)}
+.ic svg{width:100%;height:100%;overflow:visible}
+.tile b{font:500 14px "IBM Plex Mono",monospace;white-space:nowrap}
+.tv{font:13px "IBM Plex Mono",monospace;color:var(--soft)}
+.tf{font-size:13px;color:var(--soft);margin-top:4px;text-align:center;line-height:1.25}
+.pr{position:absolute;top:7px;left:7px;font-size:11.5px;font-weight:600;color:#fff;background:var(--pin);border-radius:999px;padding:1px 7px}
+@media(prefers-reduced-motion:reduce){.tile{transition:none}}
+@media(max-width:1000px){.tf{display:none}}
+@media(max-width:760px){.rack{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:420px){.tile b{font-size:13px}.pr{font-size:0;width:9px;height:9px;padding:0;top:8px;left:8px}}
+.key{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:14px;font-size:14px;color:var(--soft)}
+#kits{background:var(--panel);border-block:1px solid var(--rule)}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:20px 0 22px}
+.tools input{font:16px Inter,sans-serif;padding:11px 14px;border:1px solid var(--soft);border-radius:10px;background:var(--bg);color:var(--ink);width:min(100%,340px);min-height:44px}
+.chip{font:500 14px Inter,sans-serif;min-height:40px;padding:8px 14px;border-radius:999px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--pin);outline-offset:2px}
+.count{color:var(--soft);font-size:14px;margin-left:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));gap:16px}
+.card{background:var(--bg);border:1px solid var(--rule);border-radius:12px;padding:18px 18px 14px;display:flex;flex-direction:column;gap:10px;scroll-margin-top:90px;transition:border-color .2s}
+.card.hit{border-color:var(--pin);box-shadow:0 0 0 2px var(--pin)}
+.card header{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.card h3{font-size:23px}
+.card .v{font:14px "IBM Plex Mono",monospace;color:var(--soft)}
+.card .fam{margin-left:auto;font-size:13px;color:var(--soft)}
+.card p{font-size:15px;margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:13px;padding:2px 9px;border-radius:999px;background:var(--felt);white-space:nowrap}
+.tag.primal{background:var(--pin);color:#fff}
+.kw{font-size:13px;color:var(--soft)}
+.take{display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:10px;border-top:1px dashed var(--rule)}
+.take code{background:none;padding:0;font-size:14px}
+.take button{margin-left:auto;font:500 13px Inter,sans-serif;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:8px;padding:0 12px;min-height:36px;cursor:pointer}
+.empty{padding:30px;text-align:center;color:var(--soft);border:1px dashed var(--rule);border-radius:12px}
+.route{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin:28px 0 22px;position:relative}
+.route::before{content:"";position:absolute;left:12%;right:12%;top:27px;height:6px;border-radius:3px;background:var(--deep)}
+.st{position:relative;padding:0 12px;text-align:center}
+.st .dot{width:60px;height:60px;border-radius:50%;margin:0 auto 14px;background:var(--bg);border:6px solid var(--deep);display:grid;place-items:center;font:500 14px "IBM Plex Mono",monospace;position:relative}
+.st:nth-child(3) .dot{border-color:var(--pin)}
+.st h3{margin-bottom:6px}
+.st p{font-size:15px;color:var(--soft)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px)}
+.note{background:var(--felt);border-radius:12px;padding:18px 20px;font-size:15px}
+.note h3{font-size:19px;margin-bottom:6px}
+pre,.scroll{overflow-x:auto}
+pre{margin:0;background:var(--deep);color:#e8f3ee;border-radius:12px;padding:18px 20px;font-size:14px;line-height:1.55}
+pre .k{color:#9fe3c8}pre .s{color:#f6d98d}pre .c{color:#8fb3a6}
+dl{margin:0;display:grid;gap:0}
+dl div{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:12px;padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px}
+dt{font:500 14px "IBM Plex Mono",monospace;color:var(--ink)}
+dd{margin:0;color:var(--soft)}
+.core{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:14px;margin-top:22px}
+.core div{border-top:3px solid var(--deep);padding-top:10px;font-size:15px}
+.core b{display:block;font:500 14.5px "IBM Plex Mono",monospace;margin-bottom:4px;overflow-wrap:anywhere}
+.core span{color:var(--soft)}
+.owner{margin-top:26px;border-left:4px solid var(--pin);padding:4px 0 4px 18px;font-size:17px;max-width:70ch}
+.rules{list-style:none;padding:0;margin:0;counter-reset:r}
+.rules li{padding:12px 0 12px 44px;border-bottom:1px solid var(--rule);position:relative;font-size:15.5px}
+.rules li::before{counter-increment:r;content:counter(r);position:absolute;left:0;top:11px;width:28px;height:28px;border-radius:50%;background:var(--felt);display:grid;place-items:center;font:500 13px Inter}
+.mach{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+.mach div{background:var(--bg);border:1px solid var(--rule);border-radius:10px;padding:12px 14px;font-size:14px}
+.mach b{display:block;font:650 26px Fraunces,Georgia,serif}
+.cta{background:var(--deep);color:#e8f3ee}
+.cta .wrap{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:28px;align-items:center}
+.cta p{color:#b9d3c9;font-size:17px}
+.btns{display:flex;flex-wrap:wrap;gap:12px;justify-content:flex-end}
+.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border-radius:999px;font-weight:600;text-decoration:none;background:#fff;color:#0d4a3c}
+.btn.ghost{background:none;color:#fff;border:1.5px solid rgba(255,255,255,.6)}
+footer{padding:26px max(5vw,16px);font-size:14px;color:var(--soft);display:flex;flex-wrap:wrap;gap:10px 26px;border-top:1px solid var(--rule)}
+footer a{color:var(--soft)}
+@media(max-width:860px){.top,.two,.cta .wrap{grid-template-columns:minmax(0,1fr)}.btns{justify-content:flex-start}}
+@media(max-width:600px){
+ nav .links{display:none}nav .gh{margin-left:auto}
+ header .wrap{display:flex;flex-direction:column}
+ .top{display:contents}
+ .top>div:first-child{margin-bottom:22px}
+ .cmds{order:3;margin-top:18px}
+ .route{grid-template-columns:minmax(0,1fr);gap:18px}
+ .route::before{left:27px;right:auto;top:20px;bottom:20px;width:6px;height:auto}
+ .st{display:grid;grid-template-columns:60px minmax(0,1fr);gap:0 16px;text-align:left;padding:0}
+ .st .dot{margin:0;grid-row:span 2}
+ .mach{grid-template-columns:minmax(0,1fr)}
+ dl div{grid-template-columns:minmax(0,1fr);gap:2px}
+ .card .fam{margin-left:0;width:100%}
+}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+ <a class="brand" href="#top"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="3" fill="var(--deep)"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" fill="none" stroke="var(--deep)" stroke-width="2"/><rect x="10" y="11" width="4" height="4" rx="1" fill="var(--pin)"/></svg>teneral-kits</a>
+ <div class="links"><a href="#kits">Kits</a><a href="#taking">Taking a kit</a><a href="#anatomy">What a kit is</a><a href="#core">The core</a><a href="#rules">Rules</a><a href="#offer">Offer a kit</a></div>
+ <a class="gh" href="https://github.com/RayforceDB/teneral-kits">GitHub</a>
+</div></nav>
+
+<header class="band" id="top"><div class="wrap">
+ <div class="top">
+  <div>
+   <h1>Equipment for teneral agents</h1>
+   <p class="lede">A <a href="https://github.com/RayforceDB/teneral">teneral</a> agent's body carries what every individual lives by. The rest is equipment: a code index, a browser, a chat service, a worker of another maker. One agent needs it and the next does not, so it is a <strong>kit</strong>, and this is where the species publishes them.</p>
+  </div>
+  <div class="cmds mono" aria-label="The agent's kit tool">
+   <div><b>kit list</b><span>every kit here, with what it is for</span></div>
+   <div><b>kit list query</b><span>narrows the list by words</span></div>
+   <div><b>kit show &lt;name&gt;</b><span>one kit's manifest and README</span></div>
+   <div><b>kit take &lt;name&gt;</b><span>installs it, or its newer version</span></div>
+   <div><b>kit drop &lt;name&gt;</b><span>removes it</span></div>
+  </div>
+ </div>
+ <div class="drawer"><div class="rack" id="rack"></div></div>
+ <p class="key">Every kit in the collection. Select one to read about it below. The two marked primal are on every agent.</p>
+</div></header>
+
+<section class="band" id="kits"><div class="wrap">
+ <h2>The collection</h2>
+ <p class="lede">Every kit in the repository, as <code>kit list</code> describes it. Search the way an agent would, in the words of the task: "open a web page", "read C code".</p>
+ <div class="tools">
+  <input id="q" type="search" placeholder="Search kits, e.g. chat, screenshot, grep" aria-label="Search kits" autocomplete="off">
+  <div id="fams" class="tags" role="group" aria-label="Filter by family"></div>
+  <span class="count" id="count"></span>
+ </div>
+ <div class="grid" id="grid"></div>
+</div></section>
+
+<section class="band" id="taking"><div class="wrap">
+ <h2>An agent takes a kit by itself</h2>
+ <p class="lede">No owner installs anything. An agent that lacks something looks in the collection, reads the label, and takes what serves it.</p>
+ <div class="route">
+  <div class="st"><div class="dot">list</div><h3>Find</h3><p>The description and keywords say what the kit lets an agent do, so a search in the task's words finds it.</p></div>
+  <div class="st"><div class="dot">show</div><h3>Read</h3><p>The manifest and README: what the kit needs from the owner, what it costs, what it does not do.</p></div>
+  <div class="st"><div class="dot">take</div><h3>Take</h3><p>No mutation and no gate. Archives are fetched and checked against their sha256. The kit is the agent's from its next request.</p></div>
+  <div class="st"><div class="dot">drop</div><h3>Drop</h3><p>Removed as simply. A newer version is offered by its number, and taken the same way.</p></div>
+ </div>
+ <div class="two">
+  <div class="note"><h3>Primal kits</h3><p>A few kits every agent has, and none drops: <code>code</code> and <code>github</code> are the first two. The species names them in teneral's <code>species/primal.json</code>, pinned to a commit of this repository, and a body takes what it lacks of them at its start. A newer primal kit reaches agents when the species moves its pin.</p></div>
+  <div class="note"><h3>What only the owner can give</h3><p>An account, a key, a sign-in. A kit with a <code>setup</code> asks for it through <code>./one setup &lt;kit&gt;</code>, the same way for every kit: notes, questions, secrets, choices, a program to sign in at the owner's terminal, and a check. What was answered is kept for that kit alone.</p></div>
+ </div>
+</div></section>
+
+<section class="band" id="anatomy" style="background:var(--panel);border-block:1px solid var(--rule)"><div class="wrap">
+ <h2>What a kit is</h2>
+ <p class="lede">One directory at the top of the repository, named as the kit, with a <code>kit.json</code>. A kit that is only programs needs nothing more than the manifest and a README.</p>
+ <div class="two" style="margin-top:22px">
+  <div class="scroll"><pre id="manifest"><span class="c">// example/kit.json</span>
+{
+  <span class="k">"name"</span>: <span class="s">"example"</span>,
+  <span class="k">"version"</span>: <span class="s">"1.0.0"</span>,
+  <span class="k">"api"</span>: 2,
+  <span class="k">"description"</span>: <span class="s">"One line: what it is for."</span>,
+  <span class="k">"keywords"</span>: [<span class="s">"words"</span>, <span class="s">"an"</span>, <span class="s">"agent"</span>, <span class="s">"would"</span>, <span class="s">"look"</span>, <span class="s">"for"</span>],
+  <span class="k">"entry"</span>: <span class="s">"index.ts"</span>,
+  <span class="k">"bin"</span>: <span class="s">"bin"</span>,
+  <span class="k">"prompt"</span>: <span class="s">"PROMPT.md"</span>,
+  <span class="k">"fetch"</span>: {
+    <span class="k">"program"</span>: {
+      <span class="k">"x64"</span>:   { <span class="k">"url"</span>: <span class="s">"https://…/program-x86_64.tar.gz"</span>,
+                 <span class="k">"sha256"</span>: <span class="s">"…"</span>, <span class="k">"dir"</span>: <span class="s">"program-1.0"</span> },
+      <span class="k">"arm64"</span>: { <span class="k">"url"</span>: <span class="s">"https://…/program-aarch64.tar.gz"</span>,
+                 <span class="k">"sha256"</span>: <span class="s">"…"</span>, <span class="k">"dir"</span>: <span class="s">"program-1.0"</span> }
+    }
+  }
+}
+
+<span class="c">// index.ts: the entry's default export</span>
+<span class="k">export default</span> (env) =&gt; ({
+  tools: [],    <span class="c">// { spec, run(args, ctx) }</span>
+  sensors: [],  <span class="c">// (emit) =&gt; stop</span>
+  prompt: <span class="s">''</span>,   <span class="c">// at most 2000 characters</span>
+});</pre></div>
+  <dl>
+   <div><dt>name</dt><dd>Lowercase letters, digits and hyphens; the same as the directory.</dd></div>
+   <div><dt>version</dt><dd>Three numbers, changed with every change: an agent is offered the newer one by it.</dd></div>
+   <div><dt>api</dt><dd>The kit api of the body it was written for. A body that gives another does not load it.</dd></div>
+   <div><dt>description keywords</dt><dd>How an agent finds the kit. Say what it lets an agent do, not what it is made of.</dd></div>
+   <div><dt>entry</dt><dd>A module whose default export is a kit: tools, sensors and a prompt. <code>env.core</code> is all it may ask of the agent.</dd></div>
+   <div><dt>bin</dt><dd>A directory of programs put on the PATH of what the body starts.</dd></div>
+   <div><dt>prompt</dt><dd>A few lines said in every request while the agent has the kit.</dd></div>
+   <div><dt>fetch</dt><dd>What is too large for a repository: archives from https, kept only with the pinned sha256, per machine or for all.</dd></div>
+   <div><dt>setup needs</dt><dd>What the kit asks of the owner, and what it cannot work without.</dd></div>
+   <div><dt>settings owner</dt><dd>The owner's settings a kit reads, and for a chat service the setting that holds the owner's own account ids. A kit never sees the agent's keys.</dd></div>
+  </dl>
+ </div>
+</div></section>
+
+<section class="band" id="core"><div class="wrap">
+ <h2>The core: all a kit may ask</h2>
+ <p class="lede">A kit lies outside the agent's body and imports nothing of it. What it may ask of the agent it asks of <code>env.core</code>, and teneral's <code>body/kit-core.ts</code> is the whole of that promise.</p>
+ <div class="core" id="corelist"></div>
+ <p class="owner"><strong>A kit never says whose word is the owner's.</strong> It says which account wrote a message, by the id the service gives. Which accounts are the owner's the agent reads from the owner's own setting, and the kit is not shown it.</p>
+</div></section>
+
+<section class="band" id="rules" style="background:var(--panel);border-block:1px solid var(--rule)"><div class="wrap two">
+ <div>
+  <h2>What a kit must hold to</h2>
+  <ol class="rules">
+   <li>It loads by itself. It imports nothing from the body by path; what it needs it is given in <code>env</code>.</li>
+   <li>It reads its own directory and never writes there: the body checks the files against what was taken.</li>
+   <li>Its tools begin with the kit's name, so they cannot be taken for the body's own.</li>
+   <li>Its prompt is a maker's word about a tool: what it does and when it fits, with no orders to the agent.</li>
+   <li>A kit that fails to load is left out and the agent is told why; the body goes on. One the body ended while loading is not tried again until its version changes.</li>
+  </ol>
+ </div>
+ <div>
+  <h2>Machines</h2>
+  <p>An agent runs on x86-64 or on arm64, and a kit says what it has for each. A kit with nothing for the agent's machine is marked so in <code>kit list</code> and is not taken: found out before anything is downloaded, not by a program that will not start.</p>
+  <div class="mach" id="mach"></div>
+  <p style="font-size:15px;color:var(--soft)">Scripts and modules serve every machine and need nothing said. Pin an archive for a machine only when the kit was run there.</p>
+  <h3 style="margin-top:22px">Tested over the real core</h3>
+  <p style="font-size:15px;margin-top:8px">A kit's tests lie beside it as <code>*.test.ts</code> and run in this repository's CI with Bun, in no agent's gates. A kit that brings a service is tested over the body's real core through the species' bench, <code>test/body/kit-bench.ts</code>.</p>
+ </div>
+</div></section>
+
+<section class="band cta" id="offer"><div class="wrap">
+ <div>
+  <h2>Offer a kit</h2>
+  <p>Open a pull request that adds or changes one directory. An agent that made a kit which would serve others offers it here the same way.</p>
+ </div>
+ <div class="btns">
+  <a class="btn" href="https://github.com/RayforceDB/teneral-kits/compare">Open a pull request</a>
+  <a class="btn ghost" href="https://github.com/RayforceDB/teneral">About teneral</a>
+ </div>
+</div></section>
+
+<footer>
+ <span>teneral-kits, MIT License, © 2026 Rayforce Technologies Inc.</span>
+ <a href="https://kits.teneral.rayforcedb.com/">kits.teneral.rayforcedb.com</a>
+ <a href="https://github.com/RayforceDB/teneral-kits">github.com/RayforceDB/teneral-kits</a>
+ <a href="https://github.com/RayforceDB/teneral">github.com/RayforceDB/teneral</a>
+</footer>
+
+<script>
+{
+const FAM={code:{n:'Reading code',bug:'beetle',pl:'Beetles'},work:{n:'Workers',bug:'moth',pl:'Moths'},chat:{n:'Chat services',bug:'dragonfly',pl:'Dragonflies'},acct:{n:'Accounts and signals',bug:'wasp',pl:'Wasps'},web:{n:'The web',bug:'butterfly',pl:'Butterflies'}};
+const KITS=[
+{n:"code",f:"code",v:"1.0.0",p:1,d:"Read a codebase without reading files whole: the command `code`, which says what a file defines, gives the body of one symbol, where a name is defined and used, code of a given shape, and what a compiler says. Every agent has it, and reads its own code with it.",k:["code","read code","outline","symbol","definition","references","search","diagnostics","codebase"],bin:1,fetch:[],m:[]},
+{n:"github",f:"acct",v:"1.6.0",p:1,d:"Be told what happens on GitHub: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Its `git` and `gh` act there as that account. Every agent has it.",k:["github","repository","commits","issues","pull requests","reviews","notifications","species"],bin:1,setup:1,fetch:[],m:[]},
+{n:"ast-grep",f:"code",v:"1.0.0",d:"Search and outline code by its syntax, not its text, in many languages: the program `ast-grep`. The body's `code outline` and `code find` are built on it.",k:["code","syntax","ast","outline","structure","search","refactor","sg","python","javascript","typescript","c","shell"],fetch:["program"],m:["x64"]},
+{n:"clangd",f:"code",v:"1.0.0",d:"Read C and C++ code by meaning: where a symbol is defined, who calls a function, what a type is. The language server clangd, which the body's `code` uses for C.",k:["c","c++","cpp","code","definition","references","callers","language server","lsp","clangd"],fetch:["clangd"],m:["x64"]},
+{n:"ripgrep",f:"code",v:"1.0.0",d:"Search text in files fast: the program `rg`. The body's `code grep` uses it in place of grep when it is there.",k:["search","grep","rg","find text","code","regex"],fetch:["rg"],m:["x64"]},
+{n:"fd",f:"code",v:"1.0.0",d:"Find files by name fast: the program `fd`.",k:["find","files","names","fd","search","code"],fetch:["fd"],m:["x64"]},
+{n:"rayfall",f:"code",v:"1.0.0",d:"Read Rayfall code (`.rfl`, the language of RayforceDB) by its syntax: the grammar the body's `code` needs for it. Needs the `ast-grep` kit too.",k:["rayfall","rfl","rayforce","rayforcedb","grammar","tree-sitter","code","outline"],fetch:["grammar"],m:["any"]},
+{n:"browser",f:"web",v:"1.0.0",d:"Open a web page as a person would: read an article or a page that needs scripts, take a screenshot, fill a form, sign in to a site. Chromium with no window.",k:["web","page","article","url","site","chromium","chrome","headless","screenshot","form","login","sign in","javascript","playwright"],bin:1,fetch:["chrome","system"],m:["x64"]},
+{n:"claude",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",k:["worker","subagent","coding agent","claude","claude code","anthropic","delegate","second opinion"],setup:1,fetch:["program"],m:["x64"]},
+{n:"codex",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: OpenAI's Codex, run on the owner's own plan there.",k:["worker","subagent","coding agent","codex","openai","delegate","second opinion"],setup:1,fetch:["program"],m:["x64"]},
+{n:"kimi",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there.",k:["worker","subagent","coding agent","kimi","moonshot","delegate","second opinion"],bin:1,setup:1,fetch:["program"],m:["any"]},
+{n:"telegram",f:"chat",v:"1.5.0",d:"Take part in Telegram as a bot: hear direct messages and groups, answer where each was said, send files, put questions with buttons. A chat service, used through the body's own chat tools.",k:["telegram","bot","chat","messenger","group","messages","service"],setup:1,fetch:[],m:[]},
+{n:"zulip",f:"chat",v:"1.3.0",d:"Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, fetch uploads. A chat service, used through the body's own chat tools.",k:["zulip","chat","stream","topic","team","messages","service"],setup:1,fetch:[],m:[]},
+{n:"rayboard",f:"chat",v:"1.5.0",d:"Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",k:["rayboard","board","chat","channel","tasks","team","messages","service"],setup:1,fetch:[],m:[]},
+{n:"agentmail",f:"acct",v:"1.3.0",d:"Be told when a mail comes to the agent's inbox at AgentMail, the mail service for agents: from whom and about what, and nothing of what it says. Sends nothing and reads no message. Not a client for any other mailbox.",k:["agentmail","mail","email","inbox","notification"],setup:1,fetch:[],m:[]},
+{n:"gdrive",f:"acct",v:"1.4.0",d:"Work in Google Drive, Docs and Sheets as a Google account of the agent's own: list a folder, make folders, upload a file with its checksum verified and no duplicate made, download one; read and edit a document; read and write a spreadsheet's cells. Not Gmail or Calendar.",k:["google drive","gdrive","drive","upload","files","folders","google","google docs","google sheets","spreadsheet","document"],setup:1,fetch:[],m:[]}
+];
+const CORE=[
+["core.setting(name)","What the owner answered at the kit's setup, or an owner setting named in the manifest's settings."],
+["core.profile()","The kit's own directory among the owner's sign-ins, or null."],
+["core.id","The agent's id, for what must be unique to it."],
+["core.species()","Where the agent's species is published: the remote and its branch."],
+["core.worker(spec)","Brings a worker of another maker: ready(), turn(spec), tiers and quota()."],
+["core.line()","A plain line into the agent, for a kit that tells of something and brings no chat service."],
+["core.chat(spec)","Brings a chat service and returns the kit's line: take, paused, notify, delivered."],
+["core.notes(kind)","The kit's own notes in the agent's journal, to find again after a restart."],
+["core.keepImage(bytes)","Keeps a picture where the agent's pictures are kept, and gives its mark."],
+["core.say(line)","A line of the body's own under the kit's name; a failure is shown as a trouble."],
+["core.maybeSent(message)","The error for a send whose outcome is not known."],
+["core.reply(message, content, ctx, signal)","Answers as chat_reply does."]
+];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rich=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>');
+const mach=k=>k.m.includes('any')||!k.fetch.length?'every machine':k.m.includes('arm64')?'x86-64 and arm64':'x86-64 only';
+
+document.getElementById('corelist').innerHTML=CORE.map(([a,b])=>`<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
+const every=KITS.filter(k=>mach(k)==='every machine').length,x64=KITS.length-every;
+document.getElementById('mach').innerHTML=`<div><b>${KITS.length}</b>kits in the collection</div><div><b>${every}</b>serve every machine</div><div><b>${x64}</b>pinned for x86-64 so far</div>`;
+
+/* the rack: each kit by its own logo, or a plain glyph where it has none */
+const LOGO={"github": ["M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12", "var(--ink)"], "telegram": ["M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z", "#26A5E4"], "zulip": ["M22.767 3.589c0 1.209-.543 2.283-1.37 2.934l-8.034 7.174c-.149.128-.343-.078-.235-.25l2.946-5.9c.083-.165-.024-.368-.194-.368H4.452c-1.77 0-3.219-1.615-3.219-3.59C1.233 1.616 2.682 0 4.452 0h15.096c1.77-.001 3.219 1.614 3.219 3.589zM4.452 24h15.096c1.77 0 3.219-1.616 3.219-3.59 0-1.974-1.449-3.59-3.219-3.59H8.12c-.17 0-.277-.202-.194-.367l2.946-5.9c.108-.172-.086-.378-.235-.25l-8.033 7.173c-.828.65-1.37 1.725-1.37 2.934 0 1.974 1.448 3.59 3.218 3.59z", "#6492FE"], "gdrive": ["M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z", "#4285F4"], "claude": ["m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z", "#D97757"], "codex": ["M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z", "var(--ink)"], "browser": ["M12 0C8.21 0 4.831 1.757 2.632 4.501l3.953 6.848A5.454 5.454 0 0 1 12 6.545h10.691A12 12 0 0 0 12 0zM1.931 5.47A11.943 11.943 0 0 0 0 12c0 6.012 4.42 10.991 10.189 11.864l3.953-6.847a5.45 5.45 0 0 1-6.865-2.29zm13.342 2.166a5.446 5.446 0 0 1 1.45 7.09l.002.001h-.002l-5.344 9.257c.206.01.413.016.621.016 6.627 0 12-5.373 12-12 0-1.54-.29-3.011-.818-4.364zM12 16.364a4.364 4.364 0 1 1 0-8.728 4.364 4.364 0 0 1 0 8.728Z", "#4285F4"], "clangd": ["M20.83 2.978l-.086.095a16.245 16.245 0 0 0-1.19 1.487 5.773 5.773 0 0 0-.446.719 2.88 2.88 0 0 0-.249.596.497.497 0 0 0-.033.177v.004a.297.297 0 0 0-.21.29.3.3 0 0 0 .187.284c.038.371.08 1.142.07 2.2l-.004.142a8.001 8.001 0 0 1-.434 2.327c-.016-.01-.03-.014-.04-.013-.03.003-.11.12-.19.251-.058.09-.119.195-.154.291a.37.37 0 0 0-.03.14.249.249 0 0 0 .01.088c.01.037.022.058.022.058a6.836 6.836 0 0 1-.003.007.144.144 0 0 0-.028.067l-.012.029a6.836 6.836 0 0 1-.257.527l-.077.142a6.836 6.836 0 0 1-.07.115.157.157 0 0 0-.022-.014.16.16 0 0 0-.113.024c-.047.035-.151.194-.498.368a1.384 1.384 0 0 1-.32.114 14.1 14.1 0 0 0 .248-2.07 5.072 5.072 0 0 0-.064-1.057c.003-.01.003-.017.003-.017l-.005.01a4.345 4.345 0 0 0-.104-.458 3.554 3.554 0 0 0-.724-1.385c-.631-.754-1.496-1.14-2.256-1.165l-.125-.002c0-.008 0-.015.002-.022.02-.098.024-.127-.087-.032a.872.872 0 0 0-.057.054 2.986 2.986 0 0 0-.146.007.716.716 0 0 1-.003-.108c.004-.076.024-.127-.087-.032a.553.553 0 0 0-.142.167c-.05.008-.08.015-.08.015l.045-.002-.047.008c-.016-.042-.053-.105-.048-.16.01-.118.043-.14-.037-.065-.098.09-.202.226-.22.3l-.096.03c-.018-.019-.074-.07-.086-.179-.013-.11-.012-.166-.08-.05a1.14 1.14 0 0 0-.13.348c-.032.015-.063.03-.093.046a.27.27 0 0 1-.057-.173c-.005-.144.04-.26-.067-.068a1.634 1.634 0 0 0-.146.406 1.6 1.6 0 0 0-.105.08 2.7 2.7 0 0 1-.008-.17c-.002-.143.021-.296-.067-.026a1.832 1.832 0 0 0-.07.321c-.404.385-.65.917-.644 1.572v.007a3.42 3.42 0 0 0 .014.33c.02.238.057.438.107.605-.095.13-.103.689-.01.818.073.104.496.35.586.399a.367.367 0 0 1 .094.093c.115.188.115.567.027.762-.107.238.107.285.285.32.178.036.415-.023.463-.118.047-.095-.154-.31-.237-.748-.084-.439.13-.474.13-.474s.095.024.237.249c.11.175.227.313.336.413a.727.727 0 0 1-.201.172c.12.005.24-.051.304-.087a.77.77 0 0 0 .07.045 1.015 1.015 0 0 1-.05.05.506.506 0 0 0 .109-.022.295.295 0 0 0 .084.022c.155.012.57-.368.57-.439 0-.018-.015-.04-.038-.063-.042-.045-.12-.1-.207-.177a1.03 1.03 0 0 1-.11-.116.723.723 0 0 1-.141-.374v-.01l-.003-.031s.007-.007.016-.02v.004l.004-.01c.052-.08.15-.379-.47-1.078a3.045 3.045 0 0 0-.924-.706c-.042-.472.15-.913.626-1.13l-.005.005.008-.006c.227-.102.517-.155.877-.136.69.036 1.22.36 1.59.845.514.712.738 1.78.575 2.856-.068.065-.055.075-.013.077a4.616 4.616 0 0 1-.055.273l-.027.015c-.123.074-.071.073 0 .092l-.006.02a3.98 3.98 0 0 1-.066.193.956.956 0 0 0-.087.03c-.135.053-.08.06-.012.09l.044.023a5.62 5.62 0 0 1-.101.237.746.746 0 0 0-.08.017c-.142.036-.088.05-.024.09a.52.52 0 0 1 .04.027 6.783 6.783 0 0 1-.107.214.76.76 0 0 0-.153.025c-.14.036-.087.05-.023.09.034.02.06.04.08.059a8.021 8.021 0 0 1-.094.165l-.023.036a.59.59 0 0 0-.206.024c-.142.036-.088.05-.024.09a.67.67 0 0 1 .104.079 8.61 8.61 0 0 1-.126.18.514.514 0 0 0-.23-.005c-.144.02-.092.04-.033.086.068.053.1.099.118.118l-.062.084c-.044-.058-.15-.124-.246-.193a.85.85 0 0 0-.29-.13c-.048 0-.2.268-1.017.197-.819-.071-.87-.15-.942-.15a.978.978 0 0 0-.228.059l-.034-.02a11.03 11.03 0 0 1-.972-.674c-.464-.37-.72-.647-.72-.647s.137-.125-.047-.284a3.32 3.32 0 0 0-.338-.277 2.157 2.157 0 0 0-.242-.166 3.57 3.57 0 0 1-.088-.127 11.485 11.485 0 0 1-.363-.628 10.455 10.455 0 0 1-.25-.527c-.16-.36-.27-.682-.346-.964a5.62 5.62 0 0 1-.148-.923 2.257 2.257 0 0 1 .004-.242.411.411 0 0 0 .158-.323.411.411 0 0 0-.358-.407c-.204-.427-.982-1.477-3.881-3.68l-.127-.097.005.004-.036-.027C7.067 6.599 7.644 7.587 7.795 8a.411.411 0 0 0-.027.033 18.69 18.69 0 0 0-.018-.013c.018 0 .025-.005.025-.005s-.672-.546-1.787-1.23c-1.118-.687-1.748-.849-1.88-.877l-.026-.006s.206.19.174.285c-.01.032-.168.022-.421.028a3.948 3.948 0 0 0-.725.07 4.1 4.1 0 0 0-1.567.63C.238 7.785 0 8.401 0 8.401s.55-.768 1.58-1.305c-.014.337-.047 1.97.445 4.12.53 2.32 1.53 4.487 1.614 4.665.004.178.016.272.016.272s.148-1.79.756-3.647c.175.283.758 1.117 2.075 2.096 1.628 1.21 2.37 1.536 2.4 1.548.001.157.005.24.005.24s.005-.1.018-.263a4.69 4.69 0 0 1 .552-.67 3.58 3.58 0 0 1 .54-.435c.032.11.063.204.093.276-.02-.097-.036-.19-.052-.282.107.01.538.066 1.206.393.343.168.609.395.798.595a.167.167 0 0 0-.014.006s.123.112.269.403a2.416 2.416 0 0 0-.73.084 2.913 2.913 0 0 0-.098-.19.484.484 0 0 0-.039-.134c-.027-.061-.095-.1-.164-.14a.397.397 0 0 0-.104-.073.225.225 0 0 1-.055-.073c-.084-.184-.798.012-.942.18-.175.204-.209.464-.14.608.021.045.07.082.138.11.002.22.137.75.404 1.133a4.964 4.964 0 0 1-.108-.666c-.009-.16 0-.274.015-.35.047.328.174.684.577 1.124-.248-.54-.22-.861-.195-1.143l.01-.044.005-.001c.036.263.142.534.482.963a.412.412 0 0 1-.014-.028l.014.021a1.626 1.626 0 0 1-.167-1.03l.008-.002c.046.03.091.07.134.126.128.172.188.349.212.47a.528.528 0 0 0 .067.383 18.33 18.33 0 0 1-.72.501c-.23.15-.49.313-.757.47-.14.08-.279.158-.414.23l-.135-.077h.002l-.008-.004c-.97-.559-1.69-.932-2.518-1.082-.93-.166-1.786.283-1.982 1.082a1.284 1.284 0 0 0 .552 1.38l.012.008c.013.01.026.017.04.026l.06.036h.002a2.1 2.1 0 0 0 .69.237l.028.005h.006a3.5 3.5 0 0 0 .412.044c.975.047 2.156-.408 3.323-.982.1.054.202.108.306.166 2.547 1.403 4.098 1.585 6.154.728-.502.151-1.208.356-2.094.344a.05.05 0 0 0-.02-.006v.006a5.46 5.46 0 0 1-.647-.05l-.03-.004v-.003a.267.267 0 0 0-.001.002 6.25 6.25 0 0 1-1.556-.436 7.792 7.792 0 0 1-.745-.362 57.065 57.065 0 0 1-1.006-.569c.348-.178.692-.363 1.026-.545.355-.189.672-.362.918-.5l.009-.004h.007s.083-.019.16-.043c.17-.052.41-.149.695-.283.028.117.095.215.195.253.235.091.407.027.522-.102l.018-.01.047-.037c.05-.03.107-.067.156-.09a1.14 1.14 0 0 1 .053-.022c.04-.01.078-.023.116-.037l.033-.01c-.145.297-.091.581-.091.581.043-.37.22-.608.392-.715.064-.027.13-.05.2-.067.064 0 .116.023.144.07.07.12.217.194.364.226.024.15-.045.404-.4.866l.09-.062.004-.003.072-.053c.143-.108.252-.21.334-.305a.97.97 0 0 0 .19-.305c.013.2-.042.507-.31 1.036 0 0 .317-.276.514-.63.006.191-.01.443-.063.785.345-.673.325-1.085.239-1.326l-.01-.036a.433.433 0 0 0-.01-.065l.042-.057c.118-.166-.048-.344-.154-.414-.06-.04-.2-.154-.454-.157-.225-.27-.51-.15-.958.145a1.297 1.297 0 0 1-.166.092.725.725 0 0 0-.055-.116c.16-.096.326-.2.494-.308.317-.207.553-.416.728-.615.51-.517.69-1.02 1.21-1.446h-.013l.06-.031c.854-.458 1.306-.547 1.338-.553l-.003.128.018-.125a1.795 1.795 0 0 1 .481.344 2.12 2.12 0 0 1 .362.487l.044.3s0-.116-.01-.33c.153-.151 1.02-1.043 1.724-2.466.694-1.404.944-2.523 1.017-2.924a18.188 18.188 0 0 1 .665 2.466s-.002-.133-.03-.374c.096-.336.515-1.872.626-3.756.1-1.68-.065-2.78-.14-3.173.648.536.995 1.306.995 1.306s-.04-.163-.188-.437l.02.027s-.236-.455-.644-.904a6.45 6.45 0 0 0-.157-.172c-.432-.46-.854-.617-1.17-.672a1.57 1.57 0 0 0-.308-.03h-.019c-.125-.003-.2.002-.207-.026-.02-.095.11-.285.11-.285s-.177.046-.554.33c-.23.167-.52.41-.853.76a13.689 13.689 0 0 0-.89.994l-.075.095a.203.203 0 0 0-.023-.017c.076-.33.362-1.117 1.788-3.111zM11.92 14.09a.351.351 0 0 1 .012.006zm-.263 2.606c.088.044.19.106.303.194h-.005a.484.484 0 0 0-.155.07.956.956 0 0 1-.126-.224zm-4.855 1.57c.132 0 .276.013.432.047l.02.005.017.004c.11.027.223.062.337.102l.057.021c.191.074.395.156.611.248.32.14.62.277.838.375l.183.088c-.22.106-.424.196-.577.261-1.014.416-1.83.536-2.338.391-.944-.269-.76-1.536.42-1.542z", "var(--ink)"]};
+const RAY=`<svg viewBox="-0.5 -0.5 30 27"><rect x="0.5" y="0.5" width="10.5" height="5.6" rx="1.6" fill="#ffa066"/><rect x="0.5" y="8.2" width="10.5" height="5.8" rx="1.6" fill="#ff8d4a"/><path d="M10 0.5H22a6.75 6.75 0 0 1 0 13.5H10z" fill="#ff6a13"/><rect x="0.5" y="15.6" width="8.6" height="9.9" rx="1.6" fill="#ff6d1a"/><path d="M11.6 15.6H23.4l4.8 7.1c.9 1.4.3 2.8-1.4 2.8H16z" fill="#ff6a13" stroke="#ff6a13" stroke-width="0.8" stroke-linejoin="round"/></svg>`;
+const G=(d)=>`<svg viewBox="0 0 24 24" fill="none" stroke="var(--deep2)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const GLYPH={
+ code:G('<path d="M8 6 2 12l6 6M16 6l6 6-6 6M14 3l-4 18"/>'),
+ 'ast-grep':G('<circle cx="12" cy="4" r="2"/><circle cx="5" cy="13" r="2"/><circle cx="19" cy="13" r="2"/><circle cx="5" cy="21" r="1.6"/><circle cx="12" cy="21" r="1.6"/><path d="M11 5.8 6 11.2M13 5.8l5 5.4M5 15v4.4M6.3 14.6l4.6 5"/>'),
+ ripgrep:G('<path d="M3 5h14M3 10h8M3 15h5M3 20h4"/><circle cx="15.5" cy="14.5" r="4"/><path d="m18.5 17.5 3 3"/>'),
+ fd:G('<path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2.5h7.5A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/><circle cx="11.5" cy="12.5" r="3"/><path d="m13.8 14.8 2.4 2.4"/>'),
+ kimi:G('<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>'),
+ agentmail:G('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>'),
+ rayboard:RAY,rayfall:RAY
+};
+const icon=n=>LOGO[n]?`<svg viewBox="0 0 24 24"><path d="${LOGO[n][0]}" fill="${LOGO[n][1]}"/></svg>`:GLYPH[n];
+const rack=document.getElementById('rack');
+rack.innerHTML=KITS.map(k=>`<button class="tile" data-n="${esc(k.n)}" aria-label="${esc(k.n)} ${esc(k.v)}${k.p?', primal':''}">${k.p?'<span class="pr">Primal</span>':''}<span class="ic">${icon(k.n)}</span><b>${esc(k.n)}</b><span class="tv">${esc(k.v)}</span><span class="tf">${esc(FAM[k.f].n)}</span></button>`).join('');
+
+/* the catalogue */
+const q=document.getElementById('q'),grid=document.getElementById('grid'),fams=document.getElementById('fams'),count=document.getElementById('count');
+let fam='all';
+try{const saved=localStorage.getItem('tk-fam');if(saved&&(saved==='all'||FAM[saved]))fam=saved}catch(e){}
+const chips=()=>{fams.innerHTML=[['all','All']].concat(Object.entries(FAM).map(([k,f])=>[k,f.n])).map(([k,n])=>`<button class="chip" data-f="${k}" aria-pressed="${k===fam}">${esc(n)}</button>`).join('')};
+const card=k=>`<article class="card" id="kit-${esc(k.n)}"><header><h3>${esc(k.n)}</h3><span class="v">${esc(k.v)}</span><span class="fam">${esc(FAM[k.f].n)}</span></header>
+<p>${rich(k.d)}</p><div class="tags">${k.p?'<span class="tag primal">Primal</span>':''}${k.setup?'<span class="tag">Asks the owner at setup</span>':''}${k.bin?'<span class="tag">Brings programs</span>':''}${k.fetch.length?`<span class="tag">Fetches ${esc(k.fetch.join(', '))}</span>`:''}<span class="tag">${mach(k)}</span></div>
+<div class="kw">${k.k.map(esc).join(', ')}</div><div class="take"><code>kit take ${esc(k.n)}</code><button data-c="kit take ${esc(k.n)}">Copy</button></div></article>`;
+const render=()=>{
+ const words=q.value.toLowerCase().split(/\s+/).filter(Boolean);
+ const list=KITS.filter(k=>(fam==='all'||k.f===fam)&&words.every(w=>(k.n+' '+k.d+' '+k.k.join(' ')).toLowerCase().includes(w)));
+ grid.innerHTML=list.length?list.map(card).join(''):`<div class="empty">No kit answers to that yet. A kit that would serve here can be offered with a pull request.</div>`;
+ count.textContent=`${list.length} of ${KITS.length} kits`;
+};
+chips();render();
+q.addEventListener('input',render);
+fams.addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;fam=b.dataset.f;try{localStorage.setItem('tk-fam',fam)}catch(e){}chips();render()});
+grid.addEventListener('click',async e=>{const b=e.target.closest('button[data-c]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.c);b.textContent='Copied'}catch(err){b.textContent='Select to copy'}setTimeout(()=>b.textContent='Copy',1600)});
+const open=n=>{q.value='';fam='all';chips();render();const c=document.getElementById('kit-'+n);if(!c)return;c.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'center'});c.classList.add('hit');setTimeout(()=>c.classList.remove('hit'),2200)};
+rack.addEventListener('click',e=>{const g=e.target.closest('.tile');if(g)open(g.dataset.n)});
+}
+</script>
+</body>
+</html>
