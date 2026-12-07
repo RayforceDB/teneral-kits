@@ -846,6 +846,47 @@ const userId = (value: string): number => {
 const HISTORY_CHARS = 2000;
 const FILE_MAX_BYTES = 5_000_000;
 
+/** GET /users is a single snapshot. The listener cache can outlive renames and deactivations. */
+async function lookupName(credentials: Options['credentials'], send: typeof fetch, name: string, signal?: AbortSignal): Promise<Place[] | null> {
+  try {
+    const wanted = name.trim().toLowerCase();
+    if (wanted === "unknown user") return null; // Legacy restricted-guest placeholder.
+    if (!wanted || name.length > 200 || /[\x00-\x1f\x7f]/.test(name) || signal?.aborted) return null;
+    const c = credentials();
+    if (!c) return null;
+    const timeout = AbortSignal.timeout(20_000);
+    const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const r = await send(new URL('/api/v1/users', c.site), {
+      method: 'GET', redirect: 'error', cache: 'no-store', signal: stop,
+      headers: { Authorization: 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64') },
+    });
+    if (r.status !== 200 || r.headers.has('content-range') || r.headers.has('link')) return null;
+    const data = await r.json();
+    // Reject unfamiliar envelopes (including continuation markers) rather than infer uniqueness.
+    if (stop.aborted || data?.result !== 'success' || !Array.isArray(data.members) ||
+        Object.keys(data).some(k => !['result', 'msg', 'members'].includes(k))) return null;
+    const matches: Place[] = [];
+    const seen = new Map<number, { active: boolean; name: string }>();
+    for (const m of data.members) {
+      if (!Number.isSafeInteger(m?.user_id) || m.user_id <= 0 || typeof m.is_active !== 'boolean' ||
+          typeof m.full_name !== 'string' || !m.full_name.trim() || m.is_inaccessible_user === true) return null;
+      const display = m.full_name.trim();
+      const previous = seen.get(m.user_id);
+      if (previous) {
+        if (previous.active !== m.is_active || previous.name !== display) return null;
+        continue;
+      }
+      seen.set(m.user_id, { active: m.is_active, name: display });
+      if (m.is_active && display.toLowerCase() === wanted) {
+        // A display name can itself be an email address. Do not return it in that case.
+        if (display.includes('@') || display.length > 200) return null;
+        if (matches.length < 2) matches.push({ id: String(m.user_id), name: display });
+      }
+    }
+    return matches;
+  } catch { return null; }
+}
+
 /** Zulip, as the body's chat tools use it. */
 export const zulipService = {
   limit: 10_000,
@@ -949,7 +990,7 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
     ownName: () => shared.name, ...(o.now ? { now: o.now } : {}),
     // Who is subscribed to a stream, as the service says, when the agent is first heard from there.
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
-    service: zulipService,
+    service: { ...zulipService, lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
   });
   K = { core, line, credentials, ...(o.send ? { send: o.send } : {}) };
   return { line, options: { conversations: true, ...o, credentials, core, line, shared } as Options };

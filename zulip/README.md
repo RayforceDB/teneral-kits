@@ -15,6 +15,10 @@ messages, keeps each once and finds what was missed while the agent was down. An
 at the server and rings the moment something is said, changed or taken back. A queue that expires
 loses nothing.
 
+With a body that supports directory lookup, `contact` with `service: zulip` and an exact
+full display name checks the current visible active members without writing to anyone.
+Duplicate names are ambiguous. Membership alone does not grant permission to send.
+
 ## Setting it up
 
 The owner connects an account with `./one setup zulip`, at a terminal on their machine: it asks for
