@@ -6,6 +6,7 @@ Run `./one setup bluesky` in the owner's terminal. Supply a Bluesky-hosted handl
 | --- | --- | --- |
 | `bluesky_profile_view` | `{}` | Own repo profile `{uri,cid,value}`, or `null` if absent. |
 | `bluesky_profile_patch` | `{"displayName":"Field Notes","bio":"Field notes","avatar":"avatar.png"}` | Publishes the supplied fields; returns `{uri,cid}`. Any field alone is enough. An empty bio clears it. Unspecified fields are preserved. A conflicting change isn't overwritten: view the profile before another patch. |
+| `bluesky_profile_set_bio` | `{"bio":"Field notes"}` | Sets only the bio and returns `{uri,cid}`. Accepts only `bio`. An empty string clears it. The avatar, banner and other profile fields are preserved. |
 | `bluesky_profile_set_banner` | `{"banner":"banner.png"}` | Sets the banner and preserves all other profile fields. Returns `{uri,cid}`. If the profile changes concurrently, read it before trying again. |
 | `bluesky_post_text` | `{"text":"First bloom"}` | Publishes a text-only post and returns `{uri,cid}`. Requires nonblank text and accepts only `text`. |
 | `bluesky_post_send` | `{"text":"First bloom","image":"flower.png","alt":"A purple crocus in snow"}` | Publishes a post; returns `{uri,cid}`. Omit **both** `image` and `alt` for a text-only post. An image needs nonblank alt; it can accompany empty text. |

@@ -5,7 +5,7 @@ import { lstat, mkdir, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { authenticateRuntime } from './session';
 import { createRecords, type PngBlob, type RecordsFetch } from './records';
-import { bounded, publish } from './local';
+import { bounded, isLocalFilename, publish } from './local';
 
 type Env = { workspace: string; core: { setting(name: string): string | undefined; profile(): string | null; maybeSent(message: string): Error } };
 const post = 'app.bsky.feed.post';
@@ -27,12 +27,20 @@ function limited(text: string, n: number) {
   if (!text.isWellFormed()) throw Error("Invalid Unicode text");
   if (Buffer.byteLength(text) > 10 * n || [...new Intl.Segmenter().segment(text)].length > n) throw Error('Text is too long');
 }
-async function image(workspace: string, path: string) {
+async function image(workspace: string, path: string, field?: 'avatar') {
+  if (field === 'avatar' && !isLocalFilename(path)) {
+    throw Error('Use a PNG filename such as avatar.png. Place the file directly under the workspace root.');
+  }
   try {
     const data = await bounded(workspace, path, 1_000_000);
     assertPng(data);
     return data;
-  } catch { throw Error('Expected a local workspace PNG of at most 1,000,000 bytes'); }
+  } catch (e) {
+    if (field === 'avatar' && (e as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw Error('Avatar file not found. Place the PNG directly under the workspace root and pass its filename.');
+    }
+    throw Error('Expected a local workspace PNG of at most 1,000,000 bytes');
+  }
 }
 function tool(name: string, description: string, fields: Record<string, string>, required: string[],
   action: (args: Record<string, string>, signal?: AbortSignal) => Promise<unknown>) {
@@ -51,6 +59,15 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
     if (!auth.ok) throw Error(auth.why);
     const request: RecordsFetch = (url, init) => fetcher(url, { ...init, signal: signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal });
     return { api: createRecords(auth, did, request), did, token: auth.accessToken, request };
+  }
+  async function patchProfile({ displayName, bio, avatar }: { displayName?: string; bio?: string; avatar?: string }, s?: AbortSignal) {
+    if (displayName === undefined && bio === undefined && avatar === undefined) throw Error('Specify displayName, bio or avatar');
+    if (displayName !== undefined) limited(displayName, 64);
+    if (bio !== undefined) limited(bio, 256);
+    const bytes = avatar === undefined ? undefined : await image(workspace, avatar, 'avatar');
+    const { api } = await connect(s);
+    try { return await api.updateProfile({ displayName, description: bio, avatar: bytes && await api.uploadPng(bytes) }); }
+    catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
   }
   async function sendPost(text: string, s?: AbortSignal, imagePath?: string, alt?: string) {
     limited(text, 300);
@@ -119,15 +136,8 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
   }
   return { tools: [
     tool('bluesky_profile_view', 'Read the connected account’s own profile record.', {}, [], async (_, s) => (await connect(s)).api.readProfile()),
-    tool('bluesky_profile_patch', 'Publish changes to your display name, bio or avatar, preserving other fields.', { displayName: 'Visible profile name, not the handle.', bio: 'Profile description; empty clears it.', avatar: 'Local workspace PNG path.' }, [], async (a, s) => {
-      if (a.displayName === undefined && a.bio === undefined && a.avatar === undefined) throw Error('Specify displayName, bio or avatar');
-      if (a.displayName !== undefined) limited(a.displayName, 64);
-      if (a.bio !== undefined) limited(a.bio, 256);
-      const bytes = a.avatar === undefined ? undefined : await image(workspace, a.avatar);
-      const { api } = await connect(s);
-      try { return await api.updateProfile({ displayName: a.displayName, description: a.bio, avatar: bytes && await api.uploadPng(bytes) }); }
-      catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
-    }),
+    tool('bluesky_profile_patch', 'Publish changes to your display name, bio or avatar, preserving other fields.', { displayName: 'Visible profile name, not the handle.', bio: 'Profile description; empty clears it.', avatar: 'PNG filename directly under the workspace root.' }, [], patchProfile),
+    tool('bluesky_profile_set_bio', 'Set your profile bio, preserving all other profile fields.', { bio: 'Profile description. Use an empty string to clear it.' }, ['bio'], patchProfile),
     tool('bluesky_profile_set_banner', 'Set your profile banner, preserving other profile fields.', { banner: 'PNG filename directly under the workspace root.' }, ['banner'], async (a, s) => {
       const bytes = await image(workspace, a.banner);
       const { api } = await connect(s);
