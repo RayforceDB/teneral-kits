@@ -16,14 +16,14 @@ const profile = 'app.bsky.actor.profile';
 const original = { $type: profile, description: 'old', displayName: 'Writer', labels: { values: [] } };
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, {recursive:true, force:true}); });
-async function fixture(mock: { upload429?: boolean; missing?: boolean } = {}) {
+async function fixture(mock: { upload429?: boolean; missing?: boolean; profileValue?: Record<string, unknown>; profileConflict?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'bluesky-')); dirs.push(root);
   const workspace = join(root, 'work'), privateDir = join(root, 'private');
   await mkdir(workspace); await writeFile(join(workspace,'pixel.png'), png);
   const session = {did, handle: handle.toUpperCase(), accessJwt:jwt(), refreshJwt:'mock-refresh'};
   const settings: Record<string,string> = {did, handle:' @' + handle + ' ', app_password:password};
   const env = {workspace, core:{setting:(n:string)=>settings[n], profile:()=>privateDir, maybeSent:(m:string)=>Error('uncertain: ' + m)}};
-  let value: Record<string,unknown> = original, stored: Record<string,unknown> | undefined;
+  let value: Record<string,unknown> = mock.profileValue ?? original, stored: Record<string,unknown> | undefined;
   const calls: string[] = [];
   const fetcher: RecordsFetch = async (target,init) => {
     const url = new URL(target), route = url.pathname.split('.').pop()!;
@@ -37,11 +37,21 @@ async function fixture(mock: { upload429?: boolean; missing?: boolean } = {}) {
     const q = Object.fromEntries(url.searchParams);
     const body = init.method === 'POST' && route !== 'uploadBlob' ? JSON.parse(String(init.body)) : q;
     const receipt = {uri:`at://${did}/${body.collection}/${body.rkey}`,cid};
-    if (route === 'uploadBlob') { expect(Buffer.from(init.body as Uint8Array)).toEqual(png); if (mock.upload429) return Response.json({}, {status:429}); return Response.json({blob}); }
+    if (route === 'uploadBlob') {
+      expect(init.method).toBe('POST');
+      expect(new Headers(init.headers).get('content-type')).toBe('image/png');
+      expect(Buffer.from(init.body as Uint8Array)).toEqual(png);
+      if (mock.upload429) return Response.json({}, {status:429});
+      return Response.json({blob});
+    }
     expect(body.repo).toBe(did);
     switch (route) {
       case 'getRecord': if (mock.missing) return Response.json({error:'RecordNotFound'}, {status:400}); return Response.json({...receipt, value: body.collection === profile ? value : stored});
-      case 'putRecord': expect(body.swapRecord).toBe(cid); value = body.record; return Response.json(receipt);
+      case 'putRecord':
+        expect(body.swapRecord).toBe(cid);
+        if (mock.profileConflict) return Response.json({ error: 'InvalidSwap' }, { status: 400 });
+        value = body.record;
+        return Response.json(receipt);
       case 'createRecord': {
         const name = (await readdir(privateDir)).find(x => /^draft-[a-f0-9]{64}$/.test(x))!;
         expect(JSON.parse(await readFile(join(privateDir,name),'utf8'))).toMatchObject({rkey:body.rkey,createdAt:body.record.createdAt});
@@ -61,6 +71,45 @@ test('reads and patches self with one verified session per tool run',async()=>{
   expect(f.value()).toEqual({...original, displayName:'Field notes', description:'new',avatar:blob});
   expect(f.calls).toEqual(['createSession','getRecord','createSession','uploadBlob','getRecord','putRecord']);
 });
+
+test('replaces only the banner through the profile CAS', async () => {
+  const previous = { ...original, avatar: blob, banner: { ...blob, size: 128 }, extension: { enabled: true } };
+  const f = await fixture({ profileValue: previous });
+
+  const receipt = JSON.parse(await f.run('profile_set_banner', { banner: 'pixel.png' }));
+
+  expect(receipt).toEqual({ uri: `at://${did}/${profile}/self`, cid });
+  expect(f.value()).toEqual({ ...previous, banner: blob });
+  expect(f.calls).toEqual(['createSession', 'uploadBlob', 'getRecord', 'putRecord']);
+});
+
+test('the banner tool accepts only a validated workspace PNG before connecting', async () => {
+  const f = await fixture();
+  await writeFile(join(f.root, 'outside.png'), png);
+  await symlink(join(f.root, 'outside.png'), join(f.workspace, 'linked.png'));
+  await writeFile(join(f.workspace, 'large.png'), Buffer.alloc(1_000_001));
+  await writeFile(join(f.workspace, 'truncated.png'), png.subarray(0, -1));
+
+  for (const banner of ['../outside.png', 'linked.png', 'large.png', 'truncated.png']) {
+    await expect(f.run('profile_set_banner', { banner })).rejects.toThrow('Expected a local workspace PNG');
+  }
+  for (const args of [{}, { banner: true }, { banner: 'pixel.png', bio: 'extra' }]) {
+    await expect(f.run('profile_set_banner', args)).rejects.toThrow('Invalid arguments');
+  }
+  await expect(f.run('profile_patch', { banner: 'pixel.png' })).rejects.toThrow('Invalid arguments');
+  expect(f.calls).toEqual([]);
+});
+
+test('reports an unconfirmed banner update without retrying a CAS conflict', async () => {
+  const f = await fixture({ profileConflict: true });
+
+  await expect(f.run('profile_set_banner', { banner: 'pixel.png' }))
+    .rejects.toThrow('uncertain: Profile change not confirmed. Read the profile before trying another change.');
+
+  expect(f.calls).toEqual(['createSession', 'uploadBlob', 'getRecord', 'putRecord']);
+  expect(f.value()).toEqual(original);
+});
+
 test('a renamed handle can still patch the pinned account', async () => {
   const f = await fixture();
   f.session.handle = 'renamed.example.org';

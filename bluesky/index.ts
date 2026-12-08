@@ -63,6 +63,12 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       try { return await api.updateProfile({ displayName: a.displayName, description: a.bio, avatar: bytes && await api.uploadPng(bytes) }); }
       catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
     }),
+    tool('bluesky_profile_set_banner', 'Set your profile banner, preserving other profile fields.', { banner: 'PNG filename directly under the workspace root.' }, ['banner'], async (a, s) => {
+      const bytes = await image(workspace, a.banner);
+      const { api } = await connect(s);
+      try { return await api.updateProfile({ banner: await api.uploadPng(bytes) }); }
+      catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
+    }),
     tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.' }, ['text'], async (a, s) => {
       limited(a.text, 300);
       if (a.image === undefined ? a.alt !== undefined || !a.text.trim() : !a.alt?.trim()) throw Error('Specify post text or image with alt');
