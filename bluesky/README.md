@@ -1,6 +1,6 @@
 # Bluesky kit (API 2)
 
-Run `./one setup bluesky` in the owner's terminal. Supply a Bluesky-hosted handle and a dedicated revocable app password **without DM access**. Do not put credentials in action arguments, chat, source, or workspace files. Setup pins the PLC DID. Each tool invocation signs in once, checks that identity and ordinary app-password scope again, and discards the session. No discovery, token refresh, or alternative service endpoints.
+Run `./one setup bluesky` in the owner's terminal. Supply a Bluesky-hosted handle and a dedicated revocable app password **without DM access**. Do not put credentials in action arguments, chat, source, or workspace files. Setup verifies the handle and pins the PLC DID. Each tool invocation signs in once using that DID, checks that the returned DID matches exactly, verifies ordinary app-password scope, and discards the session. The connection continues to work after a handle rename. No discovery, token refresh, or alternative service endpoints.
 
 | Action | Example arguments | Result (JSON text) |
 | --- | --- | --- |

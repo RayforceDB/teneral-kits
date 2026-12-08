@@ -31,7 +31,7 @@ async function fixture(mock: { upload429?: boolean; missing?: boolean } = {}) {
     expect(url.origin).toBe('https://bsky.social'); expect(init.redirect).toBe('error'); expect(init.signal).toBeInstanceOf(AbortSignal);
     if (route === 'createSession') {
       expect(url.pathname).toBe('/xrpc/com.atproto.server.createSession');
-      expect(JSON.parse(String(init.body))).toEqual({identifier:handle, password}); return Response.json(session);
+      expect(JSON.parse(String(init.body))).toEqual({identifier:did, password}); return Response.json(session);
     }
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer ' + jwt());
     const q = Object.fromEntries(url.searchParams);
@@ -61,9 +61,39 @@ test('reads and patches self with one verified session per tool run',async()=>{
   expect(f.value()).toEqual({...original, displayName:'Field notes', description:'new',avatar:blob});
   expect(f.calls).toEqual(['createSession','getRecord','createSession','uploadBlob','getRecord','putRecord']);
 });
-test('invalid host identities and scopes stop before repo access, without echo',async()=>{
+test('a renamed handle can still patch the pinned account', async () => {
+  const f = await fixture();
+  f.session.handle = 'renamed.example.org';
+  const receipt = JSON.parse(await f.run('profile_patch', { displayName: 'Renamed' }));
+  expect(receipt.uri).toBe(`at://${did}/${profile}/self`);
+  expect(f.value().displayName).toBe('Renamed');
+  expect(f.settings.handle).toBe(' @' + handle + ' ');
+  expect(f.calls).toEqual(['createSession', 'getRecord', 'putRecord']);
+});
+
+test('a different DID with a valid app session is rejected before any writes', async () => {
+  const f = await fixture();
+  const wrongDid = 'did:plc:' + 'b'.repeat(24);
+  f.session.did = wrongDid;
+  f.session.accessJwt = jwt(wrongDid);
+  await expect(f.run('profile_patch', { avatar: 'pixel.png' })).rejects.toThrow('previously pinned DID');
+  await expect(f.run('post_send', { text: 'Hello', image: 'pixel.png', alt: 'One pixel' })).rejects.toThrow('previously pinned DID');
+  expect(f.calls).toEqual(['createSession', 'createSession']);
+  expect(await readdir(f.root)).toEqual(['work']);
+});
+
+test('missing or malformed pins stop before sign-in', async () => {
+  const f = await fixture();
+  delete f.settings.did;
+  await expect(f.run('profile_view', {})).rejects.toThrow('Run Bluesky setup first');
+  f.settings.did = did + '\n';
+  await expect(f.run('profile_view', {})).rejects.toThrow('Run Bluesky setup first');
+  expect(f.calls).toEqual([]);
+});
+
+test('invalid sessions stop before repo access, without echo',async()=>{
   const f=await fixture(), baseline={...f.session};
-  for(const override of [{did:'did:plc:'+'b'.repeat(24)},{handle:'other.example.org'},{accessJwt:jwt('else')},{accessJwt:jwt(did,'com.atproto.appPassPrivileged')}]) {
+  for(const override of [{did:'invalid'},{active:false},{accessJwt:jwt('else')},{accessJwt:jwt(did,'com.atproto.appPassPrivileged')}]) {
     Object.assign(f.session,baseline,override);
     const err=await f.run('profile_view',{}).then(()=>'',e=>String(e)); expect(err).not.toBe('');
     for(const secret of [password,f.session.accessJwt,f.session.refreshJwt]) expect(err).not.toContain(secret);
