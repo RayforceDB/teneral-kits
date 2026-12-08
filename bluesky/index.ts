@@ -52,6 +52,71 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
     const request: RecordsFetch = (url, init) => fetcher(url, { ...init, signal: signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal });
     return { api: createRecords(auth, did, request), did, token: auth.accessToken, request };
   }
+  async function sendPost(text: string, s?: AbortSignal, imagePath?: string, alt?: string) {
+    limited(text, 300);
+    if (imagePath === undefined ? alt !== undefined || !text.trim() : !alt?.trim()) throw Error('Specify post text or image with alt');
+    if (alt !== undefined) limited(alt, 2000);
+    const bytes = imagePath === undefined ? undefined : await image(workspace, imagePath);
+    const dir = core.profile();
+    if (!dir) throw Error('Private kit profile unavailable');
+    try {
+      const info = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+        if (e.code !== 'ENOENT') throw e;
+      });
+      if (info && !info.isDirectory()) throw Error();
+    } catch { throw Error('Could not prepare private profile'); }
+    const { api, did, token, request } = await connect(s);
+    // The setup directory containing the profile already exists. Sync its
+    // profile entry even if a concurrent submit just created it.
+    try {
+      try { await mkdir(dir, { mode: 0o700 }); }
+      catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+      if (!(await lstat(dir)).isDirectory()) throw Error();
+      const parent = await open(dirname(dir), 'r');
+      try { await parent.sync(); } finally { await parent.close(); }
+    } catch { throw Error('Could not prepare private profile'); }
+    // Both posting tools intentionally use the existing draft key for plain text.
+    const key = 'draft-' + digest([did, text, bytes && hash(bytes), alt]);
+    let originalUri = '';
+    const uncertain = () => core.maybeSent('Post not confirmed. Inspect ' + (originalUri || 'the saved draft') + '; do not resend.');
+    let draft = { version: 2, ...stamp() };
+    if (!await publish(dir, key, draft)) {
+      try {
+        draft = JSON.parse((await bounded(dir, key, 256)).toString());
+        if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(draft.rkey) || new Date(draft.createdAt).toISOString() !== draft.createdAt) throw Error();
+      } catch { throw uncertain(); }
+    }
+    const { rkey, createdAt } = draft;
+    originalUri = `at://${did}/${post}/${rkey}`;
+    const marker = key + '.attempt';
+    let blob: PngBlob | undefined;
+    if (draft.version === 2 && !await exists(join(dir, marker))) {
+      // Upload can be retried. The immutable marker, not the reservation,
+      // grants exactly one caller permission to send createRecord.
+      blob = bytes ? await api.uploadPng(bytes) : undefined;
+      s?.throwIfAborted();
+      if (await publish(dir, marker, { blob })) {
+        try { return await api.createPost({ rkey, createdAt, text, image: blob ? { blob, alt: alt! } : undefined }); }
+        catch { throw uncertain(); }
+      }
+    }
+    try {
+      // Old unversioned reservations could already have sent: lookup only.
+      if (bytes) {
+        blob = draft.version === 2 ? JSON.parse((await bounded(dir, marker, 512)).toString()).blob
+          : JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
+        if (!blob) throw Error();
+      }
+      const expected = { $type: post, text, createdAt, ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt }] } } : {}) };
+      const uri = `at://${did}/${post}/${rkey}`;
+      const q = new URLSearchParams({ repo: did, collection: post, rkey });
+      const res = await request('https://bsky.social/xrpc/com.atproto.repo.getRecord?' + q, { method: 'GET', headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      if (!res.ok || res.redirected) throw Error();
+      const found = await res.json();
+      if (found.uri !== uri || typeof found.cid !== 'string' || !/^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/.test(found.cid) || !isDeepStrictEqual(found.value, expected)) throw Error();
+      return { uri, cid: found.cid };
+    } catch { throw uncertain(); }
+  }
   return { tools: [
     tool('bluesky_profile_view', 'Read the connected account’s own profile record.', {}, [], async (_, s) => (await connect(s)).api.readProfile()),
     tool('bluesky_profile_patch', 'Publish changes to your display name, bio or avatar, preserving other fields.', { displayName: 'Visible profile name, not the handle.', bio: 'Profile description; empty clears it.', avatar: 'Local workspace PNG path.' }, [], async (a, s) => {
@@ -69,69 +134,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       try { return await api.updateProfile({ banner: await api.uploadPng(bytes) }); }
       catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
     }),
-    tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.' }, ['text'], async (a, s) => {
-      limited(a.text, 300);
-      if (a.image === undefined ? a.alt !== undefined || !a.text.trim() : !a.alt?.trim()) throw Error('Specify post text or image with alt');
-      if (a.alt !== undefined) limited(a.alt, 2000);
-      const bytes = a.image === undefined ? undefined : await image(workspace, a.image);
-      const dir = core.profile();
-      if (!dir) throw Error('Private kit profile unavailable');
-      try {
-        const info = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
-          if (e.code !== 'ENOENT') throw e;
-        });
-        if (info && !info.isDirectory()) throw Error();
-      } catch { throw Error('Could not prepare private profile'); }
-      const { api, did, token, request } = await connect(s);
-      // The setup directory containing the profile already exists. Sync its
-      // profile entry even if a concurrent submit just created it.
-      try {
-        try { await mkdir(dir, { mode: 0o700 }); }
-        catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
-        if (!(await lstat(dir)).isDirectory()) throw Error();
-        const parent = await open(dirname(dir), 'r');
-        try { await parent.sync(); } finally { await parent.close(); }
-      } catch { throw Error('Could not prepare private profile'); }
-      const key = 'draft-' + digest([did, a.text, bytes && hash(bytes), a.alt]);
-      let originalUri = '';
-      const uncertain = () => core.maybeSent('Post not confirmed. Inspect ' + (originalUri || 'the saved draft') + '; do not resend.');
-      let draft = { version: 2, ...stamp() };
-      if (!await publish(dir, key, draft)) {
-        try {
-          draft = JSON.parse((await bounded(dir, key, 256)).toString());
-          if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(draft.rkey) || new Date(draft.createdAt).toISOString() !== draft.createdAt) throw Error();
-        } catch { throw uncertain(); }
-      }
-      const { rkey, createdAt } = draft;
-      originalUri = `at://${did}/${post}/${rkey}`;
-      const marker = key + '.attempt';
-      let blob: PngBlob | undefined;
-      if (draft.version === 2 && !await exists(join(dir, marker))) {
-        // Upload can be retried. The immutable marker, not the reservation,
-        // grants exactly one caller permission to send createRecord.
-        blob = bytes ? await api.uploadPng(bytes) : undefined;
-        s?.throwIfAborted();
-        if (await publish(dir, marker, { blob })) {
-          try { return await api.createPost({ rkey, createdAt, text: a.text, image: blob ? { blob, alt: a.alt } : undefined }); }
-          catch { throw uncertain(); }
-        }
-      }
-      try {
-        // Old unversioned reservations could already have sent: lookup only.
-        if (bytes) {
-          blob = draft.version === 2 ? JSON.parse((await bounded(dir, marker, 512)).toString()).blob
-            : JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
-          if (!blob) throw Error();
-        }
-        const expected = { $type: post, text: a.text, createdAt, ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt: a.alt }] } } : {}) };
-        const uri = `at://${did}/${post}/${rkey}`;
-        const q = new URLSearchParams({ repo: did, collection: post, rkey });
-        const res = await request('https://bsky.social/xrpc/com.atproto.repo.getRecord?' + q, { method: 'GET', headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
-        if (!res.ok || res.redirected) throw Error();
-        const found = await res.json();
-        if (found.uri !== uri || typeof found.cid !== 'string' || !/^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/.test(found.cid) || !isDeepStrictEqual(found.value, expected)) throw Error();
-        return { uri, cid: found.cid };
-      } catch { throw uncertain(); }
-    }),
+    tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.' }, ['text'], (a, s) => sendPost(a.text, s, a.image, a.alt)),
+    tool('bluesky_post_text', 'Publish a text-only post. Identical content checks the original draft; it never reposts.', { text: 'Nonblank post text.' }, ['text'], (a, s) => sendPost(a.text, s)),
   ] };
 }
