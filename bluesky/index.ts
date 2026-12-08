@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { authenticate } from './setup';
+import { authenticateRuntime } from './setup';
 import { createRecords, type PngBlob, type RecordsFetch } from './records';
 import { bounded, publish } from './local';
 
@@ -46,9 +46,8 @@ function tool(name: string, description: string, fields: Record<string, string>,
 }
 export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch = (url, init) => fetch(url, init)) {
   async function connect(signal?: AbortSignal) {
-    const did = core.setting('did');
-    if (!did || !/^did:plc:[a-z2-7]{24}$/.test(did)) throw Error('Run Bluesky setup first');
-    const auth = await authenticate({ did, handle: core.setting('handle') ?? '', app_password: core.setting('app_password') ?? '' }, { fetch: fetcher, signal });
+    const did = core.setting('did') ?? '';
+    const auth = await authenticateRuntime(did, core.setting('app_password'), { fetch: fetcher, signal });
     if (!auth.ok) throw Error(auth.why);
     const request: RecordsFetch = (url, init) => fetcher(url, { ...init, signal: signal && init.signal ? AbortSignal.any([signal, init.signal]) : init.signal });
     return { api: createRecords(auth, did, request), did, token: auth.accessToken, request };
@@ -71,6 +70,13 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       const bytes = a.image === undefined ? undefined : await image(workspace, a.image);
       const dir = core.profile();
       if (!dir) throw Error('Private kit profile unavailable');
+      try {
+        const info = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+          if (e.code !== 'ENOENT') throw e;
+        });
+        if (info && !info.isDirectory()) throw Error();
+      } catch { throw Error('Could not prepare private profile'); }
+      const { api, did, token, request } = await connect(s);
       // The setup directory containing the profile already exists. Sync its
       // profile entry even if a concurrent submit just created it.
       try {
@@ -80,7 +86,6 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
         const parent = await open(dirname(dir), 'r');
         try { await parent.sync(); } finally { await parent.close(); }
       } catch { throw Error('Could not prepare private profile'); }
-      const { api, did, token, request } = await connect(s);
       const key = 'draft-' + digest([did, a.text, bytes && hash(bytes), a.alt]);
       let originalUri = '';
       const uncertain = () => core.maybeSent('Post not confirmed. Inspect ' + (originalUri || 'the saved draft') + '; do not resend.');

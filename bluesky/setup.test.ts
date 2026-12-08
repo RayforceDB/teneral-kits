@@ -42,6 +42,11 @@ test('rejects a changed pin even with the expected handle', async () => {
   expect(await run(() => Response.json(session), { ...input, did: did.replace(/a$/, 'b') }).result).toMatchObject({ ok: false, stop: true });
 });
 
+test('setup rejects a different returned handle even with the expected pin', async () => {
+  const { result } = run(() => Response.json({ ...session, handle: 'renamed.example.org' }), { ...input, did });
+  expect(await result).toEqual({ ok: false, why: 'Bluesky returned a different handle.', stop: true });
+});
+
 test('fail closed without returning settings or echoing transport/session data', async () => {
   const leaked = [input.app_password, session.accessJwt, session.refreshJwt].join(' ');
   for (const reply of [
