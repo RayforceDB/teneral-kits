@@ -39,3 +39,13 @@ It is primal: the species pins it (`species/primal.json` in teneral) and every a
 
 `github.test.ts` and `account.test.ts` answer GitHub themselves; nothing in them reaches it. Two of
 them need a checkout of the species (`TENERAL_DIR`, or `../teneral` beside this repository).
+
+## Optional workflow-file access
+
+Run `./one setup github` in the owner terminal. At the workflow-file permission question,
+leave the default **No** for ordinary sign-in, or choose **Yes** to add `workflow` to the
+usual GitHub CLI scopes. Enter the device code in the browser as the agent, confirm the
+account shown, and keep the repository list unchanged unless you mean to edit it. The
+workflow answer is for this run only. On opt-in the kit checks GitHub's token scopes and,
+when replacing a sign-in, the previous login before saving. Declining to request the scope
+is not revocation: GitHub controls existing grants and repository/branch permissions.
