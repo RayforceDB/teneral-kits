@@ -1,0 +1,90 @@
+import { afterEach, expect, test } from 'bun:test';
+import { mkdtemp, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import kit from './index';
+import type { RecordsFetch } from './records';
+
+// A real 1x1 PNG, mock PLC identity and syntactically valid CIDv1/JWT strings.
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aI9sAAAAASUVORK5CYII=', 'base64');
+const did = 'did:plc:k7sry5juqpwopzirk3zvdoam', handle = 'writer.example.org';
+const cid = 'bafyreia' + 'bcdef'.repeat(10) + 'a';
+const blob = { $type: 'blob', mimeType: 'image/png', size: png.length, ref: { $link: cid.replace('bafyre','bafkre') } };
+const password = 'aaaa-bbbb-cccc-dddd';
+const jwt = (sub = did, scope = 'com.atproto.appPass') => ['eyJhbGciOiJFUzI1NksifQ', Buffer.from(JSON.stringify({sub,scope})).toString('base64url'), 'bm90YXNpZw'].join('.');
+const profile = 'app.bsky.actor.profile';
+const original = { $type: profile, description: 'old', displayName: 'Writer', labels: { values: [] } };
+const dirs: string[] = [];
+afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, {recursive:true, force:true}); });
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'bluesky-')); dirs.push(root);
+  const workspace = join(root, 'work'), privateDir = join(root, 'private');
+  await mkdir(workspace); await writeFile(join(workspace,'pixel.png'), png);
+  const session = {did, handle: handle.toUpperCase(), accessJwt:jwt(), refreshJwt:'mock-refresh'};
+  const settings: Record<string,string> = {did, handle:' @' + handle + ' ', app_password:password};
+  const env = {workspace, core:{setting:(n:string)=>settings[n], profile:()=>privateDir, maybeSent:(m:string)=>Error('uncertain: ' + m)}};
+  let value: Record<string,unknown> = original, stored: Record<string,unknown> | undefined;
+  const calls: string[] = [];
+  const fetcher: RecordsFetch = async (target,init) => {
+    const url = new URL(target), route = url.pathname.split('.').pop()!;
+    calls.push(route);
+    expect(url.origin).toBe('https://bsky.social'); expect(init.redirect).toBe('error'); expect(init.signal).toBeInstanceOf(AbortSignal);
+    if (route === 'createSession') {
+      expect(url.pathname).toBe('/xrpc/com.atproto.server.createSession');
+      expect(JSON.parse(String(init.body))).toEqual({identifier:handle, password}); return Response.json(session);
+    }
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer ' + jwt());
+    const q = Object.fromEntries(url.searchParams);
+    const body = init.method === 'POST' && route !== 'uploadBlob' ? JSON.parse(String(init.body)) : q;
+    const receipt = {uri:`at://${did}/${body.collection}/${body.rkey}`,cid};
+    if (route === 'uploadBlob') { expect(Buffer.from(init.body as Uint8Array)).toEqual(png); return Response.json({blob}); }
+    expect(body.repo).toBe(did);
+    switch (route) {
+      case 'getRecord': return Response.json({...receipt, value: body.collection === profile ? value : stored});
+      case 'putRecord': expect(body.swapRecord).toBe(cid); value = body.record; return Response.json(receipt);
+      case 'createRecord': {
+        const name = (await readdir(privateDir)).find(x => /^draft-[a-f0-9]{64}$/.test(x))!;
+        expect(JSON.parse(await readFile(join(privateDir,name),'utf8'))).toEqual({rkey:body.rkey,createdAt:body.record.createdAt});
+        stored = body.record; throw Error('lost acknowledgement ' + password);
+      }
+      default: throw Error('unexpected route');
+    }
+  };
+  // Recreate the kit for each invocation to exercise durable, not in-memory, state.
+  const run = (name:string, args:unknown) => kit(env,fetcher).tools.find(t=>t.spec.name==='bluesky_'+name)!.run(args);
+  return {run,root,workspace,privateDir,calls,session,settings,stored:()=>stored,value:()=>value};
+}
+test('reads and patches self with one verified session per tool run',async()=>{
+  const f=await fixture(); expect(JSON.parse(await f.run('profile_view',{})).value).toEqual(original);
+  await f.run('profile_patch',{displayName:'Field notes',bio:'new',avatar:'pixel.png'});
+  expect(f.value()).toEqual({...original, displayName:'Field notes', description:'new',avatar:blob});
+  expect(f.calls).toEqual(['createSession','getRecord','createSession','uploadBlob','getRecord','putRecord']);
+});
+test('invalid host identities and scopes stop before repo access, without echo',async()=>{
+  const f=await fixture(), baseline={...f.session};
+  for(const override of [{did:'did:plc:'+'b'.repeat(24)},{handle:'other.example.org'},{accessJwt:jwt('else')},{accessJwt:jwt(did,'com.atproto.appPassPrivileged')}]) {
+    Object.assign(f.session,baseline,override);
+    const err=await f.run('profile_view',{}).then(()=>'',e=>String(e)); expect(err).not.toBe('');
+    for(const secret of [password,f.session.accessJwt,f.session.refreshJwt]) expect(err).not.toContain(secret);
+  }
+  expect(f.calls).toEqual(Array(4).fill('createSession'));
+});
+test('local confinement, sizes and alt are checked before uploads or sign-in',async()=>{
+  const f=await fixture(); await writeFile(join(f.root,'outside'),png); await symlink(join(f.root,'outside'),join(f.workspace,'escape'));
+  await writeFile(join(f.workspace,'large'),Buffer.alloc(1_000_001));
+  for(const args of [{image:'escape',alt:'x'},{image:'../outside',alt:'x'},{image:'large',alt:'x'},{image:'pixel.png'},{alt:'orphan'},{text:'x'.repeat(301)}])
+    await expect(f.run('post_send',{text:'hello',...args})).rejects.toThrow();
+  expect(f.calls).toEqual([]);
+});
+test('lost create ack: verify exact embedded record, and recheck same draft without re-upload/create',async()=>{
+  const f=await fixture(), args={text:'Look',image:'pixel.png',alt:'One pixel'};
+  const receipt=await f.run('post_send',args);
+  expect(f.stored()).toMatchObject({text:'Look',embed:{$type:'app.bsky.embed.images',images:[{image:blob,alt:'One pixel'}]}});
+  expect(await f.run('post_send',args)).toBe(receipt);
+  f.stored()!.text='changed remotely'; await expect(f.run('post_send',args)).rejects.toThrow('uncertain');
+  expect(f.calls).toEqual(['createSession','uploadBlob','createRecord','getRecord','createSession','getRecord','createSession','getRecord']);
+});
+test('concurrent identical drafts have at most one writer',async()=>{
+  const f=await fixture(); const results=await Promise.allSettled(Array.from({length:5},()=>f.run('post_send',{text:'simultaneous'})));
+  expect(results.some(r=>r.status==='fulfilled')).toBe(true); expect(f.calls.filter(x=>x==='createRecord')).toHaveLength(1);
+});

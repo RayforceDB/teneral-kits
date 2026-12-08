@@ -1,0 +1,19 @@
+{
+  "name": "bluesky",
+  "version": "1.0.0",
+  "api": 2,
+  "description": "Connect a Bluesky-hosted account using a revocable app password.",
+  "keywords": ["bluesky", "atproto"],
+  "entry": "index.ts",
+  "setup": {
+    "title": "Bluesky",
+    "about": "Verify the account and pin its identity before saving the connection.",
+    "module": "setup.ts",
+    "steps": [
+      { "note": "Use an account hosted by Bluesky. In Bluesky Settings → Privacy and security → App passwords, create a dedicated app password and leave direct-message access OFF. Never use your account password. Enter credentials only here in your own terminal, not in chat." },
+      { "ask": "handle", "label": "Bluesky account handle", "hint": "for example @alice.bsky.social" },
+      { "secret": "app_password", "label": "Revocable app password (no DM access)" },
+      { "check": "account", "says": "Verifying the account with bsky.social" }
+    ]
+  }
+}
