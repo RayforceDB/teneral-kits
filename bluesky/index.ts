@@ -1,3 +1,4 @@
+import { assertPng } from "./png";
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, open } from 'node:fs/promises';
@@ -23,12 +24,13 @@ async function exists(path: string) {
   catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
 }
 function limited(text: string, n: number) {
+  if (!text.isWellFormed()) throw Error("Invalid Unicode text");
   if (Buffer.byteLength(text) > 10 * n || [...new Intl.Segmenter().segment(text)].length > n) throw Error('Text is too long');
 }
 async function image(workspace: string, path: string) {
   try {
     const data = await bounded(workspace, path, 1_000_000);
-    if (data.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw Error();
+    assertPng(data);
     return data;
   } catch { throw Error('Expected a local workspace PNG of at most 1,000,000 bytes'); }
 }

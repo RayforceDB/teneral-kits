@@ -6,10 +6,10 @@ import kit from './index';
 import type { RecordsFetch } from './records';
 
 // A real 1x1 PNG, mock PLC identity and syntactically valid CIDv1/JWT strings.
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aI9sAAAAASUVORK5CYII=', 'base64');
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC', 'base64');
 const did = 'did:plc:k7sry5juqpwopzirk3zvdoam', handle = 'writer.example.org';
 const cid = 'bafyreia' + 'bcdef'.repeat(10) + 'a';
-const blob = { $type: 'blob', mimeType: 'image/png', size: png.length, ref: { $link: "bafkreifafzfotr4cto2mmmmo6ckleww7tsjbg3iwp3dunfkvml4vt5yvmq" } };
+const blob = { $type: 'blob', mimeType: 'image/png', size: png.length, ref: { $link: "bafkreihipckq7aer5qaqz5omoi555ibhvbjzz5yupt7kdgoc6ztcglonjy" } };
 const password = 'aaaa-bbbb-cccc-dddd';
 const jwt = (sub = did, scope = 'com.atproto.appPass') => ['eyJhbGciOiJFUzI1NksifQ', Buffer.from(JSON.stringify({sub,scope})).toString('base64url'), 'bm90YXNpZw'].join('.');
 const profile = 'app.bsky.actor.profile';

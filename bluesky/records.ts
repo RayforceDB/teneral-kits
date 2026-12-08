@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { assertPng, MAX_PNG } from './png';
 /** Repo operations for a session already verified by the caller. No discovery or refresh. */
 export type RecordsFetch = (url: string, init: RequestInit) => Promise<Response>;
 export interface Receipt { uri: string; cid: string }
@@ -9,7 +10,6 @@ export interface ProfilePatch { displayName?: string; description?: string; avat
 export interface PostDraft { rkey: string; createdAt: string; text: string; image?: { blob: PngBlob; alt: string } }
 const PROFILE = 'app.bsky.actor.profile', POST = 'app.bsky.feed.post';
 const BASE = 'https://bsky.social/xrpc/com.atproto.repo.';
-const MAX_PNG = 1_000_000;
 function fail(message: string): never { throw new Error(message); }
 function object(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null && !Array.isArray(v); }
 // AT repository records and raw blobs use CIDv1, sha2-256 and unpadded base32.
@@ -21,7 +21,7 @@ function png(v: unknown): PngBlob {
   return { $type: 'blob', mimeType: 'image/png', ref: { $link: v.ref.$link }, size: v.size };
 }
 function text(v: string, max: number, bytes: number): string {
-  if (typeof v !== 'string' || new TextEncoder().encode(v).length > bytes || [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(v)].length > max) fail('Invalid text length');
+  if (typeof v !== 'string' || !v.isWellFormed() || new TextEncoder().encode(v).length > bytes || [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(v)].length > max) fail('Invalid text length');
   return v;
 }
 function same(a: unknown, b: unknown): boolean {
@@ -77,7 +77,7 @@ export function createRecords(session: { did: string; accessToken: string }, pin
     return out + (bits ? alphabet[(acc << (5 - bits)) & 31] : '');
   }
   async function uploadPng(bytes: Uint8Array): Promise<PngBlob> {
-    if (!(bytes instanceof Uint8Array) || bytes.length > MAX_PNG || ![137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) fail('Invalid PNG input');
+    assertPng(bytes);
     const size = bytes.length, expected = rawCid(bytes);
     const r = await rpc('uploadBlob', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Uint8Array(bytes) });
     if (!r.ok || !object(r.data)) fail('Upload not confirmed');

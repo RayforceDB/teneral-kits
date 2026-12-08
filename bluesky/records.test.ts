@@ -3,7 +3,9 @@ import { createRecords, type RecordsFetch } from './records';
 
 const did = 'did:plc:' + 'a'.repeat(24), session = { did, accessToken: 'mock-access' };
 const profile = 'app.bsky.actor.profile', post = 'app.bsky.feed.post';
-const cid = 'bafyrei' + 'a'.repeat(52), blob = { $type: 'blob' as const, size: 8, mimeType: 'image/png' as const, ref: { $link: "bafkreicmjnvdxyjrjk4gcof66qyu3xqcfzqasygyncnczd4gggac2ig2wy" } };
+// A complete 1×1 RGB PNG (white pixel), with its known raw CID below.
+const bytes = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC', 'base64'));
+const cid = 'bafyrei' + 'a'.repeat(52), blob = { $type: 'blob' as const, size: 69, mimeType: 'image/png' as const, ref: { $link: "bafkreihipckq7aer5qaqz5omoi555ibhvbjzz5yupt7kdgoc6ztcglonjy" } };
 const draft = { rkey: '3m22222222222', text: '👩‍🔬', createdAt: '2025-01-01T00:00:00.000Z' };
 const prof = { uri: `at://${did}/${profile}/self`, cid };
 const posted = { uri: `at://${did}/${post}/${draft.rkey}`, cid };
@@ -54,7 +56,6 @@ test('CAS conflicts fail closed and never expose upstream messages', async () =>
   expect(f.routes()).toEqual(['getRecord','putRecord']);
 });
 test('uploads PNG bytes and checks the blob receipt', async () => {
-  const bytes = Uint8Array.of(137,80,78,71,13,10,26,10);
   const f = fixture(Response.json({ blob }), Response.json({ blob: { ...blob, size: 9 } }), Response.json({ blob: { ...blob, ref: { $link: "bafkrei" + "a".repeat(52) } } }));
   expect(await f.api.uploadPng(bytes)).toEqual(blob);
   expect(new Headers(f.calls[0].init.headers).get('Content-Type')).toBe('image/png');
@@ -63,6 +64,13 @@ test('uploads PNG bytes and checks the blob receipt', async () => {
   await expect(f.api.uploadPng(bytes)).rejects.toThrow('Incorrect blob CID');
   await expect(f.api.uploadPng(Uint8Array.of(1))).rejects.toThrow();
   expect(f.routes()).toEqual(['uploadBlob','uploadBlob','uploadBlob']);
+});
+test('incomplete reads of a normal PNG never reach uploadBlob', async () => {
+  const f = fixture();
+  for (const length of [8, 32, 33, bytes.length - 12, bytes.length - 1]) {
+    await expect(f.api.uploadPng(bytes.subarray(0, length))).rejects.toThrow('Invalid PNG input');
+  }
+  expect(f.calls).toHaveLength(0);
 });
 test('creates an image post with alt text at the explicit key', async () => {
   const f = fixture(Response.json(posted));
