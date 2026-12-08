@@ -42,6 +42,7 @@ export async function authenticate(values: Record<string, string>, ctx: { fetch:
     const session = await response.json();
     if (normalizedHandle(session?.handle) !== handle) return fail('Bluesky returned a different handle.', true);
     const did = session.did;
+    if (session.active === false) return fail("The account is inactive.");
     if (typeof did !== 'string' || did.length !== 32 || !/^did:plc:[a-z2-7]{24}$/.test(did)) return fail('Bluesky returned no valid PLC account identity.');
     if (values.did !== undefined && values.did !== did) return fail('The account differs from the previously pinned DID. Nothing will be replaced.', true);
     if (!ordinaryAppSession(session.accessJwt, did)) return fail('Use a revocable app password with direct-message access disabled.');

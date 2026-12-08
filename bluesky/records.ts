@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /** Repo operations for a session already verified by the caller. No discovery or refresh. */
 export type RecordsFetch = (url: string, init: RequestInit) => Promise<Response>;
 export interface Receipt { uri: string; cid: string }
@@ -65,13 +66,24 @@ export function createRecords(session: { did: string; accessToken: string }, pin
     if (!r.ok) fail('Profile update not confirmed');
     return receipt(r.data, PROFILE, 'self');
   }
+  function rawCid(data: Uint8Array) {
+    const digest = createHash('sha256').update(data).digest();
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    let out = 'b', bits = 0, acc = 0;
+    for (const byte of [1, 0x55, 0x12, 32, ...digest]) {
+      acc = (acc << 8) | byte; bits += 8;
+      while (bits >= 5) { bits -= 5; out += alphabet[(acc >>> bits) & 31]; }
+    }
+    return out + (bits ? alphabet[(acc << (5 - bits)) & 31] : '');
+  }
   async function uploadPng(bytes: Uint8Array): Promise<PngBlob> {
     if (!(bytes instanceof Uint8Array) || bytes.length > MAX_PNG || ![137,80,78,71,13,10,26,10].every((v,i) => bytes[i] === v)) fail('Invalid PNG input');
-    const size = bytes.length;
+    const size = bytes.length, expected = rawCid(bytes);
     const r = await rpc('uploadBlob', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: new Uint8Array(bytes) });
     if (!r.ok || !object(r.data)) fail('Upload not confirmed');
     const blob = png(r.data.blob);
     if (blob.size !== size) fail('Incorrect blob size');
+    if (blob.ref.$link !== expected) fail('Incorrect blob CID');
     return blob;
   }
   async function createPost(draft: PostDraft): Promise<Receipt> {

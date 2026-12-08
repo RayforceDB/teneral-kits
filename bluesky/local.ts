@@ -1,26 +1,17 @@
 import { constants as F } from 'node:fs';
-import { open, link, realpath, unlink, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { open, link, unlink } from 'node:fs/promises';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-/** Never read past limit+1, including files that grow after stat. Check that the
- * opened inode is still the target under the trusted root before reading. */
+/** Linux: select one leaf relative to the open trusted directory. */
 export async function bounded(root: string, name: string, limit: number) {
-  const base = await realpath(root);
-  const path = resolve(base, name);
-  const check = (p: string) => {
-    const r = relative(base, p);
-    if (!r || r === '..' || r.startsWith('..' + sep) || isAbsolute(r)) throw Error('Outside directory');
-  };
-  check(path);
-  const target = await realpath(path);
-  check(target);
-  const file = await open(target, F.O_RDONLY | F.O_NOFOLLOW | F.O_NONBLOCK);
+  if (process.platform !== 'linux' || !name || name === '.' || name === '..' || /[\/\\\x00]/.test(name)) throw Error('Expected a local filename');
+  const dir = await open(root, F.O_RDONLY | F.O_DIRECTORY | F.O_NOFOLLOW);
   try {
-    const info = await file.stat();
-    const now = await stat(target);
-    check(await realpath(target));
-    if (!info.isFile() || info.size > limit || info.dev !== now.dev || info.ino !== now.ino) throw Error('Invalid local file');
+    const file = await open('/proc/self/fd/' + dir.fd + '/' + name, F.O_RDONLY | F.O_NOFOLLOW | F.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > limit) throw Error('Invalid local file');
     const bytes = Buffer.alloc(limit + 1);
     let n = 0;
     while (n <= limit) {
@@ -29,7 +20,8 @@ export async function bounded(root: string, name: string, limit: number) {
       n += bytesRead;
     }
     throw Error('File too large');
-  } finally { await file.close(); }
+    } finally { await file.close(); }
+  } finally { await dir.close(); }
 }
 
 /** Publish complete immutable JSON exactly once; a concurrent loser only reads. */

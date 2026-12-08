@@ -3,7 +3,7 @@ import { createRecords, type RecordsFetch } from './records';
 
 const did = 'did:plc:' + 'a'.repeat(24), session = { did, accessToken: 'mock-access' };
 const profile = 'app.bsky.actor.profile', post = 'app.bsky.feed.post';
-const cid = 'bafyrei' + 'a'.repeat(52), blob = { $type: 'blob' as const, size: 8, mimeType: 'image/png' as const, ref: { $link: 'bafkrei' + 'a'.repeat(52) } };
+const cid = 'bafyrei' + 'a'.repeat(52), blob = { $type: 'blob' as const, size: 8, mimeType: 'image/png' as const, ref: { $link: "bafkreicmjnvdxyjrjk4gcof66qyu3xqcfzqasygyncnczd4gggac2ig2wy" } };
 const draft = { rkey: '3m22222222222', text: '👩‍🔬', createdAt: '2025-01-01T00:00:00.000Z' };
 const prof = { uri: `at://${did}/${profile}/self`, cid };
 const posted = { uri: `at://${did}/${post}/${draft.rkey}`, cid };
@@ -55,13 +55,14 @@ test('CAS conflicts fail closed and never expose upstream messages', async () =>
 });
 test('uploads PNG bytes and checks the blob receipt', async () => {
   const bytes = Uint8Array.of(137,80,78,71,13,10,26,10);
-  const f = fixture(Response.json({ blob }), Response.json({ blob: { ...blob, size: 9 } }));
+  const f = fixture(Response.json({ blob }), Response.json({ blob: { ...blob, size: 9 } }), Response.json({ blob: { ...blob, ref: { $link: "bafkrei" + "a".repeat(52) } } }));
   expect(await f.api.uploadPng(bytes)).toEqual(blob);
   expect(new Headers(f.calls[0].init.headers).get('Content-Type')).toBe('image/png');
   expect(f.calls[0].init.body).toEqual(bytes);
   await expect(f.api.uploadPng(bytes)).rejects.toThrow();
+  await expect(f.api.uploadPng(bytes)).rejects.toThrow('Incorrect blob CID');
   await expect(f.api.uploadPng(Uint8Array.of(1))).rejects.toThrow();
-  expect(f.routes()).toEqual(['uploadBlob','uploadBlob']);
+  expect(f.routes()).toEqual(['uploadBlob','uploadBlob','uploadBlob']);
 });
 test('creates an image post with alt text at the explicit key', async () => {
   const f = fixture(Response.json(posted));

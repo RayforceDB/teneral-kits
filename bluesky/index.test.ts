@@ -9,14 +9,14 @@ import type { RecordsFetch } from './records';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aI9sAAAAASUVORK5CYII=', 'base64');
 const did = 'did:plc:k7sry5juqpwopzirk3zvdoam', handle = 'writer.example.org';
 const cid = 'bafyreia' + 'bcdef'.repeat(10) + 'a';
-const blob = { $type: 'blob', mimeType: 'image/png', size: png.length, ref: { $link: cid.replace('bafyre','bafkre') } };
+const blob = { $type: 'blob', mimeType: 'image/png', size: png.length, ref: { $link: "bafkreifafzfotr4cto2mmmmo6ckleww7tsjbg3iwp3dunfkvml4vt5yvmq" } };
 const password = 'aaaa-bbbb-cccc-dddd';
 const jwt = (sub = did, scope = 'com.atproto.appPass') => ['eyJhbGciOiJFUzI1NksifQ', Buffer.from(JSON.stringify({sub,scope})).toString('base64url'), 'bm90YXNpZw'].join('.');
 const profile = 'app.bsky.actor.profile';
 const original = { $type: profile, description: 'old', displayName: 'Writer', labels: { values: [] } };
 const dirs: string[] = [];
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, {recursive:true, force:true}); });
-async function fixture() {
+async function fixture(mock: { upload429?: boolean; missing?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'bluesky-')); dirs.push(root);
   const workspace = join(root, 'work'), privateDir = join(root, 'private');
   await mkdir(workspace); await writeFile(join(workspace,'pixel.png'), png);
@@ -37,14 +37,15 @@ async function fixture() {
     const q = Object.fromEntries(url.searchParams);
     const body = init.method === 'POST' && route !== 'uploadBlob' ? JSON.parse(String(init.body)) : q;
     const receipt = {uri:`at://${did}/${body.collection}/${body.rkey}`,cid};
-    if (route === 'uploadBlob') { expect(Buffer.from(init.body as Uint8Array)).toEqual(png); return Response.json({blob}); }
+    if (route === 'uploadBlob') { expect(Buffer.from(init.body as Uint8Array)).toEqual(png); if (mock.upload429) return Response.json({}, {status:429}); return Response.json({blob}); }
     expect(body.repo).toBe(did);
     switch (route) {
-      case 'getRecord': return Response.json({...receipt, value: body.collection === profile ? value : stored});
+      case 'getRecord': if (mock.missing) return Response.json({error:'RecordNotFound'}, {status:400}); return Response.json({...receipt, value: body.collection === profile ? value : stored});
       case 'putRecord': expect(body.swapRecord).toBe(cid); value = body.record; return Response.json(receipt);
       case 'createRecord': {
         const name = (await readdir(privateDir)).find(x => /^draft-[a-f0-9]{64}$/.test(x))!;
-        expect(JSON.parse(await readFile(join(privateDir,name),'utf8'))).toEqual({rkey:body.rkey,createdAt:body.record.createdAt});
+        expect(JSON.parse(await readFile(join(privateDir,name),'utf8'))).toMatchObject({rkey:body.rkey,createdAt:body.record.createdAt});
+        expect(JSON.parse(await readFile(join(privateDir,name + '.attempt'),'utf8'))).toEqual(body.record.embed ? {blob} : {});
         stored = body.record; throw Error('lost acknowledgement ' + password);
       }
       default: throw Error('unexpected route');
@@ -87,4 +88,33 @@ test('lost create ack: verify exact embedded record, and recheck same draft with
 test('concurrent identical drafts have at most one writer',async()=>{
   const f=await fixture(); const results=await Promise.allSettled(Array.from({length:5},()=>f.run('post_send',{text:'simultaneous'})));
   expect(results.some(r=>r.status==='fulfilled')).toBe(true); expect(f.calls.filter(x=>x==='createRecord')).toHaveLength(1);
+});
+test('upload 429 leaves the original key and timestamp retryable',async()=>{
+  const mock={upload429:true}, f=await fixture(mock), args={text:'Retry',image:'pixel.png',alt:'pixel'};
+  await expect(f.run('post_send',args)).rejects.toThrow('Upload not confirmed');
+  const names=await readdir(f.privateDir);
+  expect(names).toHaveLength(1);
+  const draft=JSON.parse(await readFile(join(f.privateDir,names[0]),'utf8'));
+  mock.upload429=false;
+  expect(JSON.parse(await f.run('post_send',args)).uri).toBe(`at://${did}/app.bsky.feed.post/${draft.rkey}`);
+  expect(f.stored()?.createdAt).toBe(draft.createdAt);
+  expect(f.calls).toEqual(['createSession','uploadBlob','createSession','uploadBlob','createRecord','getRecord']);
+});
+test('missing record after lost ack stays lookup-only until original URI is visible',async()=>{
+  const mock={missing:true}, f=await fixture(mock), args={text:'Wait',image:'pixel.png',alt:'pixel'};
+  await expect(f.run('post_send',args)).rejects.toThrow('uncertain');
+  await expect(f.run('post_send',args)).rejects.toThrow('uncertain');
+
+  const [reservation]=(await readdir(f.privateDir)).filter(x=>!x.includes('.'));
+  const {rkey}=JSON.parse(await readFile(join(f.privateDir,reservation),'utf8'));
+  await expect(f.run('post_send',args)).rejects.toThrow(`at://${did}/app.bsky.feed.post/${rkey}`);
+  mock.missing=false;
+  expect(JSON.parse(await f.run('post_send',args))).toEqual({uri:`at://${did}/app.bsky.feed.post/${rkey}`,cid});
+  expect(f.calls).toEqual(['createSession','uploadBlob','createRecord','getRecord','createSession','getRecord','createSession','getRecord','createSession','getRecord']);
+});
+test('unusable private profile stops dispatch before sign-in',async()=>{
+  const f=await fixture();
+  await writeFile(f.privateDir,'not a directory');
+  await expect(f.run('post_send',{text:'hello'})).rejects.toThrow('Could not prepare private profile');
+  expect(f.calls).toEqual([]);
 });

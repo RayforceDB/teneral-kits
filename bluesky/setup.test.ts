@@ -49,7 +49,7 @@ test('fail closed without returning settings or echoing transport/session data',
     () => Response.redirect('https://elsewhere.invalid', 307),
     () => new Response(leaked, { status: 401 }),
     () => new Response(leaked),
-    ...[{ handle: 'another.bsky.social' }, { did: 'invalid' }, { accessJwt: null },
+    ... [{ active: false }, { handle: 'another.bsky.social' }, { did: 'invalid' }, { accessJwt: null },
       { accessJwt: token('com.atproto.access') }, { accessJwt: token('com.atproto.appPassPrivileged') },
       { accessJwt: token('com.atproto.appPass', 'wrong-account') }, { accessJwt: 'invalid' }
     ].map(fields => () => Response.json({ ...session, ...fields })),

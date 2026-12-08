@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { lstat, mkdir, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { authenticate } from './setup';
 import { createRecords, type PngBlob, type RecordsFetch } from './records';
@@ -16,6 +17,10 @@ function stamp() {
   let rkey = '';
   for (let i = 0; i < 13; i++, bits >>= 5n) rkey = '234567abcdefghijklmnopqrstuvwxyz'[Number(bits & 31n)] + rkey;
   return { rkey, createdAt: new Date(now).toISOString() };
+}
+async function exists(path: string) {
+  try { await lstat(path); return true; }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
 }
 function limited(text: string, n: number) {
   if (Buffer.byteLength(text) > 10 * n || [...new Intl.Segmenter().segment(text)].length > n) throw Error('Text is too long');
@@ -64,26 +69,47 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       const bytes = a.image === undefined ? undefined : await image(workspace, a.image);
       const dir = core.profile();
       if (!dir) throw Error('Private kit profile unavailable');
+      // The setup directory containing the profile already exists. Sync its
+      // profile entry even if a concurrent submit just created it.
+      try {
+        try { await mkdir(dir, { mode: 0o700 }); }
+        catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+        if (!(await lstat(dir)).isDirectory()) throw Error();
+        const parent = await open(dirname(dir), 'r');
+        try { await parent.sync(); } finally { await parent.close(); }
+      } catch { throw Error('Could not prepare private profile'); }
       const { api, did, token, request } = await connect(s);
       const key = 'draft-' + digest([did, a.text, bytes && hash(bytes), a.alt]);
-      const draft = stamp();
-      let owner: boolean;
-      try { await mkdir(dir, { recursive: true, mode: 0o700 }); owner = await publish(dir, key, draft); }
-      catch { throw Error('Could not reserve private draft'); }
-      const uncertain = () => core.maybeSent('Post not confirmed. Inspect the original draft; do not resend.');
-      if (owner) {
+      let originalUri = '';
+      const uncertain = () => core.maybeSent('Post not confirmed. Inspect ' + (originalUri || 'the saved draft') + '; do not resend.');
+      let draft = { version: 2, ...stamp() };
+      if (!await publish(dir, key, draft)) {
         try {
-          const image = bytes ? { blob: await api.uploadPng(bytes), alt: a.alt } : undefined;
-          if (image && !await publish(dir, key + '.blob', image.blob)) throw Error();
-          return await api.createPost({ ...draft, text: a.text, image });
+          draft = JSON.parse((await bounded(dir, key, 256)).toString());
+          if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(draft.rkey) || new Date(draft.createdAt).toISOString() !== draft.createdAt) throw Error();
         } catch { throw uncertain(); }
       }
-      // A prior caller may still be writing, or may have died before or after
-      // the create. Only an exact record at its persisted key resolves this.
+      const { rkey, createdAt } = draft;
+      originalUri = `at://${did}/${post}/${rkey}`;
+      const marker = key + '.attempt';
+      let blob: PngBlob | undefined;
+      if (draft.version === 2 && !await exists(join(dir, marker))) {
+        // Upload can be retried. The immutable marker, not the reservation,
+        // grants exactly one caller permission to send createRecord.
+        blob = bytes ? await api.uploadPng(bytes) : undefined;
+        s?.throwIfAborted();
+        if (await publish(dir, marker, { blob })) {
+          try { return await api.createPost({ rkey, createdAt, text: a.text, image: blob ? { blob, alt: a.alt } : undefined }); }
+          catch { throw uncertain(); }
+        }
+      }
       try {
-        const { rkey, createdAt } = JSON.parse((await bounded(dir, key, 256)).toString());
-        if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(rkey) || new Date(createdAt).toISOString() !== createdAt) throw Error();
-        const blob: PngBlob | undefined = bytes && JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
+        // Old unversioned reservations could already have sent: lookup only.
+        if (bytes) {
+          blob = draft.version === 2 ? JSON.parse((await bounded(dir, marker, 512)).toString()).blob
+            : JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
+          if (!blob) throw Error();
+        }
         const expected = { $type: post, text: a.text, createdAt, ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt: a.alt }] } } : {}) };
         const uri = `at://${did}/${post}/${rkey}`;
         const q = new URLSearchParams({ repo: did, collection: post, rkey });
