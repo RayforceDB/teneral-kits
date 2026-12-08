@@ -15,6 +15,19 @@ messages, keeps each once and finds what was missed while the agent was down. An
 at the server and rings the moment something is said, changed or taken back. A queue that expires
 loses nothing.
 
+With a body that supports first-DM lookup, a request searches one exact full
+name (case-insensitive) in the configured organization. It uses [Get own
+user](https://zulip.com/api/get-own-user) and [Get users](https://zulip.com/api/get-users),
+not a message or invitation. Zulip has no full-name filter: the kit reads a fresh
+accessible roster without custom fields and returns only matching numeric IDs, exact names and
+safe labels. This path requires an active bot sender; visibility alone does not
+establish that a human sender may initiate a DM. It refuses uncertain special
+accounts, partial responses, and more than eight matches rather than selecting
+someone. Lookup does not confirm a recipient or grant permission to send.
+For private choice questions, the kit attests a one-to-one route only when a
+private message lists exactly the signed-in account and its distinct sender.
+A rendered DM label or an incomplete recipient list is not proof.
+
 With a body that supports directory lookup, `contact` with `service: zulip` and an exact
 full display name checks the current visible active members without writing to anyone.
 Duplicate names are ambiguous. Membership alone does not grant permission to send.
@@ -49,3 +62,15 @@ It serves every machine: it is a module and brings no program.
 `zulip.test.ts` and `tools.test.ts` run the kit over the body's real core, from a checkout of the
 species (`TENERAL_DIR`, or `../teneral` beside this repository); `compat.ts` makes the listeners as
 the tests ask for them. Each test answers the service itself: nothing in them reaches Zulip.
+
+The required `private-audience.test.ts` exercises `chat_lookup`, selection and delivery
+against a real core with Teneral #217. From this repository, with Bun 1.4.4 and a
+sibling checkout containing that change, run:
+
+```sh
+TENERAL_DIR="$(cd ../offer-first-contact && pwd)" bun test ./zulip
+```
+
+When `TENERAL_DIR` is unset, the tests use `../teneral`; it must meet the same
+requirement. An older API 2 body can still use the kit: it ignores the optional
+lookup hook and private audience metadata. It cannot certify this integration.
