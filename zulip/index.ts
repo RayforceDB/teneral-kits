@@ -980,6 +980,56 @@ async function lookupName(credentials: Options['credentials'], send: typeof fetc
   } catch { return null; }
 }
 
+interface EvidenceQuery { message: number; owner: number; digest: string; target: number; name: string }
+const positiveId = (id: unknown) => Number.isSafeInteger(id) && Number(id) > 0;
+
+/** Read-only corroboration, scoped to this invocation; never a grant to send. */
+async function classifyDirect(credentials: Options['credentials'], send: typeof fetch, isOwner: Line['isOwner'],
+  q: EvidenceQuery, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const { message, owner, digest, target, name } = q;
+    if (![message, owner, target].every(positiveId) || !isOwner(String(owner)) || !/^[a-f0-9]{64}$/.test(digest) ||
+        typeof name !== 'string' || !name.trim() || name !== name.trim() || name.length > 200 ||
+        /[\x00-\x1f\x7f@]/.test(name) || name.toLowerCase() === 'unknown user' || signal?.aborted) return false;
+    const captured = credentials();
+    const c = captured && zulipCredentials(captured);
+    if (!c) return false;
+    const auth = 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64');
+    const timeout = AbortSignal.timeout(20_000);
+    const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const get = async (path: string) => {
+      const r = await send(new URL('/api/v1/' + path, c.site), {
+        method: 'GET', redirect: 'error', cache: 'no-store', headers: { Authorization: auth }, signal: stop,
+      });
+      if (r.status !== 200 || r.redirected || r.headers.has('content-range') || r.headers.has('link')) return null;
+      const page = await r.json();
+      return !stop.aborted && page?.result === 'success' ? page : null;
+    };
+    const self = (await get('users/me'))?.user_id;
+    if (!positiveId(self) || self === owner || self === target || owner === target) return false;
+    const m = (await get(`messages/${message}?apply_markdown=false`))?.message;
+    if (m?.id !== message || m.type !== 'private' || m.sender_id !== owner || 'last_edit_timestamp' in m ||
+        'edit_history' in m || m.content_type !== 'text/x-markdown' || typeof m.content !== 'string' ||
+        createHash('sha256').update(m.content, 'utf8').digest('hex') !== digest ||
+        !Array.isArray(m.display_recipient) || m.display_recipient.length !== 2) return false;
+    const ids = m.display_recipient.map((r: any) => r?.id);
+    if (!ids.includes(owner) || !ids.includes(self)) return false;
+    const page = await get('users');
+    if (!Array.isArray(page?.members) || Object.keys(page).some(k => !['result', 'msg', 'members'].includes(k))) return false;
+    const seen = new Set<number>();
+    let found = false;
+    for (const row of page.members) {
+      if (!positiveId(row?.user_id) || seen.has(row.user_id) || typeof row.is_active !== 'boolean' ||
+          typeof row.full_name !== 'string' || !row.full_name.trim() || row.is_inaccessible_user === true) return false;
+      seen.add(row.user_id);
+      if (!row.is_active || row.full_name.trim().toLowerCase() !== name.toLowerCase()) continue;
+      if (row.user_id !== target || row.is_bot !== false || row.full_name !== name) return false;
+      found = true;
+    }
+    return found && !stop.aborted && isOwner(String(owner));
+  } catch { return false; }
+}
+
 /** Zulip, as the body's chat tools use it. */
 export const zulipService = {
   limit: MESSAGE_LIMIT,
@@ -1080,12 +1130,14 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
   const credentials = o.credentials ?? ((): Credentials | undefined => zulipCredentials({ site: core.setting('site'), email: core.setting('email'), api_key: core.setting('api_key') }));
   if (core.imageMaxBytes > 0) imageMax = core.imageMaxBytes;
   const shared: Shared = { name: '', members: async () => null };
-  const line = core.chat({
+  const line: Line = core.chat({
     title: 'Zulip', kinds: { direct: 'private', mention: 'mention', channel: 'stream', edit: 'edit' }, channels: 'streams',
     ownName: () => shared.name, ...(o.now ? { now: o.now } : {}),
     // Who is subscribed to a stream, as the service says, when the agent is first heard from there.
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
-    service: { ...zulipService, lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
+    service: { ...zulipService,
+      classifyDirect: (q: EvidenceQuery, signal?: AbortSignal) => classifyDirect(credentials, o.send ?? fetch, line.isOwner, q, signal),
+      lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
   });
   K = { core, line, workspace: env.workspace, credentials, ...(o.send ? { send: o.send } : {}) };
   return { line, options: { conversations: true, ...o, credentials, core, line, shared } as Options };

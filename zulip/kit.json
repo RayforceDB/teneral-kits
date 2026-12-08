@@ -1,6 +1,6 @@
 {
   "name": "zulip",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "api": 2,
   "description": "Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, send images and fetch uploads. A chat service, used through the body's own chat tools.",
   "keywords": [
