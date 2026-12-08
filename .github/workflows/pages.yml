@@ -19,7 +19,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      # The site of kits.teneral.rayforcedb.com: one page, served as it lies. A dot directory, so no `kit list` takes it for a kit.
+      # The site of kits.teneral.ai: one page, served as it lies. A dot directory, so no `kit list` takes it for a kit.
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
