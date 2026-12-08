@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "api": 2,
   "description": "Be told what happens on GitHub: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Its `git` and `gh` act there as that account. Primal: every agent has it.",
   "keywords": [
@@ -23,6 +23,12 @@
     "steps": [
       {
         "note": "Make the account at github.com first if the agent has none. You are shown a one-time code: in a browser where you are logged in as the agent's account, not your own, open the address and type it."
+      },
+      {
+        "confirm": "requestWorkflow",
+        "label": "Also request permission to create or update GitHub Actions workflow files for this sign-in?",
+        "default": "no",
+        "optional": true
       },
       {
         "check": "signIn",

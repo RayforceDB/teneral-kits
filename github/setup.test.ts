@@ -9,6 +9,7 @@ function fakeGh(dir: string, o: { fail?: boolean; hang?: boolean } = {}): string
   const file = join(dir, 'gh');
   writeFileSync(file, `#!/bin/sh
 if [ "$1" = auth ] && [ "$2" = login ]; then
+  printf "%s\\n" "$@" > "$0.args"
   echo '! First copy your one-time code: AB12-CD34' >&2
   echo 'Open this URL to continue in your web browser: https://github.com/login/device' >&2
   ${o.hang ? 'exec sleep 30' : o.fail ? 'echo "error: the code expired" >&2; exit 1' : 'sleep 0.05; exit 0'}
@@ -73,4 +74,47 @@ test('the kit\'s git and gh take the token from the kit\'s own answers, and are 
     expect(await run(['git', 'credential', 'fill'], { TENERAL_KIT_GITHUB_SETTINGS: settings }, 'protocol=https\nhost=example.org\n\n')).not.toContain('ghp_of_the_agent');
     expect(await run(['git', '--version'], {})).toStartWith('git version');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('owner setup stages a verified upgrade, and the next ordinary sign-in still requests no extra scope', async () => {
+  const species = process.env.TENERAL_DIR ?? join(import.meta.dir, '..', '..', 'teneral');
+  const { setupKit, plainUi } = await import(join(species, 'keeper/kit-setup.ts'));
+  const { kitSettingsFile, readKitSettings, writeKitSettings } = await import(join(species, 'body/kit-settings.ts'));
+  const { mkdirSync, readFileSync, copyFileSync } = await import('node:fs');
+  const root = mkdtempSync(join(tmpdir(), 'github-setup-'));
+  try {
+    const auth = join(root, '.teneral/auth');
+    const kits = join(root, '.teneral/kits');
+    mkdirSync(join(kits, 'github'), { recursive: true });
+    copyFileSync(join(import.meta.dir, 'kit.json'), join(kits, 'github/kit.json'));
+    writeFileSync(join(kits, '.installed.json'), JSON.stringify({ github: {} }));
+    const command = fakeGh(root);
+    const signIn = signInWith(workflow => deviceSignIn(command, workflow));
+    const original = { token: 'fixture-old', login: 'Morrow', own: 'yes', repositories: 'org/repo', extra: 'keep' };
+    writeKitSettings(auth, 'github', original);
+    const file = kitSettingsFile(auth, 'github');
+    const before = readFileSync(file, 'utf8');
+    const run = async (answers: string[], login: string, scopes?: string) => {
+      const questions: string[] = [];
+      const ui = plainUi({ say() {}, ask: async (q: string) => { questions.push(q); return answers.shift() ?? null; } }, () => { throw Error('unexpected run'); });
+      const status = await setupKit({ root, kit: 'github', ui, load: async () => ({ checks: { signIn } }), fetch: async () => Response.json({ login }, { headers: scopes === undefined ? {} : { 'X-OAuth-Scopes': scopes } }) });
+      expect(questions[0]).toContain('[y/N]');
+      expect(answers).toEqual([]);
+      return status;
+    };
+    const base = ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web'];
+    const args = () => readFileSync(join(root, 'gh.args'), 'utf8').trim().split('\n');
+    for (const [login, scopes] of [['morrow', undefined], ['morrow', 'repo, workflow_other'], ['other', 'repo, workflow']] as const) {
+      expect(await run(['y', 'n'], login, scopes)).toBe(1);
+      expect(readFileSync(file, 'utf8')).toBe(before);
+    }
+    expect(await run(['y', 'n'], 'morrow', 'workflow')).toBe(1); // owner refuses
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(await run(['y', 'y', ''], 'morrow', 'repo, workflow')).toBe(0);
+    expect(args()).toEqual([...base, '--scopes', 'workflow']);
+    expect(readKitSettings(auth, 'github')).toMatchObject({ repositories: original.repositories, extra: 'keep', login: 'morrow', token: 'gho_secret_token' });
+    expect(readKitSettings(auth, 'github')).not.toHaveProperty('requestWorkflow');
+    expect(await run(['', 'y', ''], 'morrow')).toBe(0);
+    expect(args()).toEqual(base);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
