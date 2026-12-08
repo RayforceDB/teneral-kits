@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, open } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { authenticateRuntime } from './setup';
+import { authenticateRuntime } from './session';
 import { createRecords, type PngBlob, type RecordsFetch } from './records';
 import { bounded, publish } from './local';
 
