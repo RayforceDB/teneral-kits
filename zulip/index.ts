@@ -216,7 +216,12 @@ export function zulipPoller(o: Options) {
     // Asked of the body, and only to know whose uploads are fetched.
     const owner = m.sender_id !== identity!.id && attention.isOwner(String(m.sender_id));
     const current = active;
+    // Unlike the display place, an audience cannot fall back to the sender.
+    const self = identity!.id, peer = m.sender_id, recipients = m.display_recipient;
+    const oneToOne = m.type === 'private' && positiveId(self) && positiveId(peer) && self !== peer &&
+      Array.isArray(recipients) && recipients.length === 2 && recipients.some((r: { id?: unknown } | null) => r?.id === self) && recipients.some((r: { id?: unknown } | null) => r?.id === peer);
     return {
+      ...(oneToOne ? { privateAudience: { audience: 'one-to-one', conversationId: JSON.stringify([new URL(c.site).origin, self, peer]) } } : {}),
       // A direct conversation is a place of its own, by who is in it besides the agent.
       id: m.id, place: m.type === 'private' ? `dm:${direct(m).join(',')}` : `${m.stream_id}\n${m.subject}`, kind: m.type === 'private' ? 'direct' : 'channel',
       ...(Number.isSafeInteger(m.sender_id) ? { sender: { id: String(m.sender_id), name: text(m.sender_full_name, 200) || `user ${m.sender_id}` } } : {}),
@@ -939,6 +944,48 @@ async function post(c: Credentials, send: typeof fetch, fields: Record<string, s
   return String((await request(c, send, 'messages', 'POST', { ...fields, content }, signal)).id);
 }
 
+// GET /users has no full-name filter or pagination. Do not reuse lookupName's
+// two-match cutoff, follow links, cache the roster, or expose upstream errors.
+async function lookupPerson(credentials: Options['credentials'], send: typeof fetch, name: string, signal?: AbortSignal) {
+  const unavailable = () => new Error('Zulip person lookup unavailable');
+  try {
+    if (!/^[\p{L}\p{M}][\p{L}\p{M} .'-]{0,62}$/u.test(name) || name !== name.trim() || name.toLowerCase() === 'unknown user') throw unavailable();
+    const c = zulipCredentials(credentials() ?? {});
+    if (!c) throw unavailable();
+    const timeout = AbortSignal.timeout(20_000);
+    const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const get = async (path: string) => {
+      stop.throwIfAborted();
+      const r = await send(new URL(path, c.site), { method: 'GET', cache: 'no-store', redirect: 'error', signal: stop,
+        headers: { Authorization: 'Basic ' + Buffer.from(c.email + ':' + c.api_key).toString('base64') } });
+      if (r.status !== 200 || r.redirected || r.headers.has('content-range') || r.headers.has('link')) throw unavailable();
+      const data = await r.json();
+      stop.throwIfAborted();
+      if (data?.result !== 'success') throw unavailable();
+      return data;
+    };
+    // Human senders can be subject to realm-specific first-DM group policies.
+    const me = await get('/api/v1/users/me');
+    if (me.is_bot !== true || me.is_active !== true || !Number.isSafeInteger(me.user_id) || me.user_id <= 0) throw unavailable();
+    const data = await get('/api/v1/users?include_custom_profile_fields=false');
+    if (!Array.isArray(data.members) || Object.keys(data).some(k => !['result', 'msg', 'members'].includes(k))) throw unavailable();
+    const seen = new Set<number>();
+    const choices: { id: string; name: string; label: string }[] = [];
+    for (const m of data.members) {
+      if (!Number.isSafeInteger(m?.user_id) || m.user_id <= 0 || seen.has(m.user_id) || typeof m.is_active !== 'boolean' ||
+          typeof m.full_name !== 'string' || !m.full_name.trim()) throw unavailable();
+      seen.add(m.user_id);
+      if (!m.is_active || m.user_id === me.user_id || m.full_name.trim().toLowerCase() !== name.toLowerCase()) continue;
+      // Do not guess deliverability for special accounts or placeholder rows.
+      if (m.is_bot !== false || ['is_imported_stub', 'is_inaccessible_user', 'is_deleted', 'is_mirror_dummy'].some(k => k in m && m[k] !== false)
+          || choices.length >= 8) throw unavailable();
+      const label = /^[\p{L}\p{M} .-]{1,80}$/u.test(name) ? name : 'Zulip account';
+      choices.push({ id: String(m.user_id), name: m.full_name.trim(), label });
+    }
+    return choices;
+  } catch { throw unavailable(); }
+}
+
 /** GET /users is a single snapshot. The listener cache can outlive renames and deactivations. */
 async function lookupName(credentials: Options['credentials'], send: typeof fetch, name: string, signal?: AbortSignal): Promise<Place[] | null> {
   try {
@@ -1136,6 +1183,7 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
     // Who is subscribed to a stream, as the service says, when the agent is first heard from there.
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
     service: { ...zulipService,
+      ...(o.people === false ? {} : { lookupPerson: (name: string, signal?: AbortSignal) => lookupPerson(credentials, o.send ?? fetch, name, signal) }),
       classifyDirect: (q: EvidenceQuery, signal?: AbortSignal) => classifyDirect(credentials, o.send ?? fetch, line.isOwner, q, signal),
       lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
   });
