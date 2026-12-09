@@ -7,7 +7,9 @@ export interface Profile extends Receipt { value: Record<string, unknown> }
 export interface PngBlob { $type: 'blob'; ref: { $link: string }; mimeType: 'image/png'; size: number }
 export interface ProfilePatch { displayName?: string; description?: string; avatar?: PngBlob; banner?: PngBlob }
 /** Persist the TID and timestamp with the draft before sending it. */
-export interface PostDraft { rkey: string; createdAt: string; text: string; image?: { blob: PngBlob; alt: string; aspectRatio?: { width: number; height: number } } }
+export interface PostImage { blob: PngBlob; alt: string; aspectRatio?: { width: number; height: number } }
+export interface PostDraft { rkey: string; createdAt: string; text: string; image?: PostImage; images?: PostImage[] }
+export const MAX_IMAGES = 4;
 const PROFILE = 'app.bsky.actor.profile', POST = 'app.bsky.feed.post';
 const BASE = 'https://bsky.social/xrpc/com.atproto.repo.';
 function fail(message: string): never { throw new Error(message); }
@@ -98,10 +100,12 @@ export function createRecords(session: { did: string; accessToken: string }, pin
     return blob;
   }
   async function createPost(draft: PostDraft): Promise<Receipt> {
-    const { rkey, createdAt, image } = draft;
+    const { rkey, createdAt } = draft;
+    const images = draft.images ?? (draft.image ? [draft.image] : []);
+    if (images.length > MAX_IMAGES) fail('At most ' + MAX_IMAGES + ' images');
     if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(rkey) || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) fail('Invalid post draft');
-    const record = { $type: POST, createdAt, text: text(draft.text, 300, 3000), ...(linkFacets(draft.text).length ? { facets: linkFacets(draft.text) } : {}), ...(image ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: png(image.blob), alt: text(image.alt, 2000, 20000), ...(image.aspectRatio ? { aspectRatio: image.aspectRatio } : {}) }] } } : {}) };
-    if (image ? !image.alt.trim() : !record.text.trim()) fail('Missing post text or image description');
+    const record = { $type: POST, createdAt, text: text(draft.text, 300, 3000), ...(linkFacets(draft.text).length ? { facets: linkFacets(draft.text) } : {}), ...(images.length ? { embed: { $type: 'app.bsky.embed.images', images: images.map(i => ({ image: png(i.blob), alt: text(i.alt, 2000, 20000), ...(i.aspectRatio ? { aspectRatio: i.aspectRatio } : {}) })) } } : {}) };
+    if (images.length ? images.some(i => !i.alt.trim()) : !record.text.trim()) fail('Missing post text or image description');
     try {
       const r = await write('createRecord', { collection: POST, rkey, record });
       if (r.ok) return receipt(r.data, POST, rkey);

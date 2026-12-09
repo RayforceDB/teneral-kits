@@ -75,11 +75,15 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
     try { return await api.updateProfile({ displayName, description: bio, avatar: bytes && await api.uploadPng(bytes) }); }
     catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
   }
-  async function sendPost(text: string, s?: AbortSignal, imagePath?: string, alt?: string) {
+  async function sendPost(text: string, s?: AbortSignal, pics: { path?: string; alt?: string }[] = []) {
     limited(text, 300);
-    if (imagePath === undefined ? alt !== undefined || !text.trim() : !alt?.trim()) throw Error('Specify post text or image with alt');
-    if (alt !== undefined) limited(alt, 2000);
-    const bytes = imagePath === undefined ? undefined : await image(workspace, imagePath);
+    for (const [i, q] of pics.entries()) if ((q.path === undefined) !== (q.alt === undefined) && (i === 0 ? q.path === undefined && q.alt === undefined : true)) throw Error('Each image needs its own alt, and each alt its image');
+    const given = pics.filter(q => q.path !== undefined || q.alt !== undefined);
+    if (given.some(q => q.path === undefined || !q.alt?.trim())) throw Error('Specify post text or image with alt');
+    if (given.length === 0 && !text.trim()) throw Error('Specify post text or image with alt');
+    for (const q of given) limited(q.alt!, 2000);
+    const all = await Promise.all(given.map(q => image(workspace, q.path!)));
+    const bytes = all[0];
     const dir = core.profile();
     if (!dir) throw Error('Private kit profile unavailable');
     try {
@@ -99,7 +103,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       try { await parent.sync(); } finally { await parent.close(); }
     } catch { throw Error('Could not prepare private profile'); }
     // Both posting tools intentionally use the existing draft key for plain text.
-    const key = 'draft-' + digest([did, text, bytes && hash(bytes), alt]);
+    const key = 'draft-' + digest(given.length > 1 ? [did, text, ...all.flatMap((b, i) => [hash(b), given[i]!.alt])] : [did, text, bytes && hash(bytes), given[0]?.alt]);
     let originalUri = '';
     const uncertain = () => core.maybeSent('Post not confirmed. Inspect ' + (originalUri || 'the saved draft') + '; do not resend.');
     let draft = { version: 2, ...stamp() };
@@ -112,25 +116,27 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
     const { rkey, createdAt } = draft;
     originalUri = `at://${did}/${post}/${rkey}`;
     const marker = key + '.attempt';
-    let blob: PngBlob | undefined;
+    let blobs: PngBlob[] = [];
     if (draft.version === 2 && !await exists(join(dir, marker))) {
       // Upload can be retried. The immutable marker, not the reservation,
       // grants exactly one caller permission to send createRecord.
-      blob = bytes ? await api.uploadPng(bytes) : undefined;
+      blobs = [];
+      for (const b of all) blobs.push(await api.uploadPng(b));
       s?.throwIfAborted();
-      if (await publish(dir, marker, { blob })) {
-        try { return await api.createPost({ rkey, createdAt, text, image: blob ? { blob, alt: alt!, aspectRatio: aspect(bytes!) } : undefined }); }
+      if (await publish(dir, marker, given.length > 1 ? { blobs } : { blob: blobs[0] })) {
+        try { return await api.createPost({ rkey, createdAt, text, images: blobs.map((blob, i) => ({ blob, alt: given[i]!.alt!, aspectRatio: aspect(all[i]!) })) }); }
         catch { throw uncertain(); }
       }
     }
     try {
       // Old unversioned reservations could already have sent: lookup only.
       if (bytes) {
-        blob = draft.version === 2 ? JSON.parse((await bounded(dir, marker, 512)).toString()).blob
-          : JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
-        if (!blob) throw Error();
+        const m = draft.version === 2 ? JSON.parse((await bounded(dir, marker, 2048)).toString())
+          : { blob: JSON.parse((await bounded(dir, key + '.blob', 512)).toString()) };
+        blobs = m.blobs ?? (m.blob ? [m.blob] : []);
+        if (blobs.length !== all.length) throw Error();
       }
-      const expected = { $type: post, text, createdAt, ...(linkFacets(text).length ? { facets: linkFacets(text) } : {}), ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt, aspectRatio: aspect(bytes!) }] } } : {}) };
+      const expected = { $type: post, text, createdAt, ...(linkFacets(text).length ? { facets: linkFacets(text) } : {}), ...(blobs.length ? { embed: { $type: 'app.bsky.embed.images', images: blobs.map((blob, i) => ({ image: blob, alt: given[i]!.alt, aspectRatio: aspect(all[i]!) })) } } : {}) };
       const uri = `at://${did}/${post}/${rkey}`;
       const q = new URLSearchParams({ repo: did, collection: post, rkey });
       const res = await request('https://bsky.social/xrpc/com.atproto.repo.getRecord?' + q, { method: 'GET', headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
@@ -150,7 +156,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       try { return await api.updateProfile({ banner: await api.uploadPng(bytes) }); }
       catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
     }),
-    tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.' }, ['text'], (a, s) => sendPost(a.text, s, a.image, a.alt)),
+    tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.', image2: 'Optional second PNG.', alt2: 'Description of the second image.', image3: 'Optional third PNG.', alt3: 'Description of the third image.', image4: 'Optional fourth PNG.', alt4: 'Description of the fourth image.' }, ['text'], (a, s) => sendPost(a.text, s, [{ path: a.image, alt: a.alt }, { path: a.image2, alt: a.alt2 }, { path: a.image3, alt: a.alt3 }, { path: a.image4, alt: a.alt4 }])),
     tool('bluesky_post_delete', 'Delete one post of the connected account, given its at:// URI. Reads it first and confirms it is gone.', { uri: 'at:// URI of one of this account’s own posts: at://<account DID>/app.bsky.feed.post/<rkey>.' }, ['uri'], async (a, s) => {
       const { api, did } = await connect(s);
       const prefix = 'at://' + did + '/' + post + '/';
