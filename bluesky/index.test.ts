@@ -55,7 +55,7 @@ async function fixture(mock: { upload429?: boolean; missing?: boolean; profileVa
       case 'createRecord': {
         const name = (await readdir(privateDir)).find(x => /^draft-[a-f0-9]{64}$/.test(x))!;
         expect(JSON.parse(await readFile(join(privateDir,name),'utf8'))).toMatchObject({rkey:body.rkey,createdAt:body.record.createdAt});
-        expect(JSON.parse(await readFile(join(privateDir,name + '.attempt'),'utf8'))).toEqual(body.record.embed ? {blob} : {});
+        expect(JSON.parse(await readFile(join(privateDir,name + '.attempt'),'utf8'))).toEqual(body.record.embed ? (body.record.embed.images.length > 1 ? {blobs: body.record.embed.images.map(() => blob)} : {blob}) : {});
         stored = body.record; throw Error('lost acknowledgement ' + password);
       }
       default: throw Error('unexpected route');
@@ -163,6 +163,18 @@ test('lost create ack: verify exact embedded record, and recheck same draft with
   expect(await f.run('post_send',args)).toBe(receipt);
   f.stored()!.text='changed remotely'; await expect(f.run('post_send',args)).rejects.toThrow('uncertain');
   expect(f.calls).toEqual(['createSession','uploadBlob','createRecord','getRecord','createSession','getRecord','createSession','getRecord']);
+});
+test('two images keep their own alt and shape, and a lost ack is verified against both',async()=>{
+  const f=await fixture(); await writeFile(join(f.workspace,'second.png'),png);
+  const args={text:'Two',image:'pixel.png',alt:'First',image2:'second.png',alt2:'Second'};
+  const receipt=await f.run('post_send',args);
+  expect(f.stored()).toMatchObject({text:'Two',embed:{$type:'app.bsky.embed.images',images:[{image:blob,alt:'First',aspectRatio:{width:1,height:1}},{image:blob,alt:'Second',aspectRatio:{width:1,height:1}}]}});
+  expect(f.calls.filter(x=>x==='uploadBlob')).toHaveLength(2);
+  expect(await f.run('post_send',args)).toBe(receipt);
+  expect(f.calls.filter(x=>x==='uploadBlob')).toHaveLength(2);
+  expect(f.calls.filter(x=>x==='createRecord')).toHaveLength(1);
+  for(const bad of [{image2:'second.png'},{alt2:'orphan'},{image:'pixel.png',alt:'a',image2:'second.png'},{image:'pixel.png',alt:'a',image2:'second.png',alt2:' '}])
+    await expect(f.run('post_send',{text:'x',...bad})).rejects.toThrow();
 });
 test('concurrent identical drafts have at most one writer',async()=>{
   const f=await fixture(); const results=await Promise.allSettled(Array.from({length:5},()=>f.run('post_send',{text:'simultaneous'})));
