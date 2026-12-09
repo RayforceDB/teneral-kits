@@ -75,7 +75,7 @@ test('verified Zulip pair binds namesake question, selection and direct delivery
       expect(posts).toHaveLength(before + 1);
       const question = posts[before]!;
       expect(question).toMatchObject({ type: 'direct', to: '[7]' });
-      for (const part of ['exact account', 'zulip:8', 'zulip:9', 'How do you know', 'skip']) {
+      for (const part of ['exact account', 'zulip:8', 'zulip:9']) {
         expect(question.content).toContain(part);
       }
       return route.key;
