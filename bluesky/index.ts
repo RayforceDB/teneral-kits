@@ -145,6 +145,13 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       catch { throw core.maybeSent('Profile change not confirmed. Read the profile before trying another change.'); }
     }),
     tool('bluesky_post_send', 'Publish one post. Identical content checks the original draft; it never reposts.', { text: 'Post text.', image: 'Optional local workspace PNG path.', alt: 'Required description for image.' }, ['text'], (a, s) => sendPost(a.text, s, a.image, a.alt)),
+    tool('bluesky_post_delete', 'Delete one post of the connected account, given its at:// URI. Reads it first and confirms it is gone.', { uri: 'at:// URI of one of this account’s own posts: at://<account DID>/app.bsky.feed.post/<rkey>.' }, ['uri'], async (a, s) => {
+      const { api, did } = await connect(s);
+      const prefix = 'at://' + did + '/' + post + '/';
+      if (!a.uri.startsWith(prefix)) throw Error('Not a post of the connected account');
+      try { return await api.deletePost(a.uri.slice(prefix.length)); }
+      catch { throw core.maybeSent('Delete not confirmed. Read the post before trying again.'); }
+    }),
     tool('bluesky_post_text', 'Publish a text-only post. Identical content checks the original draft; it never reposts.', { text: 'Nonblank post text.' }, ['text'], (a, s) => sendPost(a.text, s)),
   ] };
 }

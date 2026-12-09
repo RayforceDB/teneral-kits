@@ -101,3 +101,22 @@ test('grapheme and byte limits apply before network I/O', async () => {
   await expect(f.api.updateProfile({ displayName: 'x'.repeat(65) })).rejects.toThrow();
   expect(f.routes()).toEqual(['createRecord']);
 });
+test('deletes a post only after reading it, guards with its CID and confirms it is gone', async () => {
+  const f = fixture(Response.json({ ...posted, value: { $type: post, text: 'x', createdAt: draft.createdAt } }), Response.json({}), absent());
+  expect(await f.api.deletePost(draft.rkey)).toEqual({ uri: posted.uri, deleted: true });
+  expect(f.routes()).toEqual(['getRecord', 'deleteRecord', 'getRecord']);
+  expect(f.body(1)).toEqual({ repo: did, collection: post, rkey: draft.rkey, swapRecord: cid });
+});
+test('delete refuses a bad key, a missing post, a rejected swap and a post that survives', async () => {
+  const there = () => Response.json({ ...posted, value: { $type: post, text: 'x', createdAt: draft.createdAt } });
+  const bad = fixture();
+  await expect(bad.api.deletePost('../self')).rejects.toThrow('Invalid post key');
+  expect(bad.calls.length).toBe(0);
+  const gone = fixture(absent());
+  await expect(gone.api.deletePost(draft.rkey)).rejects.toThrow('Post not found');
+  expect(gone.routes()).toEqual(['getRecord']);
+  const swap = fixture(there(), Response.json({ error: 'InvalidSwap' }, { status: 400 }));
+  await expect(swap.api.deletePost(draft.rkey)).rejects.toThrow('Delete not confirmed');
+  const stays = fixture(there(), Response.json({}), there());
+  await expect(stays.api.deletePost(draft.rkey)).rejects.toThrow('still present');
+});

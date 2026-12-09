@@ -8,13 +8,13 @@ import type {RecordsFetch} from './records';
 const root = process.env.TENERAL_DIR ?? join(import.meta.dir, '..', '..', 'teneral');
 const did = 'did:plc:k7sry5juqpwopzirk3zvdoam';
 
-test('loads the six tools with the real kit core and validates input before connecting', async () => {
+test('loads the seven tools with the real kit core and validates input before connecting', async () => {
   const {bench} = await import(join(root, 'test/body/kit-bench.ts'));
   const b = bench('bluesky', manifest);
   try {
     let requests = 0;
     const {tools} = kit(b, async () => { requests++; throw Error('unexpected network request'); });
-    expect(tools.map(t => t.spec.name)).toEqual(['bluesky_profile_view','bluesky_profile_patch','bluesky_profile_set_bio','bluesky_profile_set_banner','bluesky_post_send','bluesky_post_text']);
+    expect(tools.map(t => t.spec.name)).toEqual(['bluesky_profile_view','bluesky_profile_patch','bluesky_profile_set_bio','bluesky_profile_set_banner','bluesky_post_send','bluesky_post_delete','bluesky_post_text']);
     await expect(tools[0]!.run({}, b.ctx)).rejects.toThrow('setup');
     await expect(tools[1]!.run({bio:'Café 🌱'}, b.ctx)).rejects.toThrow('setup');
     const bioTool = tools[2]!;
@@ -29,7 +29,7 @@ test('loads the six tools with the real kit core and validates input before conn
     await expect(bioTool.run({bio: 'x'.repeat(257)}, b.ctx)).rejects.toThrow('Text is too long');
     await expect(tools[3]!.run({}, b.ctx)).rejects.toThrow('Invalid arguments');
     await expect(tools[4]!.run({text:'\uD800'}, b.ctx)).rejects.toThrow('Unicode');
-    const textTool = tools[5]!;
+    const textTool = tools[6]!;
     expect(textTool.spec.parameters).toEqual({
       type: 'object', additionalProperties: false, required: ['text'],
       properties: {text: {type: 'string', description: 'Nonblank post text.'}},
