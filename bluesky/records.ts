@@ -7,7 +7,7 @@ export interface Profile extends Receipt { value: Record<string, unknown> }
 export interface PngBlob { $type: 'blob'; ref: { $link: string }; mimeType: 'image/png'; size: number }
 export interface ProfilePatch { displayName?: string; description?: string; avatar?: PngBlob; banner?: PngBlob }
 /** Persist the TID and timestamp with the draft before sending it. */
-export interface PostDraft { rkey: string; createdAt: string; text: string; image?: { blob: PngBlob; alt: string } }
+export interface PostDraft { rkey: string; createdAt: string; text: string; image?: { blob: PngBlob; alt: string; aspectRatio?: { width: number; height: number } } }
 const PROFILE = 'app.bsky.actor.profile', POST = 'app.bsky.feed.post';
 const BASE = 'https://bsky.social/xrpc/com.atproto.repo.';
 function fail(message: string): never { throw new Error(message); }
@@ -23,6 +23,17 @@ function png(v: unknown): PngBlob {
 function text(v: string, max: number, bytes: number): string {
   if (typeof v !== 'string' || !v.isWellFormed() || new TextEncoder().encode(v).length > bytes || [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(v)].length > max) fail('Invalid text length');
   return v;
+}
+/** Clickable links: Bluesky shows a URL as plain text unless the record carries a link facet with UTF-8 byte offsets. */
+export function linkFacets(value: string): Record<string, unknown>[] {
+  const enc = new TextEncoder(), out: Record<string, unknown>[] = [];
+  for (const m of value.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+    const url = m[0].replace(/[.,;:!?)\]}'’”]+$/, '');
+    if (!url) continue;
+    const byteStart = enc.encode(value.slice(0, m.index)).length;
+    out.push({ index: { byteStart, byteEnd: byteStart + enc.encode(url).length }, features: [{ $type: 'app.bsky.richtext.facet#link', uri: url }] });
+  }
+  return out;
 }
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -89,7 +100,7 @@ export function createRecords(session: { did: string; accessToken: string }, pin
   async function createPost(draft: PostDraft): Promise<Receipt> {
     const { rkey, createdAt, image } = draft;
     if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(rkey) || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt)) || new Date(createdAt).toISOString() !== createdAt) fail('Invalid post draft');
-    const record = { $type: POST, createdAt, text: text(draft.text, 300, 3000), ...(image ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: png(image.blob), alt: text(image.alt, 2000, 20000) }] } } : {}) };
+    const record = { $type: POST, createdAt, text: text(draft.text, 300, 3000), ...(linkFacets(draft.text).length ? { facets: linkFacets(draft.text) } : {}), ...(image ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: png(image.blob), alt: text(image.alt, 2000, 20000), ...(image.aspectRatio ? { aspectRatio: image.aspectRatio } : {}) }] } } : {}) };
     if (image ? !image.alt.trim() : !record.text.trim()) fail('Missing post text or image description');
     try {
       const r = await write('createRecord', { collection: POST, rkey, record });

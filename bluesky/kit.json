@@ -1,6 +1,6 @@
 {
   "name": "bluesky",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "api": 2,
   "description": "Connect a Bluesky-hosted account using a revocable app password.",
   "keywords": ["bluesky", "atproto"],
