@@ -62,8 +62,21 @@ interface Options {
   startDelayMs?: number;
   /** Test hook for a short request deadline; production keeps the 15 s bound. */
   requestMs?: number;
+  /** How long a new species head must stand unchanged before it is told (SPECIES_SETTLE_MS); a test sets it. */
+  settleMs?: number;
+  /** The clock, for tests. */
+  now?: () => number;
 }
 type Row = Record<string, unknown>;
+
+/**
+ * A new head of the species is told only once it has stood this long with nothing after it. Each
+ * telling is a turn in which the agent merges, tests and asks to mutate; commits merged a few
+ * minutes apart were a telling each, polled ten minutes apart. On 2026-12-09 fourteen merges in an
+ * afternoon became three mutations of one individual and about $3.50 of its provider's credit. The
+ * cursor does not move while a head waits, so a restart loses nothing and tells it later all the same.
+ */
+export const SPECIES_SETTLE_MS = 30 * 60_000;
 type Item = { id: number; number: number; pull: boolean; title: string; body: string; state: string; author: string; created: string; updated: string };
 type Commit = { sha: string; message: string; author: string; upstream?: string };
 type Comment = { id: number; body: string; author: string; created: string; updated: string; url: string; number: number; path?: string; review?: number };
@@ -277,7 +290,12 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
         const detail = object(raw.commit);
         return { sha: sha(raw.sha), message: text(detail.message, 2000), author: text(object(detail.author ?? {}).name ?? object(raw.author ?? {}).login), ...(upstream ? { upstream: upstream.branch } : {}) };
       });
-      const newestCommit = commits[0]?.sha ?? oldCommit;
+      // A species head younger than the settling time is left for a later poll, cursor and all: whatever is merged meanwhile comes with it.
+      // A commit without a readable time is told at once, as before.
+      const headAt = Date.parse(text(object(object(object(foundCommits.rows[0] ?? {}).commit ?? {}).committer ?? {}).date, 40));
+      const settling = upstream !== undefined && commits.length > 0 && oldCommit !== null && !foundCommits.lost
+        && Number.isFinite(headAt) && (options.now?.() ?? Date.now()) - headAt < (options.settleMs ?? SPECIES_SETTLE_MS);
+      const newestCommit = settling ? oldCommit : commits[0]?.sha ?? oldCommit;
       // Only seeing the old SHA proves continuity, even if the whole branch fits on one page.
       // Otherwise checkpoint the head without announcing its history.
       const baselineCommits = oldCommit === null || foundCommits.lost;
@@ -323,7 +341,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
         notice('collection limit', `${Date.now()}`, { repository, commits: foundCommits.truncated, ...(foundCommits.truncated ? { commits_shown: 0 } : {}), issues_or_pull_requests: foundItems.truncated, issue_comments: collected[0]?.found.truncated ?? false, review_comments: collected[1]?.found.truncated ?? false, pages_per_feed: MAX_PAGES, page_size: PAGE_SIZE, detail: 'Older activity in this burst was not collected; the next poll starts from this checkpoint.' });
       }
       // Oldest first within a batch. Initial contact is a baseline, not hundreds of historical wakes.
-      if (!baselineCommits) {
+      if (!baselineCommits && !settling) {
         // The species is taken whole and at its head, so of several commits that came together only the head is told,
         // with what came before it named in the same telling: eight commits pushed at once were eight wakes, seven of
         // them for a state nobody was to take. Nothing is kept of the others: they are never the head again.
@@ -356,8 +374,9 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
       // Written only after every emit returned. A failed emit leaves the prior checkpoint, while
       // seen journal stimuli suppress the already delivered prefix when the batch is retried.
       checkpoint({ ...cursor, commit: newestCommit, item: newestItem, ...Object.fromEntries(collected.map(feed => [feed.field, feed.newest])) });
-      // Only now is a first page known to be dealt with: a poll that failed asks for it whole again.
-      for (const [address, tag] of fresh) tags.set(address, tag);
+      // Only now is a first page known to be dealt with: a poll that failed asks for it whole again. A list of commits
+      // left to settle is not dealt with either: asked with its tag, it would answer unchanged and never be told.
+      for (const [address, tag] of fresh) if (!(settling && address.startsWith(`${base}/commits`))) tags.set(address, tag);
       failed = false;
     } catch {
       if (!failed && !stopped) console.error('[github] public activity poll failed; will retry. No response content logged.');
