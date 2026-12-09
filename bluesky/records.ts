@@ -49,7 +49,7 @@ export function createRecords(session: { did: string; accessToken: string }, pin
     if (!ok || !object(data) || !object(data.value) || data.value.$type !== collection) fail('Unable to read record');
     return { ...receipt(data, collection, key), value: data.value };
   }
-  function write(route: 'createRecord' | 'putRecord', fields: Record<string, unknown>) {
+  function write(route: 'createRecord' | 'putRecord' | 'deleteRecord', fields: Record<string, unknown>) {
     return rpc(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: did, ...fields }) });
   }
   const readProfile = () => get(PROFILE, 'self');
@@ -99,5 +99,15 @@ export function createRecords(session: { did: string; accessToken: string }, pin
     if (!found || !same(record, found.value)) fail('Post not confirmed at draft key');
     return { uri: found.uri, cid: found.cid };
   }
-  return { readProfile, updateProfile, uploadPng, createPost };
+  /** Delete one of this account's posts. The CID read just now is the swap guard; success is confirmed by the record being gone. */
+  async function deletePost(rkey: string): Promise<{ uri: string; deleted: true }> {
+    if (!/^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(rkey)) fail('Invalid post key');
+    const found = await get(POST, rkey);
+    if (!found) fail('Post not found');
+    const r = await write('deleteRecord', { collection: POST, rkey, swapRecord: found.cid });
+    if (!r.ok) fail('Delete not confirmed');
+    if (await get(POST, rkey)) fail('Post still present after delete');
+    return { uri: found.uri, deleted: true };
+  }
+  return { readProfile, updateProfile, uploadPng, createPost, deletePost };
 }
