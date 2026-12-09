@@ -255,6 +255,9 @@ test('Zulip reaction queue baselines history, emits add/remove, and checkpoints 
   expect(notices[0].text).toContain('"message_id":7');
   expect(notices[1].text).toContain('"op":"remove"');
   expect(notices[0].text).toContain('not owner authority');
+  // Each is handed to the glance first, with a line that says what happened: it costs a turn only when that is worth one.
+  expect(notices[0].overheard).toBe("Someone put the reaction :wave: on message 7, which is the agent's own or was said to it.");
+  expect(notices[1].overheard).toBe("Someone took back the reaction :wave: from message 7, which is the agent's own or was said to it.");
   expect(checkpoints.at(-1).eventId).toBe(15);
   // Restart from the journal cursor: no registration, no historical or duplicate wake.
   const anchors: string[]=[];
