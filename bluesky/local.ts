@@ -3,9 +3,13 @@ import { open, link, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
+export function isLocalFilename(name: string) {
+  return !!name && name !== '.' && name !== '..' && !/[\/\\\x00]/.test(name);
+}
+
 /** Linux: select one leaf relative to the open trusted directory. */
 export async function bounded(root: string, name: string, limit: number) {
-  if (process.platform !== 'linux' || !name || name === '.' || name === '..' || /[\/\\\x00]/.test(name)) throw Error('Expected a local filename');
+  if (process.platform !== 'linux' || !isLocalFilename(name)) throw Error('Expected a local filename');
   const dir = await open(root, F.O_RDONLY | F.O_DIRECTORY | F.O_NOFOLLOW);
   try {
     const file = await open('/proc/self/fd/' + dir.fd + '/' + name, F.O_RDONLY | F.O_NOFOLLOW | F.O_NONBLOCK);
