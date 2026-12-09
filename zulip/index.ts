@@ -24,7 +24,7 @@ interface Line {
   delivered: () => { source: string; text: string }[];
   revise: (id: number, line: string) => void; forget: (id: number) => void; tell: (text: string) => void;
   joined: (place: Place) => Promise<void>; mode: (place: Place) => string;
-  side: (name: string) => { emit: (text: string) => void; delivered: () => { source: string; text: string }[] };
+  side: (name: string) => { emit: (text: string, o?: { glance?: string }) => void; delivered: () => { source: string; text: string }[] };
 }
 interface Core {
   setting: (name: string) => string | undefined; maybeSent: (message: string) => Error; chat: (spec: unknown) => Line;
@@ -701,7 +701,7 @@ export function zulipReactionPoller(o: Options) {
           queue_id: active.queueId, event_id: event.id, op: event.op, message_id: event.message_id,
           user_id: event.user_id, emoji_name: event.emoji_name.slice(0, 100), emoji_code: event.emoji_code.slice(0, 100),
           reaction_type: event.reaction_type.slice(0, 40), self: false,
-        })}`);
+        })}`, { glance: `Someone ${event.op === 'add' ? 'put' : 'took back'} the reaction :${event.emoji_name.slice(0, 100)}: ${event.op === 'add' ? 'on' : 'from'} message ${event.message_id}, which is the agent's own or was said to it.` });
         delivered.add(delivery);
         told += 1;
       }
