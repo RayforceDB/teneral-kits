@@ -640,3 +640,34 @@ test('commits of a repository that is not the species are each told', async () =
   await p.poll(); f.update([commit(3), commit(2), commit(1)], []); await p.poll();
   expect(told.filter((line) => line.startsWith('GitHub commit'))).toEqual([2, 3].map((n) => `GitHub commit ${sha(n)}`));
 });
+
+test('a species head is told once it has stood unchanged for the settling time, with what was merged meanwhile; the cursor waits with it', async () => {
+  const repository = 'demo/species', branch = 'main';
+  const dated = (n: number, at: number) => ({ ...commit(n), commit: { message: `commit ${n}`, author: { name: 'author' }, committer: { date: new Date(at).toISOString() } } });
+  const f = fixture();
+  const events: JournalEvent[] = [{ type: 'note', kind: GITHUB_CURSOR_KIND, data: { repository, commit: sha(1), item: null }, text: '' }];
+  const told: string[] = []; const checkpoints: GithubCursor[] = [];
+  let now = Date.parse('2026-12-09T12:00:00Z');
+  const p = githubPoller({ repository, upstream: { repository, branch }, commitsOnly: true, send: f.send, events: () => events,
+    checkpoint: (c) => checkpoints.push(c), settleMs: 30 * 60_000, now: () => now }, (s) => { told.push(s.text); events.push(stimulus(s)); });
+  // Merged five minutes ago: not yet, and the cursor stays where it was.
+  f.update([dated(2, now - 5 * 60_000), dated(1, now - 3_600_000)], []);
+  await p.poll();
+  expect(told).toEqual([]);
+  expect(checkpoints.at(-1)?.commit ?? sha(1)).toBe(sha(1));
+  // Another merge ten minutes later: still settling.
+  now += 10 * 60_000;
+  f.update([dated(3, now - 60_000), dated(2, now - 15 * 60_000), dated(1, now - 3_600_000)], []);
+  await p.poll();
+  expect(told).toEqual([]);
+  // Half an hour after the last merge, one telling for the head, naming what came before it.
+  now += 31 * 60_000;
+  await p.poll();
+  expect(told.map((t) => t.split('\n')[0])).toEqual([`GitHub commit ${sha(3)}`]);
+  expect(told[0]).toContain(`${sha(2).slice(0, 7)} commit 2`);
+  expect(checkpoints.at(-1)?.commit).toBe(sha(3));
+  // Told once.
+  now += 60 * 60_000;
+  await p.poll();
+  expect(told).toHaveLength(1);
+});
