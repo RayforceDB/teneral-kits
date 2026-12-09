@@ -159,7 +159,7 @@ test('local confinement, sizes and alt are checked before uploads or sign-in',as
 test('lost create ack: verify exact embedded record, and recheck same draft without re-upload/create',async()=>{
   const f=await fixture(), args={text:'Look',image:'pixel.png',alt:'One pixel'};
   const receipt=await f.run('post_send',args);
-  expect(f.stored()).toMatchObject({text:'Look',embed:{$type:'app.bsky.embed.images',images:[{image:blob,alt:'One pixel'}]}});
+  expect(f.stored()).toMatchObject({text:'Look',embed:{$type:'app.bsky.embed.images',images:[{image:blob,alt:'One pixel',aspectRatio:{width:1,height:1}}]}});
   expect(await f.run('post_send',args)).toBe(receipt);
   f.stored()!.text='changed remotely'; await expect(f.run('post_send',args)).rejects.toThrow('uncertain');
   expect(f.calls).toEqual(['createSession','uploadBlob','createRecord','getRecord','createSession','getRecord','createSession','getRecord']);
@@ -196,4 +196,13 @@ test('unusable private profile stops dispatch before sign-in',async()=>{
   await writeFile(f.privateDir,'not a directory');
   await expect(f.run('post_send',{text:'hello'})).rejects.toThrow('Could not prepare private profile');
   expect(f.calls).toEqual([]);
+});
+
+test('a URL in the text becomes a link facet with UTF-8 byte offsets and no trailing punctuation',async()=>{
+  const f=await fixture(), text='Café 🌱 see https://github.com/RayforceDB/rayforce-pg/tree/v0.1.2#run.';
+  await f.run('post_send',{text});
+  const url='https://github.com/RayforceDB/rayforce-pg/tree/v0.1.2#run', start=new TextEncoder().encode('Café 🌱 see ').length;
+  expect(f.stored()).toMatchObject({text,facets:[{index:{byteStart:start,byteEnd:start+new TextEncoder().encode(url).length},features:[{$type:'app.bsky.richtext.facet#link',uri:url}]}]});
+  const plain=await fixture(); await plain.run('post_send',{text:'no link here'});
+  expect(plain.stored()).not.toHaveProperty('facets');
 });

@@ -1,4 +1,5 @@
 import { assertPng } from "./png";
+import { linkFacets } from './records';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { lstat, mkdir, open } from 'node:fs/promises';
@@ -41,6 +42,11 @@ async function image(workspace: string, path: string, field?: 'avatar') {
     }
     throw Error('Expected a local workspace PNG of at most 1,000,000 bytes');
   }
+}
+/** Width and height from the PNG header, so clients reserve the picture's real shape. */
+function aspect(bytes: Uint8Array) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: v.getUint32(16), height: v.getUint32(20) };
 }
 function tool(name: string, description: string, fields: Record<string, string>, required: string[],
   action: (args: Record<string, string>, signal?: AbortSignal) => Promise<unknown>) {
@@ -113,7 +119,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
       blob = bytes ? await api.uploadPng(bytes) : undefined;
       s?.throwIfAborted();
       if (await publish(dir, marker, { blob })) {
-        try { return await api.createPost({ rkey, createdAt, text, image: blob ? { blob, alt: alt! } : undefined }); }
+        try { return await api.createPost({ rkey, createdAt, text, image: blob ? { blob, alt: alt!, aspectRatio: aspect(bytes!) } : undefined }); }
         catch { throw uncertain(); }
       }
     }
@@ -124,7 +130,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
           : JSON.parse((await bounded(dir, key + '.blob', 512)).toString());
         if (!blob) throw Error();
       }
-      const expected = { $type: post, text, createdAt, ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt }] } } : {}) };
+      const expected = { $type: post, text, createdAt, ...(linkFacets(text).length ? { facets: linkFacets(text) } : {}), ...(blob ? { embed: { $type: 'app.bsky.embed.images', images: [{ image: blob, alt, aspectRatio: aspect(bytes!) }] } } : {}) };
       const uri = `at://${did}/${post}/${rkey}`;
       const q = new URLSearchParams({ repo: did, collection: post, rkey });
       const res = await request('https://bsky.social/xrpc/com.atproto.repo.getRecord?' + q, { method: 'GET', headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15_000) });
