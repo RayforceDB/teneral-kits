@@ -110,5 +110,7 @@ test('ids are read out of Google\'s addresses, and the kit brings three tools', 
   expect(fileId('short')).toBeNull();
   const brought = kit({ core: { setting: (name: string) => SIGNED[name] }, workspace: '/tmp' });
   expect(brought.tools.map((x) => x.spec.name)).toEqual(['drive', 'doc', 'sheet']);
+  // All three only read or change files and documents in the folder the owner gave: a script or a kit may call them.
+  expect(brought.tools.map((x) => x.scripted)).toEqual([true, true, true]);
   expect(brought.prompt).toContain('`drive`, `doc` and `sheet`');
 });

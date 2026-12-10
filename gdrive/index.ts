@@ -99,6 +99,7 @@ export function driveTool(core: Core, o: { send?: typeof fetch; workspace?: stri
       },
     },
     idempotent: true,
+    scripted: true,
     async run(args: unknown, ctx: unknown, signal?: AbortSignal): Promise<string> {
       const a = (args ?? {}) as Row;
       const workspace = o.workspace ?? String((ctx as { workspace?: unknown } | undefined)?.workspace ?? process.cwd());

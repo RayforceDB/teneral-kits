@@ -147,7 +147,7 @@ export default function bluesky({ workspace, core }: Env, fetcher: RecordsFetch 
     } catch { throw uncertain(); }
   }
   return { tools: [
-    tool('bluesky_profile_view', 'Read the connected account’s own profile record.', {}, [], async (_, s) => (await connect(s)).api.readProfile()),
+    { ...tool('bluesky_profile_view', 'Read the connected account’s own profile record.', {}, [], async (_, s) => (await connect(s)).api.readProfile()), scripted: true },
     tool('bluesky_profile_patch', 'Publish changes to your display name, bio or avatar, preserving other fields.', { displayName: 'Visible profile name, not the handle.', bio: 'Profile description; empty clears it.', avatar: 'PNG filename directly under the workspace root.' }, [], patchProfile),
     tool('bluesky_profile_set_bio', 'Set your profile bio, preserving all other profile fields.', { bio: 'Profile description. Use an empty string to clear it.' }, ['bio'], patchProfile),
     tool('bluesky_profile_set_banner', 'Set your profile banner, preserving other profile fields.', { banner: 'PNG filename directly under the workspace root.' }, ['banner'], async (a, s) => {
