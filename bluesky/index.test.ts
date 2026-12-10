@@ -65,6 +65,10 @@ async function fixture(mock: { upload429?: boolean; missing?: boolean; profileVa
   const run = (name:string, args:unknown) => kit(env,fetcher).tools.find(t=>t.spec.name==='bluesky_'+name)!.run(args);
   return {run,root,workspace,privateDir,calls,session,settings,stored:()=>stored,value:()=>value};
 }
+test('only the reading of the profile may be called from a script or a kit',()=>{
+  const {tools}=kit({workspace:'/nowhere',core:{setting:()=>undefined,profile:()=>null,maybeSent:(m:string)=>Error(m)}},async()=>{throw Error('unexpected network request');});
+  expect(tools.filter(t=>(t as {scripted?:boolean}).scripted===true).map(t=>t.spec.name)).toEqual(['bluesky_profile_view']);
+});
 test('reads and patches self with one verified session per tool run',async()=>{
   const f=await fixture(); expect(JSON.parse(await f.run('profile_view',{})).value).toEqual(original);
   await f.run('profile_patch',{displayName:'Field notes',bio:'new',avatar:'pixel.png'});

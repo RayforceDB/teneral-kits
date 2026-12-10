@@ -119,6 +119,7 @@ export function docTool(core: Core, acc: Account, servers: ReturnType<typeof age
         required: ['action'],
       },
     },
+    scripted: true,
     async run(args: unknown, _ctx?: unknown, signal?: AbortSignal): Promise<string> {
       const a = (args ?? {}) as Row;
       if (a.action === 'create') return make(acc, a, 'application/vnd.google-apps.document', 'document');
@@ -148,6 +149,7 @@ export function sheetTool(core: Core, acc: Account, servers: ReturnType<typeof a
         required: ['action'],
       },
     },
+    scripted: true,
     async run(args: unknown, _ctx?: unknown, signal?: AbortSignal): Promise<string> {
       const a = (args ?? {}) as Row;
       if (a.action === 'create') return make(acc, a, 'application/vnd.google-apps.spreadsheet', 'spreadsheet');

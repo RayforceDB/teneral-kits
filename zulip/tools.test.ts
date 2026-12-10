@@ -2,7 +2,7 @@ import { test, expect } from 'bun:test';
 import { afterEach } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { files, replyRoute, typingTarget, zulipAt as kitAt, zulipReply, zulipService } from './index';
+import { files, replyRoute, typingTarget, zulipAt as kitAt, zulipHistory, zulipReply, zulipService } from './index';
 
 // The kit's hands, through the body's real chat tools, from a checkout of the species (TENERAL_DIR,
 // or ../teneral beside this repository). Nothing here reaches Zulip: each test answers the service itself.
@@ -386,3 +386,8 @@ test('a mention of everyone goes out as written only in a turn the owner\'s own 
   expect(z.asked.at(-1)!.body.content).toBe('@**all** the release is out');
 });
 
+
+test('reading the history may be called from a script or a kit; a reply may not', () => {
+  expect((zulipHistory as { scripted?: boolean }).scripted).toBe(true);
+  expect((zulipReply as { scripted?: boolean }).scripted).toBeUndefined();
+});
