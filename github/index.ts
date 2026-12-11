@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { join } from 'node:path';
 import { githubAccount, GITHUB_ACCOUNT_KIND } from './account';
 import {
@@ -45,7 +46,11 @@ export function githubWatches(core: Pick<Core, 'setting' | 'species'>): { reposi
   return watches;
 }
 
-export default (env: { core: Core }): { sensors: Sensor[] } => {
+export function alreadyTaken(workspace: string | undefined, generation: string | undefined, sha: string): boolean {
+  if (!workspace || !generation || ![generation, sha].every(s => /^[0-9a-f]{40}$/.test(s))) return false;
+  return spawnSync("/usr/bin/git", ["--no-replace-objects", "merge-base", "--is-ancestor", sha, generation], {cwd: workspace, env: {GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: ""}, stdio: "ignore", timeout: 1500}).status === 0;
+}
+export default (env: { core: Core; workspace?: string }): { sensors: Sensor[] } => {
   const { core } = env;
   const line = core.line();
   const emit = (s: { text: string; about?: string }): void => { line.emit(s.text, s.about === undefined ? undefined : { about: s.about }); };
@@ -60,6 +65,7 @@ export default (env: { core: Core }): { sensors: Sensor[] } => {
   const cursors = core.notes(GITHUB_CURSOR_KIND);
   const sensors: Sensor[] = githubWatches(core).map((watch) => () => github({
     ...watch,
+    alreadyTaken: sha => alreadyTaken(env.workspace, process.env.TENERAL_GEN, sha),
     events: read(GITHUB_CURSOR_KIND),
     checkpoint: (cursor: GithubCursor) => {
       // One note replaces all feed cursors for a repository; one that says what the last already said is not set down again.

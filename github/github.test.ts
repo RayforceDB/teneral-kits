@@ -671,3 +671,11 @@ test('a species head is told once it has stood unchanged for the settling time, 
   await p.poll();
   expect(told).toHaveLength(1);
 });
+
+test('an applied species head advances its cursor without suppressing a new PR', async () => {
+  const repository='demo/species', f=fixture({commits:[commit(2),commit(1)],items:[issue(101,2,true),issue(100,1)]});
+  const journal:JournalEvent[]=[{type:'note',kind:GITHUB_CURSOR_KIND,data:{repository,commit:sha(1),item:100},text:''}];
+  const notices:string[]=[], checkpoints:GithubCursor[]=[];
+  await githubPoller({repository,upstream:{repository,branch:'main'},alreadyTaken:s=>s===sha(2),events:()=>journal,send:f.send,checkpoint:c=>checkpoints.push(c)},s=>notices.push(s.text.split('\n')[0])).poll();
+  expect(notices).toEqual(['GitHub pull request 101']);expect(checkpoints.at(-1)?.commit).toBe(sha(2));
+});
