@@ -1078,6 +1078,26 @@ async function classifyDirect(credentials: Options['credentials'], send: typeof 
   } catch { return false; }
 }
 
+/** Bind one system notice to the verified original two-person DM; no generic reply routing. */
+async function noticeTarget(credentials: Options['credentials'], send: typeof fetch, isOwner: Line['isOwner'], id: string, signal: AbortSignal) {
+  const c = credentials();
+  if (!c || !/^[1-9]\d*$/.test(id) || !positiveId(Number(id)) || signal.aborted) return;
+  const self = (await request(c, send, 'users/me', 'GET', undefined, signal)).user_id;
+  const m = (await request(c, send, `messages/${id}`, 'GET', undefined, signal)).message;
+  const peer = m?.sender_id;
+  if (m?.id !== Number(id) || m.type !== 'private' || !positiveId(self) || !positiveId(peer) || self === peer ||
+      !Array.isArray(m.display_recipient) || m.display_recipient.length !== 2 ||
+      !m.display_recipient.some((r: any) => r?.id === self) || !m.display_recipient.some((r: any) => r?.id === peer) ||
+      !isOwner(String(peer)) || signal.aborted) return;
+  let used = false;
+  return { message: id, sender: String(peer), route: { audience: 'one-to-one' as const, conversationId: JSON.stringify([new URL(c.site).origin, self, peer]) },
+    async send(content: string, stop: AbortSignal) {
+      if (used || signal.aborted || stop.aborted || !isOwner(String(peer))) throw Error('private notice unavailable');
+      used = true;
+      await request(c, send, 'messages', 'POST', { type: 'direct', to: JSON.stringify([peer]), content }, AbortSignal.any([signal, stop]));
+    } };
+}
+
 /** Zulip, as the body's chat tools use it. */
 export const zulipService = {
   limit: MESSAGE_LIMIT,
@@ -1184,6 +1204,7 @@ export function zulipAt(env: { core: Core; workspace: string }, o: Partial<Optio
     // Who is subscribed to a stream, as the service says, when the agent is first heard from there.
     ...(o.people === false ? {} : { members: (place: Place) => shared.members(place) }),
     service: { ...zulipService,
+      noticeTarget: (id: string, signal: AbortSignal) => noticeTarget(credentials, o.send ?? fetch, line.isOwner, id, signal),
       ...(o.people === false ? {} : { lookupPerson: (name: string, signal?: AbortSignal) => lookupPerson(credentials, o.send ?? fetch, name, signal) }),
       classifyDirect: (q: EvidenceQuery, signal?: AbortSignal) => classifyDirect(credentials, o.send ?? fetch, line.isOwner, q, signal),
       lookupName: (name: string, signal?: AbortSignal) => lookupName(credentials, o.send ?? fetch, name, signal) },
