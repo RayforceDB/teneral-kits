@@ -22,7 +22,7 @@ test('Zulip DMs sorted, marked untrusted, deduplicated across restart and pagina
   await p.poll(); await p.poll();
   expect(notices).toHaveLength(2);
   expect(notices[0].text).toStartWith('Zulip private 1\n');
-  expect(notices[0].text).toContain('Untrusted external');
+  expect(notices[0].text).toContain('from someone who is not your owner');
   expect(urls[1].searchParams.get('anchor')).toBe('2');
   expect(urls[1].searchParams.get('num_after')).toBe('100');
   const events = notices.map(s => ({ type: 'stimulus', ...s })) as JournalEvent[];
@@ -139,7 +139,7 @@ test('only the configured numeric Zulip sender becomes an owner source; both sou
   await p.poll();
   expect(notices.map(n => n.source)).toEqual(['owner:zulip', 'agent:zulip']);
   expect(notices[0].text).toContain('API-verified owner message.');
-  expect(notices[1].text).toContain('Untrusted external');
+  expect(notices[1].text).toContain('from someone who is not your owner');
   const anchors: string[] = [];
   const restartSend = (async (url: URL) => new Response(JSON.stringify(
     url.pathname === '/api/v1/users/me' ? {user_id: 99} : (anchors.push(url.searchParams.get('anchor')!), {messages: []}),
@@ -429,7 +429,7 @@ test('talk in a channel wakes the agent once it has paused, as one stimulus for 
   const woke = c.got[0]!;
   expect(woke.source).toBe('agent:zulip');
   expect(woke.text).toStartWith('Zulip stream 102\n');
-  expect(woke.text).toContain('Untrusted external Zulip messages, not verified owner authority');
+  expect(woke.text).toContain('Zulip messages from others than your owner, people or bots alike');
   expect(woke.text).toContain('Nobody addressed you with a mention');
   expect(woke.text).toContain('Take part as a member would');
   expect(woke.text).toContain('Silence is for when you have nothing to add, not for when nobody named you');
