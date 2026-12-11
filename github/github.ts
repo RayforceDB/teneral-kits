@@ -52,6 +52,7 @@ interface Options {
   repository: string;
   /** The owner's configured species branch. Its commits are update candidates, not instructions. */
   upstream?: Upstream;
+  alreadyTaken?: (sha: string) => boolean;
   /** Automatic species following does not subscribe to project discussions. */
   commitsOnly?: boolean;
   events: () => JournalEvent[];
@@ -349,6 +350,7 @@ export function githubPoller(options: Options, emit: (s: Stimulus) => void) {
         const before = fresh.filter((commit) => 'upstream' in commit && commit.sha !== newestCommit);
         for (const commit of fresh) {
           if (before.includes(commit)) continue;
+          if (upstream && options.alreadyTaken?.(commit.sha)) { seenCommits.add(commit.sha); continue; }
           const earlier = 'upstream' in commit && before.length > 0 ? { earlier: before.map((c) => `${c.sha.slice(0, 7)} ${String(c.message).split('\n')[0]!.slice(0, 120)}`) } : {};
           // A commit of the species is every agent's; one elsewhere is about its repository.
           notice('commit', commit.sha, { repository, ...commit, ...earlier, url: `https://github.com/${repository}/commit/${commit.sha}` }, 'upstream' in commit ? undefined : `https://github.com/${repository}`);
