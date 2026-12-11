@@ -391,3 +391,33 @@ test('reading the history may be called from a script or a kit; a reply may not'
   expect((zulipHistory as { scripted?: boolean }).scripted).toBe(true);
   expect((zulipReply as { scripted?: boolean }).scripted).toBeUndefined();
 });
+
+test('canonical PCM is shared as a WAV link; malformed PCM never reaches upload', async () => {
+  const wav = Buffer.alloc(46);
+  wav.write('RIFF'); wav.writeUInt32LE(38,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(16000,24);
+  wav.writeUInt32LE(32000,28); wav.writeUInt16LE(2,32); wav.writeUInt16LE(16,34);
+  wav.write('data',36); wav.writeUInt32LE(2,40);
+  const uploads: File[] = [];
+  const z = zulipAt((url,_method,_body,init) => {
+    if (url.pathname === '/api/v1/user_uploads') {
+      uploads.push((init.body as FormData).get('filename') as File);
+      return {url:'/user_uploads/1/ab/sample.wav'};
+    }
+    return {id:700};
+  });
+  const file='sample.bin', path=join(z.ctx.workspace,file);
+  for (const [offset,value] of [[20,3],[22,2],[40,4]] as const) {
+    const invalid=Buffer.from(wav); invalid.writeUInt16LE(value,offset); writeFileSync(path,invalid);
+    await expect(chatSend.run({...STREAM,file,content:"sample"},z.ctx)).rejects.toThrow("PCM WAV");
+  }
+  writeFileSync(path,wav.subarray(0,44));
+  await expect(chatSend.run({...STREAM,file,content:'sample'},z.ctx)).rejects.toThrow('PCM WAV');
+  expect(z.asked).toEqual([]);
+  writeFileSync(path,wav);
+  await chatSend.run({...STREAM,file,content:'sample'},z.ctx);
+  expect(z.asked.at(-1)!.body.content).toBe("[sample.wav](/user_uploads/1/ab/sample.wav)\n\nsample");
+  expect(uploads.map(f=>[f.name,f.type])).toEqual([['sample.wav','audio/wav']]);
+  expect(Buffer.from(await uploads[0]!.arrayBuffer())).toEqual(wav);
+  expect(z.asked.map(r=>r.path)).toEqual(['/api/v1/user_uploads','/api/v1/messages']);
+});

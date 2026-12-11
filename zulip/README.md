@@ -32,15 +32,15 @@ With a body that supports directory lookup, `contact` with `service: zulip` and 
 full display name checks the current visible active members without writing to anyone.
 Duplicate names are ambiguous. Membership alone does not grant permission to send.
 
-## Sending images
+## Sending images or audio
 
 Use the `file` argument of `chat_send` or `chat_reply` with `content` as the caption (up to 9,500
 characters). The path can be absolute or relative to the agent's workspace. The kit accepts
-regular PNG, JPEG, GIF, and WebP files up to 10 MiB, checks their file signatures, and rejects
+regular PNG, JPEG, GIF, WebP, and canonical mono 16-bit PCM WAV files up to 10 MiB, checks their file signatures, and rejects
 symbolic links at the file itself.
 
-The kit uploads the image to the configured Zulip organization and shares its link in the
-message with the caption. In a group DM, a reply goes to the sender by default. Set
+The kit uploads the attachment to the configured Zulip organization and shares its link in the
+message with the caption. Audio is sent as a file link; inline playback depends on the client. In a group DM, a reply goes to the sender by default. Set
 `everyone: true` to share with all participants. If Zulip does not confirm the message send,
 read the conversation back before trying again. An upload can remain in Zulip after a failed send.
 

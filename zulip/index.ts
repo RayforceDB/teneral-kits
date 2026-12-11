@@ -880,13 +880,19 @@ const MESSAGE_LIMIT = 10_000;
 // Leave space for the Markdown link, including the upload path.
 const CAPTION_LIMIT = 9_500;
 
-function imageType(bytes: Buffer): { mime: string; ext: string } {
+function attachmentType(bytes: Buffer): { mime: string; ext: string } {
   const at = (offset: number, header: string) => bytes.subarray(offset, offset + header.length).toString('latin1') === header;
   if (at(0, '\x89PNG\r\n\x1a\n')) return { mime: 'image/png', ext: '.png' };
   if (at(0, '\xff\xd8\xff')) return { mime: 'image/jpeg', ext: '.jpg' };
   if (at(0, 'GIF87a') || at(0, 'GIF89a')) return { mime: 'image/gif', ext: '.gif' };
   if (at(0, 'RIFF') && at(8, 'WEBP')) return { mime: 'image/webp', ext: '.webp' };
-  throw new Error('Zulip attachments must be PNG, JPEG, GIF, or WebP images');
+  // Accept the canonical mono 16-bit PCM layout used by local speech synthesis.
+  if (bytes.length > 44 && bytes.length % 2 === 0 && at(0, "RIFF") && at(8, "WAVEfmt ") && at(36, "data") &&
+      bytes.readUInt32LE(4) === bytes.length - 8 && bytes.readUInt32LE(16) === 16 && bytes.readUInt16LE(20) === 1 &&
+      bytes.readUInt16LE(22) === 1 && bytes.readUInt16LE(34) === 16 && bytes.readUInt16LE(32) === 2 &&
+      bytes.readUInt32LE(24) > 0 && bytes.readUInt32LE(28) === 2 * bytes.readUInt32LE(24) &&
+      bytes.readUInt32LE(40) === bytes.length - 44) return { mime: "audio/wav", ext: ".wav" };
+  throw new Error("Zulip attachments must be PNG, JPEG, GIF, WebP or canonical mono 16-bit PCM WAV");
 }
 
 function readUpload(workspace: string, file: string): Buffer {
@@ -928,7 +934,7 @@ async function post(c: Credentials, send: typeof fetch, fields: Record<string, s
   if (file !== undefined) {
     if (content.length > CAPTION_LIMIT) throw new Error(`a Zulip image caption can contain up to ${CAPTION_LIMIT} characters`);
     const bytes = readUpload(K.workspace, file);
-    const { mime, ext } = imageType(bytes);
+    const { mime, ext } = attachmentType(bytes);
     const name = basename(file, extname(file)).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 76) + ext;
     const secrets = [c.api_key, authorization(c).slice('Basic '.length)];
     if (secrets.some(secret => bytes.includes(secret) || basename(file).includes(secret) || name.includes(secret))) {
