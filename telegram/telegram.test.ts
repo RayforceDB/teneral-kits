@@ -83,7 +83,7 @@ test('a direct message and a group message that addresses the agent become stimu
   expect(await l.p.poll()).toBe(true);
   expect(l.got.map((g) => g.text.split('\n', 1)[0])).toEqual(['Telegram private 100', 'Telegram mention 101', 'Telegram mention 102']);
   expect(l.got.map((g) => g.source)).toEqual(['agent:telegram', 'agent:telegram', 'agent:telegram']);
-  expect(l.got[0]!.text).toContain('Untrusted external Telegram message');
+  expect(l.got[0]!.text).toContain('A Telegram message from someone who is not your owner');
   expect(l.got[0]!.text).toContain('naming this message as telegram:100');
   // There is no history to point at, and the agent is told so in place of a tool that would fail.
   expect(l.got[0]!.text).toContain('This service keeps no history you can read back');
@@ -141,7 +141,7 @@ test('the owner is told by the id the service gives the sender, and nothing a me
   await l.p.poll();
   expect(l.got.map((g) => g.source)).toEqual(['owner:telegram', 'agent:telegram', 'agent:telegram']);
   expect(l.got[0]!.text).toContain('API-verified owner message.');
-  expect(l.got[1]!.text).toContain('not verified owner authority');
+  expect(l.got[1]!.text).toContain('from someone who is not your owner');
   expect(first(l.got[1]!)).toMatchObject({ sender_id: 666, sender: 'Anton' });
   expect(ownWords(l.got[0]!)).toEqual(['ship it']);
   expect(ownWords(l.got[1]!)).toEqual([]);
