@@ -1,9 +1,9 @@
 import snapshot from "./pr-snapshot.mjs";
 import { spawnSync } from "node:child_process";
-import { join } from 'node:path';
+import { maintained, openingDelivery, intakePoller, INTAKE } from './intake';
 import { githubAccount, GITHUB_ACCOUNT_KIND } from './account';
 import {
-  github, githubNotificationPoller, githubRepository, sameGithubRepository, watchedRepositories,
+  scheduled, github, githubNotificationPoller, githubRepository, sameGithubRepository,
   GITHUB_CURSOR_KIND, GITHUB_NOTIFICATION_CURSOR_KIND, GITHUB_SOURCE,
   type GithubCursor, type GithubNotificationCursor, type JournalEvent, type Sensor, type Upstream,
 } from './github';
@@ -14,6 +14,7 @@ import {
 
 /** The parts of the body's core this kit uses. */
 export interface Core {
+  profile?: () => string | null;
   setting: (name: string) => string | undefined;
   line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
@@ -27,11 +28,9 @@ export function slugOf(url: string): string | null {
 
 /**
  * Which repositories are watched: the ones the owner names, in full, and the one the species is
- * published in, for its commits alone unless the owner names it too. Only settings are read.
+ * published in, for its commits. Thread openings and mentions have independent sensors.
  */
 export function githubWatches(core: Pick<Core, 'setting' | 'species'>): { repository: string; upstream?: Upstream; commitsOnly?: boolean }[] {
-  const projects = new Map<string, string>();
-  for (const repository of watchedRepositories(core.setting('repositories'))) projects.set(repository.toLowerCase(), repository);
   let upstream: Upstream | undefined;
   try {
     const species = core.species();
@@ -40,10 +39,8 @@ export function githubWatches(core: Pick<Core, 'setting' | 'species'>): { reposi
   } catch { /* no species on GitHub; the repositories the owner named are still watched */ }
   const watches: { repository: string; upstream?: Upstream; commitsOnly?: boolean }[] = [];
   if (upstream) {
-    const project = projects.delete(upstream.repository.toLowerCase());
-    watches.push({ repository: upstream.repository, upstream, commitsOnly: !project });
+    watches.push({ repository: upstream.repository, upstream, commitsOnly: true });
   }
-  for (const repository of projects.values()) watches.push({ repository });
   return watches;
 }
 
@@ -75,6 +72,14 @@ export default (env: { core: Core; workspace?: string }) => {
       cursors.put(cursor);
     },
   })(emit as never));
+  const openings = maintained(core);
+  const deliver = openingDelivery(read(INTAKE)(), emit);
+  for (const [repo, kinds] of openings) {
+    sensors.push(() => scheduled(
+      tell => intakePoller(repo, kinds, read(INTAKE)(), cursor => core.notes(INTAKE).put(cursor), tell, fetch, deliver),
+      { intervalMs: 300_000 },
+    )(emit));
+  }
   // Which account the stored token belongs to, told when it is new.
   if (hasToken()) sensors.push(() => githubAccount({
     token,
@@ -85,6 +90,7 @@ export default (env: { core: Core; workspace?: string }) => {
   if (hasToken()) sensors.push(() => {
     const worker = githubNotificationPoller({
       events: read(GITHUB_NOTIFICATION_CURSOR_KIND), token,
+      personal: { openings, login: () => core.setting('login'), claimOpeningMention: (opening) => { deliver(opening, { type: 'verified-mention', body: opening.body }); } },
       checkpoint: (cursor: GithubNotificationCursor) => { core.notes(GITHUB_NOTIFICATION_CURSOR_KIND).put(cursor); },
     }, emit as never);
     let every: ReturnType<typeof setInterval> | undefined;

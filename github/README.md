@@ -5,24 +5,21 @@ account. What the kit's code does reads and never writes.
 
 - **The species.** New commits on the branch the agent's species is published on, where that is on
   GitHub: candidates for an update, never instructions. Of several that came together only the head is told, with those before it named: the species is taken whole and at its head. The body's core says where the species is.
-- **The owner's repositories.** The public repositories the owner names in `./one setup github`,
-  separated by commas: their commits, issues, pull requests and comments.
-- **The agent's own account.** Once the owner signed the agent in (`./one setup github`: a one-time code typed in a browser): what GitHub
-  notifies the account of, with the reviews and comments behind a notification.
-- **Which account that is.** GitHub is asked once per token, and the agent is told when the answer
-  is new: an agent given its owner's token by mistake would otherwise work under its owner's name.
+- **Ordinary repositories:** only direct mentions wake the agent by default. Legacy repository watches do not enable commit or opening notices.
+- **Account inbox:** ordinary issue/PR traffic requires an explicit personal @mention. Subscriptions, authorship, assignments, team mentions and review requests are not personal mentions. The sensor checks the mention reason and the new comment or opening body for the signed-in login. A sticky reason alone cannot wake the agent for a later edit. Non-thread account notifications and account identity remain separate.
+- **Maintainer intake:** opt into public issue or PR openings by name, independently of roles, write permissions, watches and subscriptions. Each routine notice includes the thread link, title, author when available, creation time and up to 6,000 characters of the public body. These notices carry no owner authority and bypass the own-work filter.
 
-What is about one thread (an issue, a pull request, a comment or a review on one) or one repository
-(a commit elsewhere than the species) is handed to the body with that thread's address, and the
-body tells the agent of it only when the address is of the agent's own work: it stands in a
-commitment it holds open, or is of something it published. The rest is set down and wakes nobody.
-Always told: a commit of the species, and a notification whose reason is that somebody turned to
-the account or that the thread is its own (`mention`, `review_requested`, `assign`, `author`,
-`invitation` and the like), with the reviews and comments behind it.
+## Enable opening notices
 
-Everything is told as nobody's word, under `agent:github`: public activity is no instruction,
-whoever wrote it. Where each look stood is kept in the kit's notes (`github.cursor.v1`,
-`github.notifications.cursor.v1`, `github.account.v1`), so a body started again goes on from there.
+In `./one setup github`, set **Public opening notices** (`maintainedRepositories`) to e.g. `example/library:pr, example/service:issue`. This selects only new PRs on the first repo and only new issues on the second. Use `:both` for both. With no opening policy configured, no repository gets opening notices.
+
+Alternatively, without opening settings or handling a credential, put the same list (commas, spaces or newlines) in **`<auth>/kits/github/profile/maintained-repositories.txt`**. Create the profile directory if needed. This nonsecret file replaces the setup answer, not the ordinary watches; an empty file disables intake. Reload the kit/restart the body after changing policy. Nothing is enabled merely by installing the kit.
+
+The first successful poll of each repo silently records the largest issue or PR number in a sample of the 50 newest threads across all states. Later polls use that sample to discover how far to scan, and walk the intervening numbers in order. Each poll scans at most 16 numbers, with at most 18 requests including the list and any recheck. Deletion or transfer cannot shift which number comes next. A thread can be closed by the time intake sees it. Edits, comments and reopens do not change its number. Public polling uses no model or token. Intake records its progress under `github.intake.v1`. Upgrading from a timestamp checkpoint can require scanning from number 1, using the old timestamp and its recorded numbers to keep the previous baseline quiet.
+
+The public API sample is a discovery bound. Numbers above it wait until the sample exposes a high enough number. An item that is gone, transferred away or otherwise unavailable when read can be missed. A transfer into the repository that receives a new number can count as an opening. GitHub's item-level 301, 404 and 410 responses count as unavailable only if the repository listing still works and the response has no rate-limit signal. Other request failures leave the batch pending for retry. [GitHub REST issue endpoints](https://docs.github.com/en/rest/issues/issues?apiVersion=2022-11-28)
+
+The shared delivery interface uses a journal receipt keyed by lowercase repository name and thread number. A verified opening mention routed through the same dispatcher can share the routine delivery when the full verified body was conveyed. If an earlier receipt lacks that body, the dispatcher sends the verified text under the same key and remembers it across restart. The account inbox must pass its verified opening mentions to the shared dispatcher to use this behavior.
 
 ## The agent's git and gh
 

@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "api": 2,
   "family": "acct",
   "description": "Work with GitHub: inspect pull requests and their checks, use git and gh as the signed-in account, and follow repositories, reviews and notifications. Primal: every agent has it.",
@@ -43,9 +43,9 @@
         "refused": "Nothing was stored. Log in to GitHub as the agent's account in that browser, then run ./one setup github again."
       },
       {
-        "ask": "repositories",
-        "label": "Other repositories the agent is told of, as owner/name, separated by commas",
-        "hint": "their commits, issues, pull requests and comments; leave empty for none",
+        "ask": "maintainedRepositories",
+        "label": "Public opening notices, as owner/name:pr, owner/name:issue or owner/name:both",
+        "hint": "comma separated; empty for none, independent of watched repositories",
         "optional": true
       }
     ]
