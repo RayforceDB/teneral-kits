@@ -367,6 +367,150 @@ test('account notification checkpoint stays behind a failed emit and survives re
   expect(events.filter(e => e.type === 'stimulus')).toHaveLength(1);
 });
 
+function personalInbox() {
+  const repository = 'org/project';
+  const base = `https://api.github.com/repos/${repository}`;
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString().replace('.000Z', 'Z');
+  const row = (number: number, second: number, type = 'Issue', reason = 'mention', latest_comment_url?: string) => ({
+    id: String(number), updated_at: at(second), reason, repository: { full_name: repository },
+    subject: { type, url: `${base}/${type === 'PullRequest' ? 'pulls' : type === 'Release' ? 'releases' : 'issues'}/${number}`, latest_comment_url },
+  });
+  const paths = new Map<string, unknown>();
+  const events: JournalEvent[] = [];
+  const requests: URL[] = [];
+  const checkpoints: GithubNotificationCursor[] = [];
+  let rows = [row(100, 0, 'Release')];
+  let blockedPage: number | undefined;
+  const send = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requests.push(url);
+    expect(url.origin).toBe('https://api.github.com');
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer fixture');
+    const page = Number(url.searchParams.get('page'));
+    const path = url.pathname;
+    if (path === '/notifications' && page === blockedPage) return new Response(null, { status: 503 });
+    const data = path === '/notifications' ? rows : paths.get(path);
+    if (data === undefined) throw new Error(`Unexpected endpoint ${path}`);
+    if (!Array.isArray(data)) return json(data);
+    const size = Number(url.searchParams.get('per_page'));
+    const since = url.searchParams.get('since');
+    const matched = since === null ? data : data.filter(item => item.updated_at > since);
+    return json(matched.slice((page - 1) * size, page * size));
+  }) as typeof fetch;
+  const told: Stimulus[] = [];
+  const deliver = (s: Stimulus) => { told.push(s); events.push(stimulus(s)); };
+  const options = {
+    token: () => 'fixture', events: () => events, send,
+    personal: { login: () => 'Agent', openings: new Map([[repository, new Set(['issue', 'pr'])]]) },
+    checkpoint: (data: GithubNotificationCursor) => {
+      checkpoints.push(data);
+      events.push({ type: 'note', kind: GITHUB_NOTIFICATION_CURSOR_KIND, text: '', data });
+    },
+  };
+  return {
+    at, row, paths, requests, checkpoints, told, deliver, options,
+    setRows: (next: typeof rows) => { rows = next; },
+    failPage: (page?: number) => { blockedPage = page; },
+    poller: () => githubNotificationPoller(options, deliver),
+    payloads: () => told.map(s => JSON.parse(s.text.split('\n')[2]!)),
+  };
+}
+
+test('personal notifications recover the actual edited bodies and earlier discussion of a PR', async () => {
+  const f = personalInbox();
+  const p = f.poller();
+  await p.poll();
+  const longBody = 'Context '.repeat(900) + '\n@AGENT could you check the boundary?';
+  const latest = 'https://api.github.com/repos/org/project/issues/comments/251';
+  const comments = Array.from({ length: 251 }, (_, i) => ({
+    id: i + 1, created_at: f.at(i === 225 ? -10 : 1), updated_at: f.at(i === 250 ? 8 : 3),
+    body: i === 225 ? longBody : i === 250 ? '`@agent` in a code span' : 'Ordinary comment',
+    body_html: i === 225 ? '<a class="user-mention notranslate" href="https://github.com/Agent">@AGENT</a>' : '<code>@agent</code> in a code span',
+    url: `https://api.github.com/repos/org/project/issues/comments/${i + 1}`,
+  }));
+  f.paths.set('/repos/org/project/pulls/4', { created_at: f.at(-50), updated_at: f.at(8), body: 'Old @Agent in the pull request' });
+  f.paths.set('/repos/org/project/issues/4/comments', comments);
+  f.paths.set('/repos/org/project/pulls/4/comments', [
+    { id: 226, created_at: f.at(4), updated_at: f.at(4), body: '@agent inline review comment' },
+    { id: 227, created_at: f.at(6), updated_at: f.at(6), body: '@agent-team and @agent/team' },
+  ]);
+  f.paths.set('/repos/org/project/pulls/4/reviews', [
+    { id: 226, submitted_at: f.at(5), state: 'COMMENTED', body: 'Review for @agent' },
+    { id: 227, submitted_at: null, state: 'PENDING', body: '@agent draft' },
+  ]);
+  f.paths.set('/repos/org/project/issues/8', { created_at: f.at(-50), updated_at: f.at(7), body: 'Issue description edited for @agent' });
+  f.paths.set('/repos/org/project/issues/8/comments', []);
+  f.paths.set('/repos/org/project/pulls/9', { created_at: f.at(-50), updated_at: f.at(6), body: 'PR description edited for @agent' });
+  f.paths.set('/repos/org/project/issues/9/comments', [{ id: 1, created_at: f.at(-20), updated_at: f.at(-20), body: 'ordinary', url: latest }]);
+  f.paths.set('/repos/org/project/pulls/9/comments', []);
+  f.paths.set('/repos/org/project/pulls/9/reviews', []);
+  f.setRows([f.row(12, 9, 'Release'), f.row(4, 8, 'PullRequest', 'mention', latest), f.row(8, 7), f.row(9, 6, 'PullRequest', 'mention', latest)]);
+  await p.poll();
+  expect(f.payloads()).toMatchObject([
+    { kind: 'body', number: 9, body: 'PR description edited for @agent' },
+    { kind: 'body', number: 8, body: 'Issue description edited for @agent' },
+    { kind: 'comment', id: 226, body: longBody },
+    { kind: 'review-comment', id: 226, body: '@agent inline review comment' },
+    { kind: 'review', id: 226, body: 'Review for @agent' },
+  ]);
+  expect(f.told.every(s => s.about === undefined && s.source === 'agent:github')).toBe(true);
+  expect(f.requests.some(url => url.pathname.endsWith('/issues/4/comments') && url.searchParams.get('page') === '11')).toBe(true);
+
+  // The same old body appears with another notification timestamp. Its text was already delivered.
+  f.paths.set('/repos/org/project/issues/8', { created_at: f.at(-50), updated_at: f.at(10), body: 'Issue description edited for @agent' });
+  f.setRows([f.row(8, 10)]);
+  await f.poller().poll();
+  expect(f.told).toHaveLength(5);
+  f.paths.set('/repos/org/project/issues/8', { created_at: f.at(-50), updated_at: f.at(11), body: 'Another edit for @agent' });
+  f.setRows([f.row(8, 11)]);
+  await f.poller().poll();
+  expect(f.payloads().at(-1).body).toBe('Another edit for @agent');
+});
+
+test('personal notifications drain more than 200 rows and retain all identities at the checkpoint second', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  const releases = Array.from({ length: 230 }, (_, i) => f.row(200 + i, 1, 'Release'));
+  f.paths.set('/repos/org/project/issues/1', { created_at: f.at(1), updated_at: f.at(1), body: 'Backlogged @agent' });
+  f.paths.set('/repos/org/project/issues/1/comments', []);
+  f.setRows([...releases, f.row(1, 1)]);
+  f.failPage(5);
+  await f.poller().poll();
+  expect(f.checkpoints.map(c => c.updated)).toEqual([f.at(0)]);
+  expect(f.told).toEqual([]);
+  f.failPage();
+  await f.poller().poll();
+  expect(f.payloads()).toMatchObject([{ number: 1, body: 'Backlogged @agent' }]);
+  expect(f.checkpoints.at(-1)).toMatchObject({ updated: f.at(1) });
+  expect(f.checkpoints.at(-1)?.seen).toHaveLength(231);
+
+  f.paths.set('/repos/org/project/issues/2', { created_at: f.at(1), updated_at: f.at(1), body: 'Same second @agent' });
+  f.paths.set('/repos/org/project/issues/2/comments', []);
+  f.setRows([...releases, f.row(1, 1), f.row(2, 1)]);
+  await f.poller().poll();
+  await f.poller().poll();
+  expect(f.payloads().map(p => p.body)).toEqual(['Backlogged @agent', 'Same second @agent']);
+  expect(f.checkpoints.at(-1)?.seen).toHaveLength(232);
+});
+
+test('a personal mention already written to the journal is recovered after a failed emit', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  f.paths.set('/repos/org/project/issues/1', { created_at: f.at(-10), updated_at: f.at(2), body: 'Ordinary opening' });
+  f.paths.set('/repos/org/project/issues/1/comments', [
+    { id: 1, updated_at: f.at(1), body: 'First @agent' },
+    { id: 2, updated_at: f.at(2), body: 'Second @agent' },
+  ]);
+  f.setRows([f.row(1, 2, 'Issue', 'subscribed')]);
+  await githubNotificationPoller(f.options, s => { f.deliver(s); throw new Error('emit failed after append'); }).poll();
+  expect(f.checkpoints.map(c => c.updated)).toEqual([f.at(0)]);
+  expect(f.payloads().map(p => p.body)).toEqual(['First @agent']);
+  await f.poller().poll();
+  expect(f.payloads().map(p => p.body)).toEqual(['First @agent', 'Second @agent']);
+  expect(f.checkpoints.map(c => c.updated)).toEqual([f.at(0), f.at(2)]);
+});
+
 test('only a commit on the configured species branch is an update to take, and nothing it says is an instruction', async () => {
   const f = fixture(); const events: JournalEvent[] = []; const checkpoints: GithubCursor[] = []; const notices: Stimulus[] = [];
   const p = githubPoller({ ...opts(f.send, events, checkpoints), upstream: { repository: 'RayforceDB/rayforce', branch: 'main' } }, s => notices.push(s));
@@ -470,7 +614,7 @@ test('startup watches the configured species branch independently of project act
   {
     const project = { repositories: 'demo/project' };
     expect(githubWatches(core({}, null))).toEqual([]);
-    expect(githubWatches(core(project, null))).toEqual([{ repository: 'demo/project' }]);
+    expect(githubWatches(core(project, null))).toEqual([]);
     const origin = { url: 'https://github.com/demo/default.git', branch: 'main' };
     expect(githubWatches(core({}, origin))).toEqual([{ repository: 'demo/default', upstream: { repository: 'demo/default', branch: 'main' }, commitsOnly: true }]);
     // A species published elsewhere than GitHub is not followed here.
@@ -490,15 +634,15 @@ test('startup watches the configured species branch independently of project act
     expect(notices[0].text).toContain('normal mutate tool');
     expect(JSON.parse(notices[0].text.split('\n').at(-1)!)).toMatchObject({ repository: 'demo/species', upstream: 'release/edge', sha: sha(2) });
     const mixed = githubWatches(core({ ...env, repositories: 'demo/project,DEMO/Species,demo/project' }, vendor));
-    expect(mixed.map(w => w.repository)).toEqual(['demo/species', 'demo/project']);
+    expect(mixed.map(w => w.repository)).toEqual(['demo/species']);
     const feeds = fixture(); const activity: Stimulus[] = [];
     const workers = mixed.map(w => githubPoller({ ...w, events: () => [], send: feeds.send }, s => activity.push(s)));
     for (const worker of workers) await worker.poll();
     feeds.update([commit(2), commit(1)], [issue(101, 2), issue(100, 1)]);
     for (const worker of workers) await worker.poll();
-    expect(activity.filter(s => s.text.startsWith('GitHub issue 101'))).toHaveLength(2);
+    expect(activity.filter(s => s.text.startsWith('GitHub issue 101'))).toHaveLength(0);
     expect(activity.filter(s => s.text.includes('normal mutate tool'))).toHaveLength(1);
-    expect(feeds.urls.filter(u => u.pathname === '/repos/demo/project/commits').map(u => u.searchParams.get('sha'))).toEqual([null, null]);
+    expect(feeds.urls.filter(u => u.pathname === '/repos/demo/project/commits').map(u => u.searchParams.get('sha'))).toEqual([]);
   }
 });
 
@@ -599,19 +743,19 @@ test('the kit, as an agent loads it: what it tells goes on its plain line, where
   try {
     const made = kit.default({ core: b.core });
     // The owner's repository, the species' for its commits, the account, and the account's notifications.
-    expect(made.sensors).toHaveLength(4);
+    expect(made.sensors).toHaveLength(3);
     const stops = made.sensors.map((sensor: () => () => void) => sensor());
     await Bun.sleep(150);
     for (const stop of stops) stop();
     expect(asked).toContain('https://api.github.com/user');
-    expect(asked.some((a) => a.startsWith('https://api.github.com/repos/demo/project/'))).toBe(true);
+    expect(asked.some((a) => a.startsWith('https://api.github.com/repos/demo/project/'))).toBe(false);
     expect(asked.some((a) => a.startsWith('https://api.github.com/repos/demo/species/commits'))).toBe(true);
     // Told under the kit's own source, as nobody's word: which account the token is.
     expect(b.got.map((s: Stimulus) => s.source)).toEqual(['agent:github']);
     expect(b.got[0].text).toContain('On GitHub you are signed in as `the-agent`');
     expect(b.notes('github.account.v1')).toEqual([{ login: 'the-agent' }]);
     // Where each repository's look stood, in the kit's own notes.
-    expect(b.notes(GITHUB_CURSOR_KIND).map((c: GithubCursor) => c.repository).sort()).toEqual(['demo/project', 'demo/species']);
+    expect(b.notes(GITHUB_CURSOR_KIND).map((c: GithubCursor) => c.repository).sort()).toEqual(['demo/species']);
   } finally {
     globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout;
     b.dispose(); rmSync(b.dir, { recursive: true, force: true }); rmSync(auth, { recursive: true, force: true });
