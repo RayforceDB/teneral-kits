@@ -39,3 +39,9 @@ test('the page keeps the place the kits are written to, names the same shelves, 
   expect(built).not.toContain('Ends </script>');
   expect(() => pageWith('<html></html>', [])).toThrow('has lost the place the kits are written to');
 });
+
+test('the rack does not show its backdrop as a grey field when the last row is not full', () => {
+  const drawer = /\n\.drawer\{([^}]*)\}/.exec(page)![1]!;
+  expect(drawer).not.toContain('background:var(--rule)');
+  expect(/\n\.tile\{([^}]*)\}/.exec(page)![1]!).toContain('box-shadow:0 0 0 1px var(--rule)');
+});
