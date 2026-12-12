@@ -1,3 +1,4 @@
+import snapshot from "./pr-snapshot.mjs";
 import { spawnSync } from "node:child_process";
 import { join } from 'node:path';
 import { githubAccount, GITHUB_ACCOUNT_KIND } from './account';
@@ -50,7 +51,7 @@ export function alreadyTaken(workspace: string | undefined, generation: string |
   if (!workspace || !generation || ![generation, sha].every(s => /^[0-9a-f]{40}$/.test(s))) return false;
   return spawnSync("/usr/bin/git", ["--no-replace-objects", "merge-base", "--is-ancestor", sha, generation], {cwd: workspace, env: {GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: ""}, stdio: "ignore", timeout: 1500}).status === 0;
 }
-export default (env: { core: Core; workspace?: string }): { sensors: Sensor[] } => {
+export default (env: { core: Core; workspace?: string }) => {
   const { core } = env;
   const line = core.line();
   const emit = (s: { text: string; about?: string }): void => { line.emit(s.text, s.about === undefined ? undefined : { about: s.about }); };
@@ -90,5 +91,5 @@ export default (env: { core: Core; workspace?: string }): { sensors: Sensor[] } 
     const first = setTimeout(() => { void worker.poll(); every = setInterval(() => { void worker.poll(); }, 60_000); }, 60_000);
     return () => { clearTimeout(first); if (every !== undefined) clearInterval(every); worker.stop(); };
   });
-  return { sensors };
+  return { sensors, tools: snapshot({core}).tools };
 };
