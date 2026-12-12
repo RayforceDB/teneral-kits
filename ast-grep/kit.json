@@ -1,7 +1,8 @@
 {
   "name": "ast-grep",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 2,
+  "family": "code",
   "description": "Search and outline code by its syntax, not its text, in many languages: the program `ast-grep`. The body's `code outline` and `code find` are built on it.",
   "keywords": [
     "code",

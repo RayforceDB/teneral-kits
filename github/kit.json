@@ -1,7 +1,8 @@
 {
   "name": "github",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "api": 2,
+  "family": "acct",
   "description": "Be told what happens on GitHub: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Its `git` and `gh` act there as that account. Primal: every agent has it.",
   "keywords": [
     "github",

@@ -1,7 +1,8 @@
 {
   "name": "agentmail",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "api": 2,
+  "family": "acct",
   "description": "Be told when a mail comes to the agent's inbox at AgentMail, the mail service for agents: from whom and about what, and nothing of what it says. Sends nothing and reads no message. Not a client for any other mailbox.",
   "keywords": [
     "agentmail",

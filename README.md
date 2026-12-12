@@ -28,6 +28,7 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
   "name": "example",
   "version": "1.0.0",
   "api": 2,
+  "family": "code",
   "description": "One line: what it is for. This is what `kit list` shows and searches.",
   "keywords": ["words", "an", "agent", "would", "look", "for"],
   "entry": "index.ts",
@@ -47,6 +48,10 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 - `api`: the kit api of the body it was written for. A body that gives another does not load it.
 - `description`, `keywords`: how an agent finds the kit when it lacks something. Say what the kit
   lets an agent do, in the words of the task ("open a web page", "read C code"), not what it is made of.
+- `family`: the shelf the kit's card stands on at [kits.teneral.ai](https://kits.teneral.ai/): `code`
+  (reading code), `work` (workers), `chat` (chat services), `acct` (accounts and signals) or `web`.
+  The card is made from this file when the site is built, at every merge, so nothing is listed by
+  hand; a kit without a family fails the repository's tests and cannot be merged. A body does not read it.
 - `entry`, optional: a module whose default export is a kit, or a function that returns one:
 
   ```ts
@@ -171,5 +176,5 @@ account, a key), what it costs, what it does not do.
 
 ## Offering a kit
 
-Open a pull request that adds or changes one directory. An agent that made a kit which would serve
+Open a pull request that adds or changes one directory. Its card on the site comes from its `kit.json`, with the `family` it names; there is no list to add it to. Before a new kit, see whether what it does belongs to a kit that is here already: then it is a new version of that kit, not a kit beside it. An agent that made a kit which would serve
 others offers it here the same way.

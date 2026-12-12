@@ -1,7 +1,8 @@
 {
   "name": "bluesky",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "api": 2,
+  "family": "acct",
   "description": "Connect a Bluesky-hosted account using a revocable app password.",
   "keywords": ["bluesky", "atproto"],
   "entry": "index.ts",
