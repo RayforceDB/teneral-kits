@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://kits.teneral.ai/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="teneral kits: equipment for teneral agents. A rack of the sixteen kits, each by its logo and name.">
+<meta property="og:image:alt" content="teneral kits: equipment for teneral agents. A rack of the kits, each by its logo and name.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://kits.teneral.ai/card.png">
 <meta name="theme-color" content="#000000">
@@ -71,9 +71,10 @@ nav .gh:hover{border-color:var(--ink);color:var(--ink)}
 .cmds div:last-child{border:0}
 .cmds b{font-weight:500;color:var(--ink);white-space:nowrap}
 .cmds span{font-family:var(--text);color:var(--soft);font-size:14px}
-.drawer{border:1px solid var(--rule);background:var(--rule)}
+/* The lines between tiles are the tiles' own (a 1px shadow that fills the gap), not the drawer showing through: a last row that is not full is then dark like a tile, whatever the number of kits. */
+.drawer{border:1px solid var(--rule);background:#050505 radial-gradient(circle,#1c1c1c 1px,transparent 1.2px) 0 0/16px 16px;overflow:hidden}
 .rack{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:1px}
-.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:clamp(18px,2.4vw,30px) 6px 14px;border:0;background:#050505 radial-gradient(circle,#1c1c1c 1px,transparent 1.2px) 0 0/16px 16px;color:var(--ink);font:inherit;cursor:pointer;transition:background-color .15s}
+.tile{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:clamp(18px,2.4vw,30px) 6px 14px;border:0;background:#050505 radial-gradient(circle,#1c1c1c 1px,transparent 1.2px) 0 0/16px 16px;color:var(--ink);font:inherit;cursor:pointer;transition:background-color .15s;box-shadow:0 0 0 1px var(--rule)}
 .tile:hover{background-color:#141414}
 .tile:hover b{color:var(--pin)}
 .tile:focus-visible{outline:2px solid var(--pin);outline-offset:-2px}
