@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import kit,{inspect} from './index.mjs';
+import kit,{inspect} from './pr-snapshot.mjs';
 const sha='a'.repeat(40), other='b'.repeat(40);
 const args={repo:'example/project',pr:7,reviewedSha:sha,requiredChecks:['CI','lint']};
 function fixture(){
