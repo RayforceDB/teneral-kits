@@ -18,3 +18,5 @@ jobs:
           bun-version: 1.4.4
       # A kit's tests run here and in no agent's gates. Only the kits': not the species' own, which lie in its checkout.
       - run: TENERAL_DIR="$PWD/.teneral-species" bun test $(ls -d */ | sed 's|^|./|')
+      # And the site: every kit has a card, which needs its `family`. A kit offered without one fails here.
+      - run: bun test ./.site

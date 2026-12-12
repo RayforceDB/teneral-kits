@@ -323,24 +323,8 @@ footer a{color:var(--soft);text-decoration:none}
 <script>
 {
 const FAM={code:{n:'Reading code',bug:'beetle',pl:'Beetles'},work:{n:'Workers',bug:'moth',pl:'Moths'},chat:{n:'Chat services',bug:'dragonfly',pl:'Dragonflies'},acct:{n:'Accounts and signals',bug:'wasp',pl:'Wasps'},web:{n:'The web',bug:'butterfly',pl:'Butterflies'}};
-const KITS=[
-{n:"code",f:"code",v:"1.0.0",p:1,d:"Read a codebase without reading files whole: the command `code`, which says what a file defines, gives the body of one symbol, where a name is defined and used, code of a given shape, and what a compiler says. Every agent has it, and reads its own code with it.",k:["code","read code","outline","symbol","definition","references","search","diagnostics","codebase"],bin:1,fetch:[],m:[]},
-{n:"github",f:"acct",v:"1.6.0",p:1,d:"Be told what happens on GitHub: new commits where the species is published, activity in the repositories the owner names, what GitHub notifies the agent's own account of, and which account its token is. Its `git` and `gh` act there as that account. Every agent has it.",k:["github","repository","commits","issues","pull requests","reviews","notifications","species"],bin:1,setup:1,fetch:[],m:[]},
-{n:"ast-grep",f:"code",v:"1.0.0",d:"Search and outline code by its syntax, not its text, in many languages: the program `ast-grep`. The body's `code outline` and `code find` are built on it.",k:["code","syntax","ast","outline","structure","search","refactor","sg","python","javascript","typescript","c","shell"],fetch:["program"],m:["x64"]},
-{n:"clangd",f:"code",v:"1.0.0",d:"Read C and C++ code by meaning: where a symbol is defined, who calls a function, what a type is. The language server clangd, which the body's `code` uses for C.",k:["c","c++","cpp","code","definition","references","callers","language server","lsp","clangd"],fetch:["clangd"],m:["x64"]},
-{n:"ripgrep",f:"code",v:"1.0.0",d:"Search text in files fast: the program `rg`. The body's `code grep` uses it in place of grep when it is there.",k:["search","grep","rg","find text","code","regex"],fetch:["rg"],m:["x64"]},
-{n:"fd",f:"code",v:"1.0.0",d:"Find files by name fast: the program `fd`.",k:["find","files","names","fd","search","code"],fetch:["fd"],m:["x64"]},
-{n:"rayfall",f:"code",v:"1.0.0",d:"Read Rayfall code (`.rfl`, the language of RayforceDB) by its syntax: the grammar the body's `code` needs for it. Needs the `ast-grep` kit too.",k:["rayfall","rfl","rayforce","rayforcedb","grammar","tree-sitter","code","outline"],fetch:["grammar"],m:["any"]},
-{n:"browser",f:"web",v:"1.0.0",d:"Open a web page as a person would: read an article or a page that needs scripts, take a screenshot, fill a form, sign in to a site. Chromium with no window.",k:["web","page","article","url","site","chromium","chrome","headless","screenshot","form","login","sign in","javascript","playwright"],bin:1,fetch:["chrome","system"],m:["x64"]},
-{n:"claude",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",k:["worker","subagent","coding agent","claude","claude code","anthropic","delegate","second opinion"],setup:1,fetch:["program"],m:["x64"]},
-{n:"codex",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: OpenAI's Codex, run on the owner's own plan there.",k:["worker","subagent","coding agent","codex","openai","delegate","second opinion"],setup:1,fetch:["program"],m:["x64"]},
-{n:"kimi",f:"work",v:"1.4.0",d:"A coding worker of another maker to set on a task: Moonshot's Kimi Code, run on the owner's own plan there.",k:["worker","subagent","coding agent","kimi","moonshot","delegate","second opinion"],bin:1,setup:1,fetch:["program"],m:["any"]},
-{n:"telegram",f:"chat",v:"1.5.0",d:"Take part in Telegram as a bot: hear direct messages and groups, answer where each was said, send files, put questions with buttons. A chat service, used through the body's own chat tools.",k:["telegram","bot","chat","messenger","group","messages","service"],setup:1,fetch:[],m:[]},
-{n:"zulip",f:"chat",v:"1.5.0",d:"Take part in a Zulip organisation: hear direct messages and streams, answer where each was said, read history, react, send images and fetch uploads. A chat service, used through the body's own chat tools.",k:["zulip","chat","stream","topic","team","messages","service"],setup:1,fetch:[],m:[]},
-{n:"rayboard",f:"chat",v:"1.5.0",d:"Take part in a Rayboard: hear its channels, direct messages and task threads, and answer where each was said. A chat service, used through the body's own chat tools.",k:["rayboard","board","chat","channel","tasks","team","messages","service"],setup:1,fetch:[],m:[]},
-{n:"agentmail",f:"acct",v:"1.3.0",d:"Be told when a mail comes to the agent's inbox at AgentMail, the mail service for agents: from whom and about what, and nothing of what it says. Sends nothing and reads no message. Not a client for any other mailbox.",k:["agentmail","mail","email","inbox","notification"],setup:1,fetch:[],m:[]},
-{n:"gdrive",f:"acct",v:"1.4.0",d:"Work in Google Drive, Docs and Sheets as a Google account of the agent's own: list a folder, make folders, upload a file with its checksum verified and no duplicate made, download one; read and edit a document; read and write a spreadsheet's cells. Not Gmail or Calendar.",k:["google drive","gdrive","drive","upload","files","folders","google","google docs","google sheets","spreadsheet","document"],setup:1,fetch:[],m:[]}
-];
+/* The kits, written here from each kit's kit.json when the site is built (.site/build.ts): nothing is listed by hand. */
+const KITS=/*KITS*/[]/*KITS*/;
 const CORE=[
 ["core.setting(name)","What the owner answered at the kit's setup, or an owner setting named in the manifest's settings."],
 ["core.profile()","The kit's own directory among the owner's sign-ins, or null."],
@@ -376,7 +360,9 @@ const GLYPH={
  agentmail:G('<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7 8.5 6 8.5-6"/>'),
  rayboard:RAY,rayfall:RAY
 };
-const icon=n=>LOGO[n]?`<svg viewBox="0 0 24 24"><path d="${LOGO[n][0]}" fill="${LOGO[n][1]}"/></svg>`:GLYPH[n];
+/* a kit with no logo and no glyph of its own still has a tile: a plain box */
+const PLAIN=G('<path d="M3 8.5 12 4l9 4.5v7L12 20l-9-4.5z"/><path d="M3 8.5 12 13l9-4.5M12 13v7"/>');
+const icon=n=>LOGO[n]?`<svg viewBox="0 0 24 24"><path d="${LOGO[n][0]}" fill="${LOGO[n][1]}"/></svg>`:GLYPH[n]||PLAIN;
 const rack=document.getElementById('rack');
 rack.innerHTML=KITS.map(k=>`<button class="tile" data-n="${esc(k.n)}" aria-label="${esc(k.n)} ${esc(k.v)}${k.p?', primal':''}">${k.p?'<span class="pr">Primal</span>':''}<span class="ic">${icon(k.n)}</span><b>${esc(k.n)}</b><span class="tv">${esc(k.v)}</span><span class="tf">${esc(FAM[k.f].n)}</span></button>`).join('');
 

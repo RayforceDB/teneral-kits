@@ -1,7 +1,8 @@
 {
   "name": "fd",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "api": 2,
+  "family": "code",
   "description": "Find files by name fast: the program `fd`.",
   "keywords": [
     "find",

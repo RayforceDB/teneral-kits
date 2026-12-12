@@ -1,7 +1,8 @@
 {
   "name": "claude",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "api": 2,
+  "family": "work",
   "description": "A coding worker of another maker to set on a task: Anthropic's Claude Code, run on the owner's own plan there.",
   "keywords": [
     "worker",

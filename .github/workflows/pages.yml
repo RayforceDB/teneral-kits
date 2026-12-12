@@ -2,7 +2,6 @@ name: pages
 on:
   push:
     branches: [main]
-    paths: ['.site/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,10 +18,20 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      # The site of kits.teneral.ai: one page, served as it lies. A dot directory, so no `kit list` takes it for a kit.
+      # The species, for which kits are primal (its species/primal.json).
+      - uses: actions/checkout@v4
+        with:
+          repository: RayforceDB/teneral
+          path: .teneral-species
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      # The site of kits.teneral.ai: one page, with a card for every kit written into it from the kit's own
+      # kit.json (.site/build.ts). So it is built at every push: a kit that is merged is on the site.
+      - run: bun .site/build.ts "$PWD/_site" "$PWD/.teneral-species"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .site
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

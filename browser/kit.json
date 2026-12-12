@@ -1,7 +1,8 @@
 {
   "name": "browser",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 2,
+  "family": "web",
   "description": "Search the web and open a page as a person would: find how others solve something, read an article or a page that needs scripts, take a screenshot, fill a form, sign in to a site. Chromium with no window.",
   "keywords": [
     "web",
