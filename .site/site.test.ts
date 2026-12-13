@@ -20,7 +20,7 @@ test('every kit in the repository has a card, made from its own kit.json', () =>
 
 test('a kit without a family, or with one the site has no shelf for, is refused with what to write', () => {
   const m = { name: 'thing', version: '1.0.0', description: 'A thing.' };
-  expect(() => cardOf('thing', m, [])).toThrow('thing/kit.json has to give "family", the shelf its card stands on at kits.teneral.ai: one of code, work, chat, acct, web');
+  expect(() => cardOf('thing', m, [])).toThrow('thing/kit.json has to give "family", the shelf its card stands on at kits.teneral.ai: one of code, work, chat, acct, web, learn');
   expect(() => cardOf('thing', { ...m, family: 'misc' }, [])).toThrow('(it says "misc")');
   expect(() => cardOf('thing', { ...m, family: 'web', name: 'other' }, [])).toThrow('has to give its name as "thing"');
   expect(cardOf('thing', { ...m, family: 'web' }, [])).toEqual({ n: 'thing', f: 'web', v: '1.0.0', d: 'A thing.', k: [], fetch: [], m: [] });

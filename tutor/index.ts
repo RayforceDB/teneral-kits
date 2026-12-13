@@ -1,0 +1,157 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { briefing, type Call } from './briefing';
+import { faultsOfCourse, open, type Course, type Standing } from './course';
+import { faultsOfExercise, type Exercise } from './shapes';
+import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
+
+// The tutor's hands. What is known of the learner as a person is the agent's own memory; what
+// these keep is what can be counted: what was heard and whether it was right, where the learner
+// stands on the course's map, and what today's call is to listen for.
+
+interface Core { setting: (name: string) => string | undefined; db: (spec: unknown) => Db }
+type Args = Record<string, unknown>;
+
+/** Right uses in free speech on this many different days, with none wrong on them, before a topic may be called mastered. */
+export const MASTERY_DAYS = 3;
+
+const text = (a: Args, name: string): string => { const v = a[name]; if (typeof v !== 'string' || v.trim() === '') throw new Error(`${name} is needed`); return v.trim(); };
+const items = (a: Args, name: string): Args[] => {
+  const v = typeof a[name] === 'string' ? JSON.parse(a[name] as string) as unknown : a[name];
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new Error(`${name} is a list`);
+  return v as Args[];
+};
+const lines = (a: Args, name: string): string[] => (Array.isArray(a[name]) ? (a[name] as unknown[]).map(String).filter((l) => l.trim() !== '') : []);
+const today = (): string => new Date().toISOString().slice(0, 10);
+
+export default (env: { dir: string; core: Core }) => {
+  const courseDir = join(env.dir, 'courses', env.core.setting('course') ?? 'english-ru');
+  const course = JSON.parse(readFileSync(join(courseDir, 'course.json'), 'utf8')) as Course;
+  const faults = faultsOfCourse(course);
+  if (faults.length > 0) throw new Error(`the course ${course.id} is not sound: ${faults.join('; ')}`);
+  const template = readFileSync(join(courseDir, 'briefing.md'), 'utf8');
+  const pitfalls = new Map(course.topics.flatMap((t) => t.pitfalls.map((p) => [p.id, { habit: p.id, topic: t.id, title: p.title, wrong: p.wrong, good: p.right }] as const)));
+  const kept = store(env.core.db(LAYOUT));
+
+  const observe = {
+    spec: {
+      name: 'tutor_observe',
+      description: 'Set down what you heard from your learner: each case of a habit, wrong or right. A right use counts as much as a wrong one: it is how a habit fades and a topic is mastered. `habit` is a pitfall\'s id from the course, or an id of your own (small letters and hyphens) for a habit the course does not name; name a habit of your own once, in `names`. Use it after a call, when you judge a free answer, and when you see it in chat.',
+      parameters: { type: 'object', required: ['observations'], properties: {
+        observations: { type: 'array', items: { type: 'object', required: ['habit', 'ok', 'place', 'said', 'meant'], properties: {
+          habit: { type: 'string' }, ok: { type: 'boolean', description: 'true: they used it rightly by themselves' }, place: { type: 'string', enum: ['call', 'exercise', 'chat'] },
+          said: { type: 'string', description: 'What they said, as they said it' }, meant: { type: 'string', description: 'The right form' }, session: { type: 'string' },
+        } } },
+        names: { type: 'array', description: 'What a habit of your own is, the first time you set one down', items: { type: 'object', required: ['habit', 'topic', 'title', 'wrong', 'good'], properties: { habit: { type: 'string' }, topic: { type: 'string' }, title: { type: 'string' }, wrong: { type: 'string' }, good: { type: 'string' } } } },
+      } },
+    },
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const seen = items(a, 'observations') as unknown as Observation[];
+      if (seen.length === 0) throw new Error('observations is needed: at least one');
+      const named = new Map(kept.habits().filter((h) => h.title !== '').map((h) => [h.habit, h]));
+      const naming = new Map((items(a, 'names') as unknown as Habit[]).map((h) => [h.habit, h]));
+      for (const o of seen) {
+        if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(String(o.habit))) throw new Error(`a habit's id is small letters, digits and hyphens: ${String(o.habit)}`);
+        if (typeof o.ok !== 'boolean' || !['call', 'exercise', 'chat'].includes(o.place)) throw new Error(`the observation of ${o.habit} needs ok (true or false) and place (call, exercise or chat)`);
+        if (!named.has(o.habit) && !naming.has(o.habit)) {
+          const pitfall = pitfalls.get(o.habit);
+          if (pitfall === undefined) throw new Error(`${o.habit} is no pitfall of the course and has no name yet: say what it is in names (habit, topic, title, wrong, good)`);
+          naming.set(o.habit, pitfall);
+        }
+      }
+      for (const h of naming.values()) kept.name(h);
+      kept.observe(seen);
+      const now = new Map(kept.habits().map((h) => [h.habit, h]));
+      return [...new Set(seen.map((o) => o.habit))].map((id) => { const h = now.get(id)!; return `${id}: heard ${h.seen}, wrong ${h.wrongs}, right ${h.streak} in a row, next check ${h.due}`; }).join('\n');
+    },
+  };
+
+  const habits = {
+    spec: {
+      name: 'tutor_habits',
+      description: 'Your learner\'s habits as they stand: how often each was heard and wrong, how many right uses in a row since the last wrong one, and the day it is next due for a check. With `due: true`, only those due today, the most pressing first.',
+      parameters: { type: 'object', properties: { due: { type: 'boolean' }, most: { type: 'integer' } } },
+    },
+    scripted: true,
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const found = a.due === true ? kept.due(today(), typeof a.most === 'number' ? a.most : 5) : kept.habits();
+      if (found.length === 0) return a.due === true ? 'Nothing is due today.' : 'No habit is set down yet.';
+      return found.map((h) => `${h.habit} (${h.topic || 'no topic'}): ${h.title} — "${h.wrong}" → "${h.good}"; heard ${h.seen}, wrong ${h.wrongs}, right ${h.streak} in a row, last ${h.last}, due ${h.due}`).join('\n');
+    },
+  };
+
+  const brief = {
+    spec: {
+      name: 'tutor_briefing',
+      description: 'The briefing for a voice call with your learner: what the voice is told before it speaks. The habits due today are put in from what you set down; you give what only you know. Make it before the call is due, not when it starts.',
+      parameters: { type: 'object', required: ['name', 'level', 'minutes'], properties: {
+        name: { type: 'string', description: 'Your own name' }, level: { type: 'string' }, minutes: { type: 'integer' },
+        mode: { type: 'string', enum: ['free', 'drill'], description: 'free: talk with little correcting (the default). drill: only when the learner asked for practice or today\'s plan has it' },
+        native: { type: 'string', enum: ['explain', 'stuck', 'asked'], description: 'How much of the learner\'s own language: explain for a beginner, stuck (the default), asked' },
+        about: { type: 'array', items: { type: 'string' }, description: 'What you know of the learner that bears on a talk, the most telling first' },
+        returns: { type: 'array', items: { type: 'string' }, description: 'Earlier talks worth coming back to' },
+        topic: { type: 'string', description: 'The id of the topic of their last lesson' },
+      } },
+    },
+    scripted: true,
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const topic = typeof a.topic === 'string' ? course.topics.find((t) => t.id === a.topic) : undefined;
+      if (typeof a.topic === 'string' && topic === undefined) throw new Error(`${a.topic} is no topic of the course ${course.id}`);
+      const call: Call = {
+        name: text(a, 'name'), level: text(a, 'level'), minutes: Number(a.minutes) > 0 ? Math.trunc(Number(a.minutes)) : 10,
+        mode: a.mode === 'drill' ? 'drill' : 'free', native: a.native === 'explain' || a.native === 'asked' ? a.native : 'stuck',
+        about: lines(a, 'about'), returns: lines(a, 'returns'), ...(topic ? { topic: topic.title } : {}),
+        focus: kept.due(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
+      };
+      return briefing(template, call);
+    },
+  };
+
+  const topics = {
+    spec: {
+      name: 'tutor_topics',
+      description: `Your learner's place on the map of the course (${course.subject}). \`open\` lists the topics they may work on now, in order, with what each covers and its typical errors. \`stand\` sets down where they now stand with one: explained (a lesson was given), practice (the exercises go well), mastered. Mastered is not yours to give on exercises: it needs right use in free speech on ${MASTERY_DAYS} different days.`,
+      parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string', enum: ['open', 'stand'] }, topic: { type: 'string' }, stands: { type: 'string', enum: ['explained', 'practice', 'mastered'] }, why: { type: 'string', description: 'On what evidence' } } },
+    },
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const standing = kept.standing() as Record<string, Standing>;
+      if (a.action === 'open') {
+        const now = open(course, standing);
+        if (now.length === 0) return 'Every topic of the course is mastered.';
+        return now.map((t) => `${t.id} (${t.level}, ${standing[t.id] ?? 'new'}): ${t.title}. Covers: ${t.covers.join('; ')}. Mastered when: ${t.mastered}${t.pitfalls.length === 0 ? '' : ` Typical errors: ${t.pitfalls.map((p) => `${p.id} "${p.wrong}"`).join(', ')}.`}`).join('\n');
+      }
+      if (a.action !== 'stand') throw new Error('action is open or stand');
+      const id = text(a, 'topic');
+      if (!course.topics.some((t) => t.id === id)) throw new Error(`${id} is no topic of the course ${course.id}`);
+      const stands = text(a, 'stands');
+      if (stands !== 'explained' && stands !== 'practice' && stands !== 'mastered') throw new Error('stands is explained, practice or mastered');
+      if (stands === 'mastered') {
+        const days = kept.rightDays(id);
+        if (days < MASTERY_DAYS) return `Not yet: ${id} has right use in free speech on ${days} day${days === 1 ? '' : 's'} with none wrong, and mastery needs ${MASTERY_DAYS}. It stays as it is; listen for it in the calls.`;
+      }
+      kept.stands(id, stands, text(a, 'why'));
+      return `${id}: ${stands}.`;
+    },
+  };
+
+  const check = {
+    spec: {
+      name: 'tutor_check',
+      description: 'Check exercises you made before your learner sees them: whether each is sound as data (one answer in the key, a phrase that can be made of its words, a gap that is one gap). Give them as a list; what is wrong with each is said, and one with a fault is not to be shown.',
+      parameters: { type: 'object', required: ['exercises'], properties: { exercises: { type: 'array', items: { type: 'object' } } } },
+    },
+    scripted: true,
+    async run(args: unknown): Promise<string> {
+      const given = items(args as Args, 'exercises') as unknown as Exercise[];
+      if (given.length === 0) throw new Error('exercises is needed: at least one');
+      return given.map((e, i) => { const found = faultsOfExercise(e); return `${e.id ?? i + 1}: ${found.length === 0 ? 'sound' : found.join('; ')}`; }).join('\n');
+    },
+  };
+
+  return { tools: [observe, habits, brief, topics, check] };
+};

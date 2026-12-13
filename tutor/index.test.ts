@@ -1,0 +1,59 @@
+import { afterEach, expect, test } from 'bun:test';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import kit, { MASTERY_DAYS } from './index';
+
+const TENERAL = process.env.TENERAL_DIR ?? join(import.meta.dir, '..', '..', 'teneral');
+const { bench } = await import(join(TENERAL, 'test', 'body', 'kit-bench.ts'));
+const { library, ray } = await import(join(TENERAL, 'test', 'brain', 'rayforce.ts'));
+const real = test.skipIf(library === null);
+const benches: { dispose: () => void; dir: string }[] = [];
+afterEach(() => { for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); } });
+let n = 0;
+function tools() {
+  const b = bench(`tutork${++n}`, {}, { ray: ray() });
+  benches.push(b);
+  const made = kit({ dir: import.meta.dir, core: b.core });
+  return Object.fromEntries(made.tools.map((t) => [t.spec.name, (args: unknown) => t.run(args)]));
+}
+const seen = (habit: string, ok: boolean, place = 'call') => ({ habit, ok, place, said: ok ? 'We are in Spain.' : 'We in Spain.', meant: 'We are in Spain.' });
+
+real('a pitfall of the course is set down by its id alone; a habit of the tutor\'s own must be named once', async () => {
+  const t = tools();
+  expect(await t.tutor_observe!({ observations: [seen('drop-be', false), seen('drop-be', true)] })).toContain('drop-be: heard 2, wrong 1, right 1 in a row');
+  await expect(t.tutor_observe!({ observations: [seen('says-how-for-what', false)] })).rejects.toThrow('has no name yet');
+  await t.tutor_observe!({ observations: [seen('swallows-endings', false)], names: [{ habit: 'swallows-endings', topic: 'plurals', title: 'Final -s is not sounded', wrong: 'two book', good: 'two books' }] });
+  const all = await t.tutor_habits!({});
+  expect(all).toContain('drop-be (be-present): The verb be is left out');
+  expect(all).toContain('swallows-endings (plurals): Final -s is not sounded');
+  expect(await t.tutor_habits!({ due: true })).toBe('Nothing is due today.');
+});
+
+real('the briefing of a call is the course\'s, with what the tutor gave; a first one says there is nothing yet', async () => {
+  const t = tools();
+  const text = await t.tutor_briefing!({ name: 'Mika', level: 'A2', minutes: 5, about: ['Lives in Valencia.'], topic: 'past-simple' });
+  expect(text).toContain('You are Mika');
+  expect(text).toContain('Lives in Valencia.');
+  expect(text).toContain('What happened: the past simple');
+  expect(text).toContain('Do not turn the talk into an exercise');
+  await expect(t.tutor_briefing!({ name: 'Mika', level: 'A2', minutes: 5, topic: 'quantum' })).rejects.toThrow('is no topic of the course');
+});
+
+real('the map opens as the learner goes, and mastery is not given on exercises', async () => {
+  const t = tools();
+  expect((await t.tutor_topics!({ action: 'open' })).split('\n').map((l) => l.split(' ')[0])).toEqual(['be-present']);
+  expect(await t.tutor_topics!({ action: 'stand', topic: 'be-present', stands: 'practice', why: '9 of 10 exercises' })).toBe('be-present: practice.');
+  expect(await t.tutor_topics!({ action: 'open' })).toContain('present-simple (A1, new)');
+  await t.tutor_observe!({ observations: [seen('drop-be', true, 'exercise')] });
+  expect(await t.tutor_topics!({ action: 'stand', topic: 'be-present', stands: 'mastered', why: 'all exercises right' })).toContain(`mastery needs ${MASTERY_DAYS}`);
+  expect(await t.tutor_topics!({ action: 'open' })).toContain('be-present (A1, practice)');
+});
+
+real('exercises are checked as data before a learner sees them', async () => {
+  const t = tools();
+  const said = await t.tutor_check!({ exercises: [
+    { id: 'e1', tests: 'be-present', kind: 'order', prompt: 'p', words: ['we', 'are', 'here'], answers: ['we are here'] },
+    { id: 'e2', tests: 'be-present', kind: 'choose', prompt: 'p', options: ['are', 'are'], answer: 0 },
+  ] });
+  expect(said).toBe('e1: sound\ne2: two options are the same: are');
+});
