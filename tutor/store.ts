@@ -10,7 +10,7 @@ export interface Db {
 }
 
 /** The layout. Its number changes with any column: a new number is a new, empty database, filled again from the journal's notes of that number. */
-export const LAYOUT = { version: 1, tables: {
+export const LAYOUT = { version: 2, tables: {
   // One case: what was said and what was meant, where it was heard, and whether it was right. A right use is an observation too: it is the evidence of mastery.
   observations: { by: 'day', columns: { habit: 'sym', ok: 'bool', place: 'sym', said: 'str', meant: 'str', session: 'str' } },
   // What a habit is: named once when it is first seen, and again when the tutor words it better. A course's pitfall keeps the pitfall's id.
@@ -19,6 +19,8 @@ export const LAYOUT = { version: 1, tables: {
   answers: { by: 'day', columns: { exercise: 'str', tests: 'sym', kind: 'sym', verdict: 'sym', given: 'str' } },
   // Where the learner stands with a topic, each time it changed, and on what evidence.
   standing: { by: 'day', columns: { topic: 'sym', stands: 'sym', why: 'str' } },
+  // An exercise that was made and passed its checks, whole, for whoever shows it to the learner.
+  made: { by: 'day', columns: { id: 'str', tests: 'sym', kind: 'sym', body: 'str' } },
 } } as const;
 
 export interface Observation { habit: string; ok: boolean; place: 'call' | 'exercise' | 'chat'; said: string; meant: string; session?: string }
@@ -66,6 +68,13 @@ export function store(db: Db) {
     due: (today: string, most = 5): Due[] => habitsFrom(`(select {from: ${tallied} where: (<= due ${literal(today)}) asc: due desc: wrongs take: ${Math.max(1, Math.trunc(most))}})`),
     /** Sets down an answer to an exercise. */
     answered(a: { exercise: string; tests: string; kind: string; verdict: 'right' | 'wrong' | 'ask'; given: string }): void { db.insert('answers', [{ ...a }]); },
+    /** Keeps exercises that passed their checks. */
+    made(exercises: { id: string; tests: string; kind: string }[]): void { db.insert('made', exercises.map((e) => ({ id: e.id, tests: e.tests, kind: e.kind, body: JSON.stringify(e) }))); },
+    /** The exercises made for a topic or habit and not answered yet, the oldest first. */
+    waiting(tests: string): unknown[] {
+      const t = db.ask(`(select {from: {made} where: (and (== tests '${tests.replace(/[^a-z0-9-]/g, '')}) (not (in id (at (select {from: {answers} exercise: exercise}) 'exercise)))) body: body})`);
+      return list(t, 'body').map((body) => JSON.parse(String(body)) as unknown);
+    },
     /** Sets down where the learner now stands with a topic. */
     stands(topic: string, stands: 'explained' | 'practice' | 'mastered', why: string): void { db.insert('standing', [{ topic, stands, why }]); },
     /** Where the learner stands with every topic they have met. */

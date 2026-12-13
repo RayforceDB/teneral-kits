@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { briefing, type Call } from './briefing';
 import { faultsOfCourse, open, type Course, type Standing } from './course';
 import { faultsOfExercise, type Exercise } from './shapes';
+import { make } from './make';
 import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
 
 // The tutor's hands. What is known of the learner as a person is the agent's own memory; what
 // these keep is what can be counted: what was heard and whether it was right, where the learner
 // stands on the course's map, and what today's call is to listen for.
 
-interface Core { setting: (name: string) => string | undefined; db: (spec: unknown) => Db }
+interface Core { setting: (name: string) => string | undefined; db: (spec: unknown) => Db; model: (asked: { system: string; prompt: string }) => Promise<string> }
 type Args = Record<string, unknown>;
 
 /** Right uses in free speech on this many different days, with none wrong on them, before a topic may be called mastered. */
@@ -24,6 +25,8 @@ const items = (a: Args, name: string): Args[] => {
 };
 const lines = (a: Args, name: string): string[] => (Array.isArray(a[name]) ? (a[name] as unknown[]).map(String).filter((l) => l.trim() !== '') : []);
 const today = (): string => new Date().toISOString().slice(0, 10);
+/** A language's tag as it is said to a model. */
+const NATIVE: Record<string, string> = { ru: 'Russian', en: 'English', es: 'Spanish', de: 'German', fr: 'French' };
 
 export default (env: { dir: string; core: Core }) => {
   const courseDir = join(env.dir, 'courses', env.core.setting('course') ?? 'english-ru');
@@ -177,5 +180,34 @@ export default (env: { dir: string; core: Core }) => {
     },
   };
 
-  return { tools: [observe, habits, brief, topics, check] };
+  const exercises = {
+    spec: {
+      name: 'tutor_exercises',
+      description: 'Have a set of closed exercises made for your learner on one topic of the course or one of their habits, without spending your own context on it: one request makes them, each is checked as data, and a second request that never saw the keys solves them blind. Only an exercise solved to its own key is kept; the rest are dropped and you are told why. Give what the learner cares about in `about`, so that the sentences are of their life. Make them before they are needed, not while the learner waits. Free answers and translations are yours to set and to judge, not this tool\'s.',
+      parameters: { type: 'object', required: ['tests', 'level'], properties: {
+        tests: { type: 'string', description: 'A topic\'s id, or a habit\'s' }, level: { type: 'string' }, count: { type: 'integer', description: 'How many to ask for, 3 to 12; 8 unless said' },
+        about: { type: 'array', items: { type: 'string' } },
+      } },
+    },
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const id = text(a, 'tests');
+      const topic = course.topics.find((t) => t.id === id);
+      const habit = topic === undefined ? kept.habits().find((h) => h.habit === id) ?? pitfalls.get(id) : undefined;
+      if (topic === undefined && habit === undefined) throw new Error(`${id} is no topic of the course and no habit of this learner or pitfall of the course`);
+      const what = topic !== undefined
+        ? `${topic.title}. It covers: ${topic.covers.join('; ')}.${topic.pitfalls.length === 0 ? '' : ` Errors typical of this learner's language: ${topic.pitfalls.map((p) => `"${p.wrong}" for "${p.right}"`).join('; ')}.`}`
+        : `one habit of this learner: ${habit!.title}. They say "${habit!.wrong}" where "${habit!.good}" is right. Every exercise turns on exactly this.`;
+      const count = Math.min(12, Math.max(3, Number.isFinite(Number(a.count)) && Number(a.count) > 0 ? Math.trunc(Number(a.count)) : 8));
+      const made = await make(env.core.model, { tests: id, what, level: text(a, 'level'), teaches: course.subject, native: NATIVE[course.native] ?? course.native, count, about: lines(a, 'about') }, Date.now().toString(36));
+      if (made.kept.length > 0) kept.made(made.kept);
+      return [
+        `Asked for ${count}, kept ${made.kept.length}${made.kept.length === 0 ? '' : `: ${made.kept.map((e) => `${e.id} (${e.kind})`).join(', ')}`}.`,
+        ...made.dropped.map((d) => `Dropped ${d.id}: ${d.why}`),
+        ...(made.kept.length === 0 ? ['Nothing is kept: ask again, or set this one yourself.'] : [`${kept.waiting(id).length} now wait for the learner on ${id}.`]),
+      ].join('\n');
+    },
+  };
+
+  return { tools: [observe, habits, brief, topics, check, exercises] };
 };
