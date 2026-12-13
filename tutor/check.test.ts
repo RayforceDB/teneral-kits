@@ -45,3 +45,9 @@ test('an answer of the wrong shape is wrong, not a crash', () => {
   expect(check({ ...base, kind: 'choose', options: ['is', 'are'], answer: 1 }, 'are').verdict).toBe('wrong');
   expect(check({ ...base, kind: 'match', left: ['I', 'we'], right: ['am', 'are'] }, 'am').verdict).toBe('wrong');
 });
+
+test('an answer to a gap that is known to be wrong needs nobody\'s judgement', () => {
+  const fill: Exercise = { ...base, kind: 'fill', prompt: 'You ___ busy yesterday.', answers: ['were'], wrongs: ['was'] };
+  expect(check(fill, 'Was')).toEqual({ verdict: 'wrong', expected: 'were' });
+  expect(check(fill, 'have been').verdict).toBe('ask');
+});

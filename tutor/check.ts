@@ -30,7 +30,7 @@ export function check(e: Exercise, given: unknown): Verdict {
     }
     case 'fill': case 'mend': {
       const said = typeof given === 'string' ? typed(given) : '';
-      if (said === '') return { verdict: 'wrong', expected: e.answers[0]! };
+      if (said === '' || (e.kind === 'fill' && (e.wrongs ?? []).some((w) => typed(w) === said))) return { verdict: 'wrong', expected: e.answers[0]! };
       // Another answer may be as right as the key's: the tutor says, not the key.
       return e.answers.some((a) => typed(a) === said) ? { verdict: 'right' } : { verdict: 'ask', expected: e.answers[0]! };
     }
