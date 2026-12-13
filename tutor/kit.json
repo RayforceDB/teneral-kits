@@ -1,6 +1,6 @@
 {
   "name": "tutor",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "api": 2,
   "family": "learn",
   "description": "Teach one person a subject over months: a course's map of topics, the learner's habits with when each is due for a check, where they stand on the map, the briefing of a voice call, and the checking of exercises as data. First course: English for Russian speakers. Needs a body with a database for kits (core.db).",
@@ -15,5 +15,23 @@
     "learner"
   ],
   "entry": "index.ts",
-  "prompt": "PROMPT.md"
+  "prompt": "PROMPT.md",
+  "setup": {
+    "title": "Tutor",
+    "about": "The door through which the service that carries the learner's calls speaks to the tutor: it takes the briefing of a call and hands over a call that ended. Leave it out and the tutor works in chat alone.",
+    "steps": [
+      {
+        "ask": "door_port",
+        "label": "The port the door listens on, inside the agent's container",
+        "optional": true,
+        "pattern": "^[0-9]{2,5}$",
+        "mismatch": "A port is a number."
+      },
+      {
+        "secret": "door_key",
+        "label": "The key the service shows at the door",
+        "optional": true
+      }
+    ]
+  }
 }

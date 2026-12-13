@@ -10,7 +10,7 @@ export interface Db {
 }
 
 /** The layout. Its number changes with any column: a new number is a new, empty database, filled again from the journal's notes of that number. */
-export const LAYOUT = { version: 3, tables: {
+export const LAYOUT = { version: 4, tables: {
   // One case: what was said and what was meant, where it was heard, and whether it was right. A right use is an observation too: it is the evidence of mastery.
   observations: { by: 'day', columns: { habit: 'sym', ok: 'bool', place: 'sym', said: 'str', meant: 'str', session: 'str' } },
   // What a habit is: named once when it is first seen, and again when the tutor words it better. A course's pitfall keeps the pitfall's id.
@@ -23,6 +23,10 @@ export const LAYOUT = { version: 3, tables: {
   made: { by: 'day', columns: { id: 'str', tests: 'sym', kind: 'sym', body: 'str' } },
   // A lesson that was made and read through, whole.
   lessons: { by: 'day', columns: { id: 'str', topic: 'sym', title: 'str', body: 'str' } },
+  // The briefing of a call, each time one was prepared: the last is the one a call begins with.
+  briefings: { by: 'day', columns: { body: 'str' } },
+  // A call that ended, as it was handed over.
+  calls: { by: 'day', columns: { session: 'str', minutes: 'i64', body: 'str' } },
 } } as const;
 
 export interface Observation { habit: string; ok: boolean; place: 'call' | 'exercise' | 'chat'; said: string; meant: string; session?: string }
@@ -82,6 +86,21 @@ export function store(db: Db) {
       const t = db.ask(`(select {from: (left-join ['habit] (select {from: {observations} where: (not ok) habit: habit said: said meant: meant date: date}) ${NAMED}) where: (== topic '${topic.replace(/[^a-z0-9-]/g, '')}) said: said meant: meant})`);
       const all = list(t, 'said').map((said, i) => ({ said: String(said), meant: String(list(t, 'meant')[i]) }));
       return all.reverse().filter((s, i, a) => a.findIndex((o) => o.said === s.said) === i).slice(0, most);
+    },
+    /** Keeps the briefing prepared for the next call. */
+    briefed(body: string): void { db.insert('briefings', [{ body }]); },
+    /** The briefing last prepared, or null. */
+    briefing(): string | null {
+      const t = db.ask('(select {from: {briefings} body: body})');
+      const last = list(t, 'body').at(-1);
+      return last === undefined ? null : String(last);
+    },
+    /** Keeps a call that ended; false when this session was already kept. */
+    called(call: { session: string; minutes: number; turns: unknown[] }): boolean {
+      const held = db.ask(`(select {from: {calls} where: (== session "${call.session.replace(/[^A-Za-z0-9_-]/g, '')}") session: session})`);
+      if (held.rows > 0) return false;
+      db.insert('calls', [{ session: call.session, minutes: call.minutes, body: JSON.stringify(call.turns) }]);
+      return true;
     },
     /** Keeps a lesson that passed its checks. */
     taught(l: { id: string; topic: string; title: string }): void { db.insert('lessons', [{ id: l.id, topic: l.topic, title: l.title, body: JSON.stringify(l) }]); },
