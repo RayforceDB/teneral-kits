@@ -93,7 +93,7 @@ test('a turn of Codex: its program is run in the worker\'s copy with every permi
   expect(ended).toEqual({ outcome: 'returned', report: 'Read a.txt and created b.txt.', session: '01a22d23-4c77-7691-93bc-2a7f902fdde8' });
   expect(turn.spent).toEqual({ input: 35135, output: 90, cached: 24576, requests: 1 });
   const saw = s.saw();
-  expect(saw.argv).toEqual(['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', 'Create b.txt.']);
+  expect(saw.argv).toEqual(['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--', 'Create b.txt.']);
   expect(saw.cwd).toBe(s.work);
   expect(saw.home).toBe(s.home);
   expect([saw.key, saw.token]).toEqual([null, null]);
@@ -108,9 +108,9 @@ test('a turn of Codex: its program is run in the worker\'s copy with every permi
 test('the next turn goes on with the same session by its id, at the tier it is given, and is told only what was said since', async () => {
   const s = stage('ok');
   await s.driver.turn(s.spec());
-  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'Now say what b.txt holds.' });
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: '--- follow-up --- Now say what b.txt holds.' });
   await s.driver.turn({ ...s.spec('01a22d23-4c77-7691-93bc-2a7f902fdde8'), model: 'a-model', effort: 'low' });
-  expect(s.saw().argv).toEqual(['exec', 'resume', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-m', 'a-model', '-c', 'model_reasoning_effort="low"', '01a22d23-4c77-7691-93bc-2a7f902fdde8', 'Now say what b.txt holds.']);
+  expect(s.saw().argv).toEqual(['exec', 'resume', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-m', 'a-model', '-c', 'model_reasoning_effort="low"', '01a22d23-4c77-7691-93bc-2a7f902fdde8', '--', '--- follow-up --- Now say what b.txt holds.']);
 });
 
 test('a turn that failed says what Codex said, and a limit of the plan is told apart and holds the driver back', async () => {
@@ -157,4 +157,16 @@ test('Codex is ready only when its program is there and the owner signed it in; 
   expect(none.ready()).toEqual({ ok: false, why: 'Codex is not installed: its program comes with the kit `codex`. Take it (`kit` with `take`, name `codex`) and start the worker again' });
   const s = stage('ok');
   expect(await s.driver.turn({ ...s.spec(), work: null })).toMatchObject({ outcome: 'failed' });
+});
+
+test('a handoff header is prompt text on initial dispatch and retry without a session', async () => {
+  const s = stage('ok');
+  const text = '--- handoff ---\nContinue the draft.';
+  writeFileSync(s.journal, '');
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text });
+  await s.driver.turn(s.spec());
+  expect(s.saw().argv.slice(-2)).toEqual(['--', text]);
+  appendEvent(s.journal, 'g1', { type: 'stimulus', source: 'terminal', text: 'Continue.' });
+  await s.driver.turn(s.spec());
+  expect(s.saw().argv.slice(-2)).toEqual(['--', `${text}\n\nContinue.`]);
 });

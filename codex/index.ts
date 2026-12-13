@@ -89,7 +89,7 @@ export function codexWorker(core: Core, o: CodexOptions): void {
         ...(spec.model === undefined ? [] : ['-m', spec.model]),
         ...(spec.effort === undefined ? [] : ['-c', `model_reasoning_effort=${JSON.stringify(spec.effort)}`]),
         ...(spec.session === undefined ? [] : [spec.session]),
-        prompt,
+        '--', prompt,
       ];
       const write = hand.scribe(spec.journal);
       let session = spec.session;
