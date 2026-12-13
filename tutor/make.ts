@@ -32,7 +32,7 @@ const makerSystem = (w: Wanted): string => `You write exercises for one learner 
 
 ${SHAPES}
 
-Rules. Every exercise has exactly one right answer, or lists every right one. Use only words a learner of level ${w.level} knows. The prompt is written in ${w.native} where it gives an instruction or a meaning, and the material is in ${w.teaches}. Mix the kinds. Make the sentences about this learner's own life where you can, not about a textbook's.`;
+Rules. Every exercise has exactly one right answer, or lists every right one. Use only words a learner of level ${w.level} knows. The prompt is written in ${w.native} where it gives an instruction or a meaning, and the material is in ${w.teaches}. Mix the kinds. The right answers differ from one exercise to the next: where the point is a choice between forms, each form is the right answer in some of them, so that the set cannot be solved by repeating one word. Make the sentences about this learner's own life where you can, not about a textbook's.`;
 
 const solverSystem = (w: Wanted): string => `You are checking exercises for a learner of ${w.teaches}. Solve each as a careful native speaker would, without guessing what the author wanted. Answer with a JSON array of {"id": ..., "answer": ...} and nothing else. The answer is: for "choose" the text of the option you choose, copied exactly; for "fill" the word or words for the gap; for "order" the sentence made of the words that belong; for "mend" the sentence put right; for "match" the right side reordered to fit the left, as a list.`;
 
