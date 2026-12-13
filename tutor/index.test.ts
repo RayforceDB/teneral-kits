@@ -187,6 +187,9 @@ real('through the door a call begins with the briefing the tutor prepared, and a
     expect(last.told()[0]).toContain('A voice call with your learner has ended: 4 minutes, session live_1.');
     expect(last.told()[0]).toContain('You: How was your week?\nLearner: We was in Spain.');
     expect((await fetch(`${at}/call`, { method: 'POST', headers: auth, body: JSON.stringify({ session: 's', turns: [{ who: 'tutor', text: 'Hi' }] }) })).status).toBe(400);
+    // A question in the middle of a call is answered from the agent's own memory, or with nothing when that cannot be asked: never with an error the call would stall on.
+    const recalled = await (await fetch(`${at}/recall`, { method: 'POST', headers: auth, body: JSON.stringify({ said: 'the train to Valencia' }) })).json() as { found: string };
+    expect(typeof recalled.found).toBe('string');
   } finally { close(); }
 });
 

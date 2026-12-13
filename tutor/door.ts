@@ -5,15 +5,21 @@
 //
 //   GET  /briefing   the briefing the tutor last prepared for a call, as text; 404 when there is none
 //   POST /call       { session, minutes, turns: [{ who: 'learner' | 'tutor', text }] }: a call that ended
+//   POST /recall     { said }: what the tutor's own memory holds on what the learner just asked, with no model asked
 
 export interface DoorDeps {
   port: number;
   key: string;
   /** The briefing last prepared, or null. */
   briefing: () => string | null;
+  /** What the tutor's memory finds for these words, as text; '' when nothing. Asked in the middle of a call, so it asks no model. */
+  recall: (said: string) => Promise<string>;
   /** Takes a call that ended. Thrown from: the call was not taken, and the service gives it again. */
   ended: (call: { session: string; minutes: number; turns: { who: 'learner' | 'tutor'; text: string }[] }) => void;
 }
+
+/** The most that is handed to a call of what memory found, in characters: the voice takes 500 tokens at a time. */
+export const RECALL_CHARS = 1500;
 
 /** The most of a transcript that is told to the agent at once, in characters: a longer call is told by its end, which is what was last heard. */
 export const TRANSCRIPT_CHARS = 24_000;
@@ -49,6 +55,13 @@ export function openDoor(d: DoorDeps): () => void {
       if (req.method === 'GET' && url.pathname === '/briefing') {
         const text = d.briefing();
         return text === null ? json({ error: 'no briefing is prepared' }, 404) : new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      }
+      if (req.method === 'POST' && url.pathname === '/recall') {
+        let asked: { said?: unknown };
+        try { asked = await req.json() as typeof asked; } catch { return json({ error: 'the question is not JSON' }, 400); }
+        if (typeof asked.said !== 'string' || asked.said.trim() === '') return json({ found: '' });
+        try { return json({ found: (await d.recall(asked.said.slice(0, 500))).slice(0, RECALL_CHARS) }); }
+        catch (err) { return json({ found: '', error: err instanceof Error ? err.message : String(err) }); }
       }
       if (req.method === 'POST' && url.pathname === '/call') {
         let call: { session?: unknown; minutes?: unknown; turns?: unknown };

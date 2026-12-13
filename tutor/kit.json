@@ -1,6 +1,6 @@
 {
   "name": "tutor",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "api": 2,
   "family": "learn",
   "description": "Teach one person a subject over months: a course's map of topics, the learner's habits with when each is due for a check, where they stand on the map, the briefing of a voice call, and the checking of exercises as data. First course: English for Russian speakers. Needs a body with a database for kits (core.db).",
