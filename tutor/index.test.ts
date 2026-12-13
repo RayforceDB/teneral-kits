@@ -188,8 +188,10 @@ real('through the door a call begins with the briefing the tutor prepared, and a
     expect(last.told()[0]).toContain('You: How was your week?\nLearner: We was in Spain.');
     expect((await fetch(`${at}/call`, { method: 'POST', headers: auth, body: JSON.stringify({ session: 's', turns: [{ who: 'tutor', text: 'Hi' }] }) })).status).toBe(400);
     // A question in the middle of a call is answered from the agent's own memory, or with nothing when that cannot be asked: never with an error the call would stall on.
-    const recalled = await (await fetch(`${at}/recall`, { method: 'POST', headers: auth, body: JSON.stringify({ said: 'the train to Valencia' }) })).json() as { found: string };
-    expect(typeof recalled.found).toBe('string');
+    await t.tutor_observe!({ observations: [{ habit: 'was-were', ok: false, place: 'call', said: 'We was in Valencia two weeks', meant: 'We were in Valencia for two weeks' }] });
+    const ask = async (said: string) => ((await (await fetch(`${at}/recall`, { method: 'POST', headers: auth, body: JSON.stringify({ said }) })).json()) as { found: string }).found;
+    expect(await ask('what did I say about Valencia?')).toMatch(/^On \d{4}-\d\d-\d\d they said "We was in Valencia two weeks" \(meant: "We were in Valencia for two weeks"\)\.$/);
+    expect(await ask('and about my grandmother?')).toBe('');
   } finally { close(); }
 });
 
