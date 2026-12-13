@@ -62,6 +62,11 @@ test('the voice is told to make no listening sounds, not to open its turns with 
   expect(text).toContain('Delegation policy:\nBackend tools:');
 });
 
+test('the call stays in English when the learner asks for Russian', () => {
+  expect(template).toContain('do not move the conversation into Russian');
+  expect(template).toContain('Never give a reply that is in Russian only.');
+});
+
 test('the voice is given new subjects to offer and told what is spent, so a call does not go round the last one', () => {
   const text = briefing(template, call);
   expect(text).toContain('Subjects to offer today, new ones:\n- A trip they plan for the spring');
