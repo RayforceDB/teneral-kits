@@ -6,6 +6,18 @@
 //   GET  /briefing   the briefing the tutor last prepared for a call, as text; 404 when there is none
 //   POST /call       { session, minutes, turns: [{ who: 'learner' | 'tutor', text }] }: a call that ended
 //   POST /recall     { said }: what the learner said before that holds the words of what they just asked, with no model asked
+//
+// And for the application the learner sees, which shows what the tutor made and decides nothing:
+//
+//   GET  /course     what is taught and its levels
+//   GET  /placement  the test a new learner is placed by, with its key
+//   POST /meet       { name, level | answers, aims, minutes, days, talk }: a learner came; gives the level they begin at
+//   GET  /today      what the tutor set for the day: its words and the units, each whole
+//   POST /answer     { exercise, given }: one answer; gives the verdict at once, and wakes nobody
+//   POST /done       the session is over: the tutor is told once what was answered
+//   GET  /path       the map with where the learner stands, and the habits in work
+//   POST /say        { text }: the learner wrote in the chat
+//   GET  /chat       the chat
 
 export interface DoorDeps {
   port: number;
@@ -16,6 +28,10 @@ export interface DoorDeps {
   recall: (said: string) => Promise<string>;
   /** Takes a call that ended. Thrown from: the call was not taken, and the service gives it again. */
   ended: (call: { session: string; minutes: number; turns: { who: 'learner' | 'tutor'; text: string }[] }) => void;
+  /** What the application reads, by path: each gives what is sent as JSON. */
+  reads?: Record<string, () => unknown>;
+  /** What the application hands over, by path: each takes the body and gives what is sent back. Thrown from: the body was not right, and the reason is said back. */
+  takes?: Record<string, (body: Record<string, unknown>) => unknown>;
 }
 
 /** The most that is handed to a call of what memory found, in characters: the voice takes 500 tokens at a time. */
@@ -72,6 +88,16 @@ export function openDoor(d: DoorDeps): () => void {
         try { d.ended({ session: call.session, minutes: Math.max(0, Math.round(Number(call.minutes) || 0)), turns }); }
         catch (err) { return json({ error: err instanceof Error ? err.message : String(err) }, 503); }
         return json({ taken: true });
+      }
+      const reads = d.reads?.[url.pathname], takes = d.takes?.[url.pathname];
+      if (req.method === 'GET' && reads !== undefined) {
+        try { return json(reads()); } catch (err) { return json({ error: err instanceof Error ? err.message : String(err) }, 500); }
+      }
+      if (req.method === 'POST' && takes !== undefined) {
+        let body: unknown;
+        try { body = await req.json(); } catch { return json({ error: 'the body is not JSON' }, 400); }
+        if (typeof body !== 'object' || body === null || Array.isArray(body)) return json({ error: 'the body is an object' }, 400);
+        try { return json(takes(body as Record<string, unknown>)); } catch (err) { return json({ error: err instanceof Error ? err.message : String(err) }, 400); }
       }
       return json({ error: 'not found' }, 404);
     },

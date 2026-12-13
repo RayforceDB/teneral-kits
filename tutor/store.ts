@@ -10,7 +10,7 @@ export interface Db {
 }
 
 /** The layout. Its number changes with any column: a new number is a new, empty database, filled again from the journal's notes of that number. */
-export const LAYOUT = { version: 4, tables: {
+export const LAYOUT = { version: 5, tables: {
   // One case: what was said and what was meant, where it was heard, and whether it was right. A right use is an observation too: it is the evidence of mastery.
   observations: { by: 'day', columns: { habit: 'sym', ok: 'bool', place: 'sym', said: 'str', meant: 'str', session: 'str' } },
   // What a habit is: named once when it is first seen, and again when the tutor words it better. A course's pitfall keeps the pitfall's id.
@@ -27,6 +27,12 @@ export const LAYOUT = { version: 4, tables: {
   briefings: { by: 'day', columns: { body: 'str' } },
   // A call that ended, as it was handed over.
   calls: { by: 'day', columns: { session: 'str', minutes: 'i64', body: 'str' } },
+  // How the learner came: what they said of themselves when they met the tutor in the application, and the level they were placed at.
+  met: { by: 'day', columns: { body: 'str' } },
+  // What the tutor set for a day: its words to the learner and the units of the session. The last is what the application opens on.
+  days: { by: 'day', columns: { body: 'str' } },
+  // What was written in the application's chat, by the learner and by the tutor.
+  chat: { by: 'day', columns: { who: 'sym', body: 'str' } },
 } } as const;
 
 export interface Observation { habit: string; ok: boolean; place: 'call' | 'exercise' | 'chat'; said: string; meant: string; session?: string }
@@ -129,6 +135,40 @@ export function store(db: Db) {
       const t = db.ask(`(select {from: {made} where: (== id "${id.replace(/[^A-Za-z0-9_-]/g, '')}") body: body})`);
       const body = list(t, 'body').at(-1);
       return body === undefined ? null : JSON.parse(String(body)) as unknown;
+    },
+    /** The lesson of this id as it was made, or null. */
+    lesson(id: string): unknown {
+      const t = db.ask(`(select {from: {lessons} where: (== id "${id.replace(/[^A-Za-z0-9_-]/g, '')}") body: body})`);
+      const body = list(t, 'body').at(-1);
+      return body === undefined ? null : JSON.parse(String(body)) as unknown;
+    },
+    /** The answers given on a day, in the order they came. */
+    answersOn(day: string): { exercise: string; tests: string; verdict: string; given: string }[] {
+      const t = db.ask(`(select {from: {answers} where: (and (== date ${literal(day)}) (!= verdict 'withdrawn)) exercise: exercise tests: tests verdict: verdict given: given})`);
+      return list(t, 'exercise').map((exercise, i) => ({ exercise: String(exercise), tests: String(list(t, 'tests')[i]), verdict: String(list(t, 'verdict')[i]), given: String(list(t, 'given')[i]) }));
+    },
+    /** Keeps how the learner came. */
+    meet(body: unknown): void { db.insert('met', [{ body: JSON.stringify(body) }]); },
+    /** How the learner came, as last said, or null when nobody came yet. */
+    met(): unknown {
+      const t = db.ask('(select {from: {met} body: body})');
+      const last = list(t, 'body').at(-1);
+      return last === undefined ? null : JSON.parse(String(last)) as unknown;
+    },
+    /** Keeps what the tutor set for a day. */
+    plan(body: unknown): void { db.insert('days', [{ body: JSON.stringify(body) }]); },
+    /** What the tutor last set for a day, with the day it was set on, or null. */
+    planned(): { day: string; body: unknown } | null {
+      const t = db.ask('(select {from: {days} body: body date: date})');
+      const last = list(t, 'body').at(-1);
+      return last === undefined ? null : { day: dayOf(list(t, 'date').at(-1)), body: JSON.parse(String(last)) as unknown };
+    },
+    /** Keeps a line of the application's chat. */
+    wrote(who: 'learner' | 'tutor', body: string): void { db.insert('chat', [{ who, body }]); },
+    /** The chat, the oldest first, the last `most` lines of it; `n` is a line's place in the whole. */
+    chat(most = 200): { n: number; who: string; text: string; day: string }[] {
+      const t = db.ask('(select {from: {chat} who: who body: body date: date})');
+      return list(t, 'body').map((body, i) => ({ n: i + 1, who: String(list(t, 'who')[i]), text: String(body), day: dayOf(list(t, 'date')[i]) })).slice(-most);
     },
     /** Sets down where the learner now stands with a topic. */
     stands(topic: string, stands: 'explained' | 'practice' | 'mastered', why: string): void { db.insert('standing', [{ topic, stands, why }]); },
