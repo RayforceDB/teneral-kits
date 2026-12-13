@@ -5,13 +5,14 @@ import { faultsOfCourse, open, type Course, type Standing } from './course';
 import { faultsOfExercise, type Exercise } from './shapes';
 import { check as verdictOn } from './check';
 import { lesson as makeLesson, lessonText, make } from './make';
+import { callTold, openDoor } from './door';
 import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
 
 // The tutor's hands. What is known of the learner as a person is the agent's own memory; what
 // these keep is what can be counted: what was heard and whether it was right, where the learner
 // stands on the course's map, and what today's call is to listen for.
 
-interface Core { setting: (name: string) => string | undefined; db: (spec: unknown) => Db; model: (asked: { system: string; prompt: string }) => Promise<string> }
+interface Core { setting: (name: string) => string | undefined; line: () => { emit: (text: string) => void }; db: (spec: unknown) => Db; model: (asked: { system: string; prompt: string }) => Promise<string> }
 type Args = Record<string, unknown>;
 
 /** Right uses in free speech on this many different days, with none wrong on them, before a topic may be called mastered. */
@@ -122,7 +123,10 @@ export default (env: { dir: string; core: Core }) => {
         about: lines(a, 'about'), returns: lines(a, 'returns'), ...(topic ? { topic: topic.title } : {}),
         focus: kept.due(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
       };
-      return briefing(template, call);
+      const made = briefing(template, call);
+      // Kept for the call itself: whoever carries the call takes it through the door.
+      kept.briefed(made);
+      return made;
     },
   };
 
@@ -278,5 +282,14 @@ export default (env: { dir: string; core: Core }) => {
     },
   };
 
-  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer] };
+  // The door is open only where the owner set it up: a port and a key (`./one setup tutor`).
+  const port = Number(env.core.setting('door_port')), key = env.core.setting('door_key') ?? '';
+  const line = env.core.line();
+  const door = Number.isInteger(port) && port > 0 && key !== '' ? () => openDoor({
+    port, key, briefing: () => kept.briefing(),
+    // A call handed over twice is told once.
+    ended: (call) => { if (kept.called(call)) line.emit(callTold(call)); },
+  }) : null;
+
+  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer], sensors: door === null ? [] : [door] };
 };

@@ -10,10 +10,12 @@ const real = test.skipIf(library === null);
 const benches: { dispose: () => void; dir: string }[] = [];
 afterEach(() => { for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); } });
 let n = 0;
-function tools(model?: (system: string, prompt: string) => string) {
-  const b = bench(`tutork${++n}`, {}, { ray: ray(), ...(model ? { model } : {}) });
+let last: { told: () => string[]; sensors: (() => () => void)[] } = { told: () => [], sensors: [] };
+function tools(model?: (system: string, prompt: string) => string, settings?: Record<string, string>) {
+  const b = bench(`tutork${++n}`, {}, { ray: ray(), ...(model ? { model } : {}), ...(settings ? { settings } : {}) });
   benches.push(b);
   const made = kit({ dir: import.meta.dir, core: b.core });
+  last = { told: () => (b.events() as { type: string; source?: string; text?: string }[]).filter((e) => e.type === 'stimulus' && String(e.source).startsWith('agent:tutork')).map((e) => String(e.text)), sensors: (made.sensors ?? []) as (() => () => void)[] };
   return Object.fromEntries(made.tools.map((t) => [t.spec.name, (args: unknown) => t.run(args)]));
 }
 const seen = (habit: string, ok: boolean, place = 'call') => ({ habit, ok, place, said: ok ? 'We are in Spain.' : 'We in Spain.', meant: 'We are in Spain.' });
@@ -165,4 +167,30 @@ real('a lesson in which the second reading finds a mistake is not kept, and the 
   expect(await t.tutor_topics!({ action: 'open' })).not.toContain('explained');
   const broken = tools(() => JSON.stringify({ title: 't', blocks: [{ kind: 'example', text: 'We were late.', mark: 'was' }] }));
   expect(await broken.tutor_lesson!({ topic: 'past-simple', level: 'A2' })).toContain('not sound as data (block 1: the marked part "was" is not in the example)');
+});
+
+real('through the door a call begins with the briefing the tutor prepared, and a call that ended is told to the tutor once', async () => {
+  const port = 39000 + Math.floor(Math.random() * 900);
+  const t = tools(undefined, { door_port: String(port), door_key: 'k1' });
+  const close = last.sensors[0]!();
+  try {
+    const at = `http://127.0.0.1:${port}`, auth = { authorization: 'Bearer k1' };
+    expect((await fetch(`${at}/briefing`)).status).toBe(401);
+    expect((await fetch(`${at}/briefing`, { headers: auth })).status).toBe(404);
+    await t.tutor_briefing!({ name: 'Mika', level: 'A2', minutes: 5 });
+    expect(await (await fetch(`${at}/briefing`, { headers: auth })).text()).toContain('You are Mika');
+    const call = { session: 'live_1', minutes: 4, turns: [{ who: 'tutor', text: 'How was your week?' }, { who: 'learner', text: 'We was in Spain.' }] };
+    const post = () => fetch(`${at}/call`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify(call) });
+    expect(await (await post()).json()).toEqual({ taken: true });
+    expect(await (await post()).json()).toEqual({ taken: true });
+    expect(last.told()).toHaveLength(1);
+    expect(last.told()[0]).toContain('A voice call with your learner has ended: 4 minutes, session live_1.');
+    expect(last.told()[0]).toContain('You: How was your week?\nLearner: We was in Spain.');
+    expect((await fetch(`${at}/call`, { method: 'POST', headers: auth, body: JSON.stringify({ session: 's', turns: [{ who: 'tutor', text: 'Hi' }] }) })).status).toBe(400);
+  } finally { close(); }
+});
+
+real('where the owner set no door, there is none', () => {
+  tools();
+  expect(last.sensors).toEqual([]);
 });

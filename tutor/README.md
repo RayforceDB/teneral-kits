@@ -25,7 +25,11 @@ The round is a lesson on a topic, exercises on it, their answers, and a talk whe
 is heard there goes back into what is due. A lesson is written by one request and read through for
 mistakes by a second, and is not kept when one is found.
 
-Not built yet: the door for the service, and the review of a call.
+`door.ts` is the door for whatever carries the learner's calls: `GET /briefing` gives the briefing
+the tutor last prepared, `POST /call` hands over a call that ended, which is told to the tutor to
+review. It is open only where the owner set a port and a key (`./one setup tutor`).
+
+Not built yet: the rest of the door (lessons and exercises for an application to show).
 The kit needs a body whose core gives a kit a database and a request to the model (`core.db`,
 `core.model`: teneral #296, #297, #298).
 
