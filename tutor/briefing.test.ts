@@ -52,3 +52,10 @@ test('a briefing too long for the session loses what it can best do without, fro
   expect(text).toContain('"We in Spain." → "We are in Spain."');
   expect(() => briefing(template, call, 500)).toThrow('does not fit');
 });
+
+test('the voice is told to make no listening sounds, not to open its turns with fillers, and to answer from what it was given', () => {
+  const text = briefing(template, call);
+  expect(text).toContain('Backchannel policy: none.');
+  expect(text).toContain('Do not open a turn with "Okay", "Yeah", "Oh"');
+  expect(text).toContain('Never say that you do not remember what is written above.');
+});
