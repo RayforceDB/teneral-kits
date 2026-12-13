@@ -202,14 +202,18 @@ export default (env: { dir: string; core: Core }) => {
       const topic = course.topics.find((t) => t.id === id);
       const habit = topic === undefined ? kept.habits().find((h) => h.habit === id) ?? pitfalls.get(id) : undefined;
       if (topic === undefined && habit === undefined) throw new Error(`${id} is no topic of the course and no habit of this learner or pitfall of the course`);
+      if (kept.exercise(id) !== null) throw new Error(`${id} is an exercise, not what a set is made on`);
       const what = topic !== undefined
         ? `${topic.title}. It covers: ${topic.covers.join('; ')}.${topic.pitfalls.length === 0 ? '' : ` Errors typical of this learner's language: ${topic.pitfalls.map((p) => `"${p.wrong}" for "${p.right}"`).join('; ')}.`}`
         : `one habit of this learner: ${habit!.title}. They say "${habit!.wrong}" where "${habit!.good}" is right. Every exercise turns on exactly this.`;
       const count = Math.min(12, Math.max(3, Number.isFinite(Number(a.count)) && Number(a.count) > 0 ? Math.trunc(Number(a.count)) : 8));
       const made = await make(env.core.model, { tests: id, what, level: text(a, 'level'), teaches: course.subject, native: NATIVE[course.native] ?? course.native, count, about: lines(a, 'about') }, Date.now().toString(36));
+      // A new set takes the place of what still waited on the same thing: a learner is not handed an old set and a new one.
+      const before = made.kept.length === 0 ? [] : kept.waiting(id) as Exercise[];
+      for (const old of before) kept.answered({ exercise: old.id, tests: old.tests, kind: old.kind, verdict: 'withdrawn', given: '' });
       if (made.kept.length > 0) kept.made(made.kept);
       return [
-        `Asked for ${count}, kept ${made.kept.length}${made.kept.length === 0 ? '' : `: ${made.kept.map((e) => `${e.id} (${e.kind})`).join(', ')}`}.`,
+        `Asked for ${count}, kept ${made.kept.length}${made.kept.length === 0 ? '' : `: ${made.kept.map((e) => `${e.id} (${e.kind})`).join(', ')}`}.${before.length === 0 ? '' : ` The ${before.length} that still waited on ${id} from before are withdrawn.`}`,
         ...made.dropped.map((d) => `Dropped ${d.id}: ${d.why}`),
         ...(made.kept.length === 0 ? ['Nothing is kept: ask again, or set this one yourself.'] : [`${kept.waiting(id).length} now wait for the learner on ${id}. Give them as they are, without the keys, and hand each answer to tutor_answer by its id:`, ...made.kept.map(shown)]),
       ].join('\n');

@@ -107,6 +107,13 @@ real('a set of exercises is made, checked blind and kept for the learner; one so
   // And the answers come back by id: checked with no model, and set down.
   const checked = await t.tutor_answer!({ answers: [{ exercise: ids[0], given: 'is' }, { exercise: ids[1], given: 'The database is big' }, { exercise: 'nope', given: 'x' }] });
   expect(checked.split('\n')).toEqual([`${ids[0]}: wrong; the key: are`, `${ids[1]}: right`, 'nope: no exercise of this id was made']);
+  // One was answered wrong and one right; a new set on the same thing withdraws nothing that was answered, and would withdraw what still waited.
+  const again = await t.tutor_exercises!({ tests: 'be-present', level: 'A2', count: 3, about: ['Works with databases.'] });
+  expect(again).toContain('2 now wait for the learner on be-present.');
+  expect(again).not.toContain('are withdrawn');
+  const third = await t.tutor_exercises!({ tests: 'be-present', level: 'A2', count: 3, about: ['Works with databases.'] });
+  expect(third).toContain('The 2 that still waited on be-present from before are withdrawn.');
+  expect(third).toContain('2 now wait for the learner on be-present.');
   await expect(t.tutor_exercises!({ tests: 'alchemy', level: 'A2' })).rejects.toThrow('is no topic of the course');
 });
 

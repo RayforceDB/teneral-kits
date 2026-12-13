@@ -69,7 +69,7 @@ export function store(db: Db) {
     /** The habits due for a check on this day or before it, the most pressing first, `most` at most. */
     due: (today: string, most = 5): Due[] => habitsFrom(`(select {from: ${tallied} where: (<= due ${literal(today)}) asc: due desc: wrongs take: ${Math.max(1, Math.trunc(most))}})`),
     /** Sets down an answer to an exercise. */
-    answered(a: { exercise: string; tests: string; kind: string; verdict: 'right' | 'wrong' | 'ask'; given: string }): void { db.insert('answers', [{ ...a }]); },
+    answered(a: { exercise: string; tests: string; kind: string; verdict: 'right' | 'wrong' | 'ask' | 'withdrawn'; given: string }): void { db.insert('answers', [{ ...a }]); },
     /** Keeps exercises that passed their checks. */
     made(exercises: { id: string; tests: string; kind: string }[]): void { db.insert('made', exercises.map((e) => ({ id: e.id, tests: e.tests, kind: e.kind, body: JSON.stringify(e) }))); },
     /** The exercises made for a topic or habit and not answered yet, the oldest first. */
