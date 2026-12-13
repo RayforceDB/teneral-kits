@@ -12,6 +12,8 @@ export interface Call {
   mode: 'free' | 'drill';
   /** How much of the learner's own language: `explain` for a beginner, `stuck` when they cannot go on, `asked` only on their word. */
   native: 'explain' | 'stuck' | 'asked';
+  /** The learner's own language, by its name in English. Russian where none is given. */
+  own?: string;
   /** What is known of the learner that bears on a talk, a line each, the most telling first. */
   about: string[];
   /** The habits due for a check today, the most pressing first. */
@@ -25,9 +27,9 @@ export interface Call {
 }
 
 const NATIVE: Record<Call['native'], string> = {
-  explain: 'The learner is a beginner: give phrases in English, and explain in Russian what they would not understand otherwise. Explain in Russian briefly, then say the English again.',
-  stuck: 'Use Russian only when the learner is stuck and cannot go on, or for one sentence about an error that keeps coming back. Then return to English at once. When they say a word in Russian because they do not know it in English, give them the word and go on.',
-  asked: 'Use Russian only when the learner asks for it in so many words, and return to English at once.',
+  explain: 'The learner is a beginner: give phrases in English, and explain in {own} what they would not understand otherwise. Explain in {own} briefly, then say the English again.',
+  stuck: 'Use {own} only when the learner is stuck and cannot go on, or for one sentence about an error that keeps coming back. Then return to English at once. When they say a word in {own} because they do not know it in English, give them the word and go on.',
+  asked: 'Use {own} only when the learner asks for it in so many words, and return to English at once.',
 };
 
 const MODE: Record<Call['mode'], string> = {
@@ -58,7 +60,7 @@ function filled(template: string, c: Call): string {
     ...(c.spent.length === 0 ? [] : [`Already talked over in the last calls. Do not bring these up yourself and do not ask about them again; if the learner goes there, follow:\n${c.spent.map((r) => `- ${r}`).join('\n')}`]),
   ];
   const slots: Record<string, string> = {
-    name: c.name, level: c.level, minutes: String(c.minutes), about, native: NATIVE[c.native], mode: MODE[c.mode],
+    name: c.name, level: c.level, minutes: String(c.minutes), about, native: NATIVE[c.native].replaceAll('{own}', c.own ?? 'Russian'), own: c.own ?? 'Russian', mode: MODE[c.mode],
     today: today.length === 0 ? 'Nothing is set for today: talk, and listen for what they find hard.' : today.join('\n\n'),
   };
   return template.replace(/\{([a-z]+)\}/g, (whole, slot: string) => slots[slot] ?? whole).trim();

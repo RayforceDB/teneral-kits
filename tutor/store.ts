@@ -102,9 +102,11 @@ export function store(db: Db) {
       const t = db.ask(`(select {from: {made} where: (and (== tests '${tests.replace(/[^a-z0-9-]/g, '')}) (not (in id (at (select {from: {answers} exercise: exercise}) 'exercise)))) body: body})`);
       return list(t, 'body').map((body) => JSON.parse(String(body)) as unknown);
     },
-    /** What the learner really said wrong in a topic's habits, and what was meant: the latest first, `most` at most. */
-    saidWrong(topic: string, most = 6): { said: string; meant: string }[] {
-      const t = db.ask(`(select {from: (left-join ['habit] (select {from: {observations} where: (not ok) habit: habit said: said meant: meant date: date}) ${NAMED}) where: (== topic '${topic.replace(/[^a-z0-9-]/g, '')}) said: said meant: meant})`);
+    /** What the learner really said wrong in a topic's habits (or in one of them), and what was meant: the latest first, `most` at most. */
+    saidWrong(topic: string, most = 6, habit?: string): { said: string; meant: string }[] {
+      const clean = (s: string): string => s.replace(/[^a-z0-9-]/g, '');
+      const where = habit === undefined ? `(== topic '${clean(topic)})` : `(and (== topic '${clean(topic)}) (== habit '${clean(habit)}))`;
+      const t = db.ask(`(select {from: (left-join ['habit] (select {from: {observations} where: (not ok) habit: habit said: said meant: meant date: date}) ${NAMED}) where: ${where} said: said meant: meant})`);
       const all = list(t, 'said').map((said, i) => ({ said: String(said), meant: String(list(t, 'meant')[i]) }));
       return all.reverse().filter((s, i, a) => a.findIndex((o) => o.said === s.said) === i).slice(0, most);
     },

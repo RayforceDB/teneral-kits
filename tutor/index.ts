@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { briefing, type Call } from './briefing';
 import { faultsOfCourse, inOrder, open, type Course, type Standing } from './course';
@@ -34,17 +34,41 @@ function shown(e: Exercise): string {
   const key = e.kind === 'choose' ? e.options[e.answer] : e.kind === 'match' ? e.right.join(' / ') : 'answers' in e ? e.answers.join(' | ') : '';
   return `- ${e.id} (${e.kind}): ${seen}   key: ${key}`;
 }
+/** The pictures an application has for the subject of a talk. */
+export const SCENES = ['hello', 'home', 'family', 'work', 'study', 'city', 'travel', 'food', 'shopping', 'weekend', 'movies', 'music', 'sport', 'nature', 'plans', 'tech'] as const as readonly string[];
 /** A language's tag as it is said to a model. */
-const NATIVE: Record<string, string> = { ru: 'Russian', en: 'English', es: 'Spanish', de: 'German', fr: 'French' };
+const NATIVE: Record<string, string> = { uk: 'Ukrainian', ru: 'Russian', en: 'English', es: 'Spanish', de: 'German', fr: 'French' };
 
 export default (env: { dir: string; core: Core }) => {
-  const courseDir = join(env.dir, 'courses', env.core.setting('course') ?? 'english-ru');
-  const course = JSON.parse(readFileSync(join(courseDir, 'course.json'), 'utf8')) as Course;
-  const faults = faultsOfCourse(course);
-  if (faults.length > 0) throw new Error(`the course ${course.id} is not sound: ${faults.join('; ')}`);
-  const template = readFileSync(join(courseDir, 'briefing.md'), 'utf8');
-  const pitfalls = new Map(course.topics.flatMap((t) => t.pitfalls.map((p) => [p.id, { habit: p.id, topic: t.id, title: p.title, wrong: p.wrong, good: p.right }] as const)));
   const kept = store(env.core.db(LAYOUT));
+  // Every course the kit holds. Which one this learner follows is said when they are met (the pair of languages they
+  // chose); until then, and where nobody is met through an application, it is the one the owner set, or the first.
+  const courses = new Map<string, { course: Course; template: string }>();
+  for (const name of readdirSync(join(env.dir, 'courses')).sort()) {
+    const dir = join(env.dir, 'courses', name);
+    if (!existsSync(join(dir, 'course.json'))) continue;
+    const c = JSON.parse(readFileSync(join(dir, 'course.json'), 'utf8')) as Course;
+    const faults = faultsOfCourse(c);
+    if (faults.length > 0) throw new Error(`the course ${c.id} is not sound: ${faults.join('; ')}`);
+    courses.set(c.id, { course: c, template: readFileSync(join(dir, 'briefing.md'), 'utf8') });
+  }
+  let course!: Course, template!: string;
+  let pitfalls = new Map<string, Habit>();
+  const follow = (id: string): void => {
+    const c = courses.get(id);
+    if (c === undefined) throw new Error(`${id} is no course of this kit; it has: ${[...courses.keys()].join(', ')}`);
+    course = c.course; template = c.template;
+    pitfalls = new Map(c.course.topics.flatMap((t) => t.pitfalls.map((p) => [p.id, { habit: p.id, topic: t.id, title: p.title, wrong: p.wrong, good: p.right }] as const)));
+  };
+  follow(env.core.setting('course') ?? 'english-ru');
+  // The course a learner chose stands over the owner's setting. It is read when it is first needed, not while the kit loads.
+  let chosen = false;
+  const theirs = (): void => {
+    if (chosen) return;
+    chosen = true;
+    const met = kept.met() as { course?: string } | null;
+    if (typeof met?.course === 'string' && courses.has(met.course)) follow(met.course);
+  };
 
   /** Puts a learner on the map at a level: every topic before it is taken as in practice. Gives how many were. Only what is not yet as far: a place given later never takes back what the learner showed. */
   const placeAt = (level: string): number => {
@@ -156,7 +180,7 @@ export default (env: { dir: string; core: Core }) => {
       const call: Call = {
         name: text(a, 'name'), level: text(a, 'level'), minutes: Number(a.minutes) > 0 ? Math.trunc(Number(a.minutes)) : 10,
         mode: a.mode === 'drill' ? 'drill' : 'free', native: a.native === 'explain' || a.native === 'asked' ? a.native : 'stuck',
-        about, subjects: lines(a, 'subjects'), spent: lines(a, 'spent'), ...(topic ? { topic: topic.title } : {}),
+        about, subjects: lines(a, 'subjects'), spent: lines(a, 'spent'), ...(topic ? { topic: topic.title } : {}), own: NATIVE[course.native] ?? course.native,
         focus: kept.focus(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
       };
       const made = briefing(template, call);
@@ -259,30 +283,34 @@ export default (env: { dir: string; core: Core }) => {
   const teach = {
     spec: {
       name: 'tutor_lesson',
-      description: 'Have a short lesson made for your learner on one topic of the course: the grammar, in blocks (the rule, examples, right against wrong, a table of forms, their own typical errors). One request writes it, with the learner\'s own habits in that topic among the errors it warns of; it is checked as data; a second request reads every sentence and rule for mistakes. A lesson in which a mistake is found is not kept, and you are told what was found. A kept lesson is given to you as text to pass on, and the topic is set down as explained. A lesson comes before the exercises on its topic; the talk afterwards is where it is used.',
-      parameters: { type: 'object', required: ['topic', 'level'], properties: { topic: { type: 'string', description: 'A topic\'s id' }, level: { type: 'string' }, about: { type: 'array', items: { type: 'string' } } } },
+      description: 'Have a card made for your learner on ONE pattern: read in two minutes, in their own language, begun from a sentence they really said. It is not a chapter of grammar and never stands alone: it goes with a talk. Before a talk it is the warm-up, the one pattern today\'s subject will need; after a talk it is the review, the error that cost them most there. Give the `topic` and, where you can, the one `habit` it is about (theirs, or a pitfall of the course), and `talk`: what the talk is about, so that its examples are ones they could say there. One request writes it; it is checked as data; a second request reads every sentence and rule for mistakes. A card in which a mistake is found is not kept, and you are told what was found.',
+      parameters: { type: 'object', required: ['topic', 'level'], properties: { topic: { type: 'string', description: 'A topic\'s id' }, level: { type: 'string' }, habit: { type: 'string', description: 'The one habit or pitfall of that topic the card is about, by id' }, talk: { type: 'string', description: 'What the talk it goes with is about, in a few words' }, about: { type: 'array', items: { type: 'string' }, description: 'What this learner cares about, for the examples' } } },
     },
     async run(args: unknown): Promise<string> {
+      theirs();
       const a = args as Args;
       const id = text(a, 'topic');
       const topic = course.topics.find((t) => t.id === id);
       if (topic === undefined) throw new Error(`${id} is no topic of the course ${course.id}`);
       const level = text(a, 'level');
-      const own = kept.habits().filter((h) => h.topic === id && h.wrongs > 0).map((h) => ({ wrong: h.wrong, right: h.good, note: `this learner's own, heard wrong ${h.wrongs} time${h.wrongs === 1 ? '' : 's'}` }));
-      const theirs = new Set(own.map((p) => p.wrong));
+      const one = typeof a.habit === 'string' && a.habit.trim() !== '' ? a.habit.trim() : undefined;
+      if (one !== undefined && !topic.pitfalls.some((p) => p.id === one) && !kept.habits().some((h) => h.habit === one && h.topic === id)) throw new Error(`${one} is no pitfall of ${id} and no habit of this learner in it`);
+      const own = kept.habits().filter((h) => h.topic === id && h.wrongs > 0 && (one === undefined || h.habit === one)).map((h) => ({ wrong: h.wrong, right: h.good, note: `this learner's own, heard wrong ${h.wrongs} time${h.wrongs === 1 ? '' : 's'}` }));
+      const heard = new Set(own.map((p) => p.wrong));
       const native = NATIVE[course.native] ?? course.native;
       const made = await makeLesson(env.core.model, {
-        topic: id, title: topic.title, covers: topic.covers, level, teaches: course.subject, native, about: lines(a, 'about'), said: kept.saidWrong(id),
-        pitfalls: [...own, ...topic.pitfalls.filter((p) => !theirs.has(p.wrong)).map((p) => ({ wrong: p.wrong, right: p.right, ...(p.note ? { note: p.note } : {}) }))],
-        // A beginner is explained to in their own language; from the course's last level on, in the one they learn.
-        explainIn: course.levels.indexOf(level) >= course.levels.length - 1 && course.levels.length > 1 ? `simple ${course.subject}` : native,
+        topic: id, title: topic.title, covers: topic.covers, level, teaches: course.subject, native, about: lines(a, 'about'), said: kept.saidWrong(id, 6, one),
+        ...(typeof a.talk === 'string' && a.talk.trim() !== '' ? { talk: a.talk.trim().slice(0, 200) } : {}),
+        pitfalls: [...own, ...topic.pitfalls.filter((p) => !heard.has(p.wrong) && (one === undefined || p.id === one)).map((p) => ({ wrong: p.wrong, right: p.right, ...(p.note ? { note: p.note } : {}) }))],
+        // Explained in their own language at every level: a card read in two minutes is not where one practises reading.
+        explainIn: native,
       }, `${id}-${Date.now().toString(36)}`);
       if (made.faults.length > 0) return `Not kept: the lesson is not sound as data (${made.faults.join('; ')}). Ask again.`;
       if (made.found.length > 0) return `Not kept: a second reading found ${made.found.length === 1 ? 'a mistake' : `${made.found.length} mistakes`} in it.\n${made.found.map((f) => `- "${f.where}": ${f.why}`).join('\n')}\nAsk again, or explain it yourself with these in mind.`;
       kept.taught(made.lesson);
       const standing = kept.standing();
       if (standing[id] === undefined) kept.stands(id, 'explained', `lesson ${made.lesson.id}`);
-      return `Kept as ${made.lesson.id}, read through with nothing found; ${id} stands as ${standing[id] ?? 'explained'}. Where your learner has the application, it shows them the lesson once you put it in a day (tutor_today); otherwise give it in your own voice. Then exercises on it (tutor_exercises):\n\n${lessonText(made.lesson)}`;
+      return `Kept as ${made.lesson.id}, read through with nothing found; ${id} stands as ${standing[id] ?? 'explained'}. Where your learner has the application, it shows them the card once you put it in a day (tutor_today), before the talk or after it; otherwise give it in your own voice. Then a few exercises on the same pattern (tutor_exercises):\n\n${lessonText(made.lesson)}`;
     },
   };
 
@@ -300,15 +328,15 @@ export default (env: { dir: string; core: Core }) => {
   };
 
   // What the application opens on: the tutor's words for the day and the units of the session, in order.
-  type Unit = { kind: 'lesson'; lesson: string } | { kind: 'exercises'; on: string } | { kind: 'talk'; minutes: number };
+  type Unit = { kind: 'lesson'; lesson: string } | { kind: 'exercises'; on: string } | { kind: 'talk'; minutes: number; subject: string; scene: string };
   const titleOf = (id: string): string => course.topics.find((t) => t.id === id)?.title ?? kept.habits().find((h) => h.habit === id)?.title ?? pitfalls.get(id)?.title ?? id;
   const day = {
     spec: {
       name: 'tutor_today',
-      description: 'Set what your learner sees when they open the application: a few words from you on what is for today and why, and the units of the session in order. A unit is a lesson you made (`lesson`: its id), the exercises that wait on a topic or habit (`on`: its id), or a talk by voice (`minutes`). Make the lesson and the exercises first; set this when a session is done or a call reviewed, so that the next one lies ready before they come. What you set stands until you set it again.',
+      description: `Set what your learner sees when they open the application. The day is built round the talk by voice: it is the lesson, and the rest serves it. Before a talk, set: a card on the one pattern the talk will need (\`lesson\`), a few exercises on it (\`on\`), then the talk (\`minutes\`, its \`subject\` and a \`scene\`). The units before the talk are its warm-up, three minutes at most. After you reviewed a call, set the day again without a talk: a card on the error that cost them most in it, begun from their own sentence, and exercises made of what they said; a next talk is added when its briefing is ready. Make the card and the exercises first. What you set stands until you set it again. Scenes: ${SCENES.join(', ')}.`,
       parameters: { type: 'object', required: ['note', 'units'], properties: {
-        note: { type: 'string', description: 'Two or three sentences to the learner, in the language they will understand at their level: what is for today and why, from what you know of them. Not a list of the units' },
-        units: { type: 'array', items: { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['lesson', 'exercises', 'talk'] }, lesson: { type: 'string' }, on: { type: 'string' }, minutes: { type: 'integer' } } } },
+        note: { type: 'string', description: 'Two or three sentences to the learner in their own language, as you would say them: what you will talk about today and why, from what you know of them and what you heard last time. Not a list of the units, and no grammar terms' },
+        units: { type: 'array', items: { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['lesson', 'exercises', 'talk'] }, lesson: { type: 'string' }, on: { type: 'string' }, minutes: { type: 'integer' }, subject: { type: 'string', description: 'For a talk: what it is about, in the learner\'s own language, as an inviting line of a few words; the same subject its briefing offers first' }, scene: { type: 'string', enum: [...SCENES], description: 'For a talk: the picture nearest its subject' } } } },
       } },
     },
     async run(args: unknown): Promise<string> {
@@ -317,14 +345,20 @@ export default (env: { dir: string; core: Core }) => {
       if (note.length > 700) throw new Error('note is two or three sentences: at most 700 characters');
       const asked = items(a, 'units');
       if (asked.length === 0 || asked.length > 6) throw new Error('units holds one to six units');
+      if (asked.filter((u) => u.kind === 'talk').length > 1) throw new Error('a day has one talk');
       const units: Unit[] = asked.map((u) => {
         if (u.kind === 'lesson') { const id = text(u, 'lesson'); if (kept.lesson(id) === null) throw new Error(`no lesson of the id ${id} was made: make it with tutor_lesson first`); return { kind: 'lesson', lesson: id }; }
         if (u.kind === 'exercises') { const on = text(u, 'on'); if (kept.waiting(on).length === 0) throw new Error(`no exercises wait on ${on}: make them with tutor_exercises first`); return { kind: 'exercises', on }; }
-        if (u.kind === 'talk') { const minutes = Math.trunc(Number(u.minutes)); if (!(minutes >= 1 && minutes <= 60)) throw new Error('a talk has minutes, 1 to 60'); return { kind: 'talk', minutes }; }
+        if (u.kind === 'talk') {
+          const minutes = Math.trunc(Number(u.minutes)); if (!(minutes >= 1 && minutes <= 60)) throw new Error('a talk has minutes, 1 to 60');
+          const subject = text(u, 'subject'); if (subject.length > 90) throw new Error('the subject of a talk is a line of a few words: at most 90 characters');
+          if (!SCENES.includes(String(u.scene))) throw new Error(`a talk has a scene, one of: ${SCENES.join(', ')}`);
+          return { kind: 'talk', minutes, subject, scene: String(u.scene) };
+        }
         throw new Error('a unit is a lesson, exercises or a talk');
       });
       kept.plan({ note, units });
-      return `Set. They will see your words and: ${units.map((u) => (u.kind === 'lesson' ? `the lesson ${u.lesson}` : u.kind === 'exercises' ? `${kept.waiting(u.on).length} exercises on ${u.on}` : `a talk of ${u.minutes} minutes`)).join(', then ')}.${units.some((u) => u.kind === 'talk') && kept.briefing() === null ? ' No briefing is prepared for the talk yet: make it with tutor_briefing.' : ''}`;
+      return `Set. They will see your words and: ${units.map((u) => (u.kind === 'lesson' ? `the lesson ${u.lesson}` : u.kind === 'exercises' ? `${kept.waiting(u.on).length} exercises on ${u.on}` : `a talk of ${u.minutes} minutes on "${u.subject}"`)).join(', then ')}.${units.some((u) => u.kind === 'talk') && kept.briefing() === null ? ' No briefing is prepared for the talk yet: make it with tutor_briefing.' : ''}`;
     },
   };
 
@@ -343,10 +377,11 @@ export default (env: { dir: string; core: Core }) => {
   };
 
   // What the application asks for through the door. Nothing here asks a model.
-  const reads: Record<string, () => unknown> = {
-    '/course': () => ({ id: course.id, subject: course.subject, teaches: course.teaches, native: course.native, levels: course.levels }),
-    '/placement': () => ({ items: placementItems(course) }),
+  const reads: Record<string, (query: URLSearchParams) => unknown> = {
+    '/course': () => { theirs(); return { id: course.id, subject: course.subject, teaches: course.teaches, native: course.native, levels: course.levels, pairs: [...courses.values()].map(({ course: c }) => ({ id: c.id, subject: c.subject, teaches: c.teaches, native: c.native, levels: c.levels })) }; },
+    '/placement': (query) => { theirs(); const of = courses.get(query.get('course') ?? '')?.course ?? course; return { course: of.id, items: placementItems(of) }; },
     '/today': () => {
+      theirs();
       const met = kept.met() as { name?: string; level?: string } | null;
       if (met === null) return { met: false };
       const planned = kept.planned() as { day: string; body: { note: string; units: Unit[] } } | null;
@@ -357,6 +392,7 @@ export default (env: { dir: string; core: Core }) => {
       return { met: true, name: met.name ?? '', level: met.level ?? '', day: planned?.day ?? null, note: planned?.body.note ?? null, units, briefed: kept.briefing() !== null };
     },
     '/path': () => {
+      theirs();
       const standing = kept.standing();
       return {
         levels: course.levels,
@@ -370,6 +406,9 @@ export default (env: { dir: string; core: Core }) => {
     '/meet': (b) => {
       const was = kept.met() as { level?: string } | null;
       if (was !== null) return { level: was.level, already: true };
+      // The pair of languages they chose is the course they follow from here on.
+      if (typeof b.course === 'string') follow(b.course);
+      chosen = true;
       const name = text(b, 'name').slice(0, 80);
       const tested = typeof b.answers === 'object' && b.answers !== null ? placed(course, b.answers as Record<string, unknown>) : null;
       const level = tested?.level ?? text(b, 'level');
@@ -382,7 +421,7 @@ export default (env: { dir: string; core: Core }) => {
         for (const i of picked) kept.name(pitfalls.get(i.id)!);
         kept.observe(picked.map((i) => ({ habit: i.id, ok: false, place: 'exercise' as const, said: i.options[1 - i.answer]!, meant: i.options[i.answer]! })));
       }
-      kept.meet({ name, level, aims, minutes, days, talk, by: tested === null ? 'word' : 'test', ...(tested === null ? {} : { right: tested.right, of: tested.of }) });
+      kept.meet({ name, course: course.id, level, aims, minutes, days, talk, by: tested === null ? 'word' : 'test', ...(tested === null ? {} : { right: tested.right, of: tested.of }) });
       emit([
         `A new learner has come to you through the application. Name: ${name}. Their own language is ${NATIVE[course.native] ?? course.native}; they learn ${course.subject}.`,
         tested === null
@@ -392,7 +431,7 @@ export default (env: { dir: string; core: Core }) => {
         aims === '' ? 'They did not say what they want it for: ask when you talk.' : `What they want it for, in their words: ${aims}`,
         `They asked for sessions of about ${minutes} minutes, ${days} day${days === 1 ? '' : 's'} a week, ${talk ? 'with a talk by voice' : 'without talks by voice for now'}.`,
         '',
-        `Keep who they are in your own memory. Then make what they will see first, to that length: a lesson on the open topic that fits them best (tutor_lesson), exercises on it (tutor_exercises)${talk ? ', the briefing of a first call (tutor_briefing)' : ''}, and set the day (tutor_today). Greet them in a few words with tutor_tell: they are waiting on the first screen.`,
+        `Keep who they are in your own memory. Then make ready what they see first${talk ? ': a first talk to get acquainted. Choose its subject from what they said they want; make its briefing (tutor_briefing); a card on the one pattern that talk will need most at their level (tutor_lesson with talk) and three or four exercises on it (tutor_exercises) as its warm-up; and set the day (tutor_today): the card, the exercises, the talk with its subject and scene' : ': a card on the open pattern that fits them best (tutor_lesson), exercises on it (tutor_exercises), and set the day (tutor_today)'}. Greet them in a few words with tutor_tell, in their own language: they are waiting on the first screen.`,
       ].join('\n'));
       return { level, ...(tested === null ? {} : { right: tested.right, of: tested.of }) };
     },
@@ -434,8 +473,11 @@ export default (env: { dir: string; core: Core }) => {
     recall: async (said) => kept.heard(said.split(/[^\p{L}\p{N}]+/u)).map((h) => `On ${h.day} they said "${h.said}"${h.meant !== h.said ? ` (meant: "${h.meant}")` : ''}.`).join('\n'),
     // A call handed over twice is told once.
     ended: (call) => { if (kept.called(call)) line.emit(callTold(call)); },
-    reads, takes: takes((said) => line.emit(said)),
+    reads: Object.fromEntries(Object.entries(reads).map(([path, read]) => [path, (query: URLSearchParams) => { theirs(); return read(query); }])),
+    takes: Object.fromEntries(Object.entries(takes((said) => line.emit(said))).map(([path, take]) => [path, (body: Args) => { theirs(); return take(body); }])),
   }) : null;
 
-  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer, day, tell], sensors: door === null ? [] : [door] };
+  // Whatever is asked first, the course is the one the learner chose.
+  const tools = [observe, habits, brief, topics, check, teach, exercises, answer, day, tell].map((t) => ({ ...t, run: (args: unknown): Promise<string> => { theirs(); return t.run(args); } }));
+  return { tools, sensors: door === null ? [] : [door] };
 };

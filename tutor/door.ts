@@ -9,9 +9,9 @@
 //
 // And for the application the learner sees, which shows what the tutor made and decides nothing:
 //
-//   GET  /course     what is taught and its levels
-//   GET  /placement  the test a new learner is placed by, with its key
-//   POST /meet       { name, level | answers, aims, minutes, days, talk }: a learner came; gives the level they begin at
+//   GET  /course     what is taught and its levels, and the courses a new learner may choose from (`pairs`)
+//   GET  /placement  the test a new learner is placed by, with its key; `?course=` for one of the pairs
+//   POST /meet       { name, course, level | answers, aims, minutes, days, talk }: a learner came; gives the level they begin at
 //   GET  /today      what the tutor set for the day: its words and the units, each whole
 //   POST /answer     { exercise, given }: one answer; gives the verdict at once, and wakes nobody
 //   POST /done       the session is over: the tutor is told once what was answered
@@ -29,7 +29,7 @@ export interface DoorDeps {
   /** Takes a call that ended. Thrown from: the call was not taken, and the service gives it again. */
   ended: (call: { session: string; minutes: number; turns: { who: 'learner' | 'tutor'; text: string }[] }) => void;
   /** What the application reads, by path: each gives what is sent as JSON. */
-  reads?: Record<string, () => unknown>;
+  reads?: Record<string, (query: URLSearchParams) => unknown>;
   /** What the application hands over, by path: each takes the body and gives what is sent back. Thrown from: the body was not right, and the reason is said back. */
   takes?: Record<string, (body: Record<string, unknown>) => unknown>;
 }
@@ -91,7 +91,7 @@ export function openDoor(d: DoorDeps): () => void {
       }
       const reads = d.reads?.[url.pathname], takes = d.takes?.[url.pathname];
       if (req.method === 'GET' && reads !== undefined) {
-        try { return json(reads()); } catch (err) { return json({ error: err instanceof Error ? err.message : String(err) }, 500); }
+        try { return json(reads(url.searchParams)); } catch (err) { return json({ error: err instanceof Error ? err.message : String(err) }, 500); }
       }
       if (req.method === 'POST' && takes !== undefined) {
         let body: unknown;

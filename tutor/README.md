@@ -5,7 +5,7 @@ What an agent teaches one person with. The design is in teneral's
 
 Nothing in the engine is about a language. A course is a directory under `courses/`: its map of
 topics (`course.json`) and what the voice is told (`briefing.md`). The first is `english-ru`,
-English for Russian speakers, levels A1 to B1.
+English for Russian speakers, levels A1 to B1; `english-uk` is the same map for Ukrainian speakers. Which one a learner follows is the pair of languages they chose when they were met; the owner's setting `course` stands until then.
 
 | File | What it holds |
 |---|---|
