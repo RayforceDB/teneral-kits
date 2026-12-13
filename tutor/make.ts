@@ -34,7 +34,7 @@ ${SHAPES}
 
 Rules. Every exercise has exactly one right answer, or lists every right one. Use only words a learner of level ${w.level} knows. The prompt is written in ${w.native} where it gives an instruction or a meaning, and the material is in ${w.teaches}. Mix the kinds. Make the sentences about this learner's own life where you can, not about a textbook's.`;
 
-const solverSystem = (w: Wanted): string => `You are checking exercises for a learner of ${w.teaches}. Solve each as a careful native speaker would, without guessing what the author wanted. Answer with a JSON array of {"id": ..., "answer": ...} and nothing else. The answer is: for "choose" the index of the option; for "fill" the word or words for the gap; for "order" the sentence made of the words that belong; for "mend" the sentence put right; for "match" the right side reordered to fit the left, as a list.`;
+const solverSystem = (w: Wanted): string => `You are checking exercises for a learner of ${w.teaches}. Solve each as a careful native speaker would, without guessing what the author wanted. Answer with a JSON array of {"id": ..., "answer": ...} and nothing else. The answer is: for "choose" the text of the option you choose, copied exactly; for "fill" the word or words for the gap; for "order" the sentence made of the words that belong; for "mend" the sentence put right; for "match" the right side reordered to fit the left, as a list.`;
 
 /** The first JSON array in a reply, which a model may wrap in words or a fence. */
 function arrayIn(reply: string): unknown[] {
@@ -78,7 +78,9 @@ export async function make(ask: Ask, wanted: Wanted, stamp: string): Promise<Mad
   const kept: Exercise[] = [];
   for (const e of sound) {
     if (!solved.has(e.id)) { dropped.push({ id: e.id, why: 'the blind solver gave no answer for it' }); continue; }
-    const verdict = check(e, solved.get(e.id));
+    // A choice is answered by the option's own words: a number is read from 0 by one model and from 1 by the next.
+    const given = solved.get(e.id);
+    const verdict = check(e, e.kind === 'choose' ? e.options.findIndex((o) => o.trim().toLowerCase() === String(given).trim().toLowerCase()) : given);
     if (verdict.verdict === 'right') kept.push(e);
     else dropped.push({ id: e.id, why: `solved blind as ${JSON.stringify(solved.get(e.id))}, and the key says ${JSON.stringify(verdict.expected)}` });
   }

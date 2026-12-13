@@ -75,6 +75,12 @@ export function store(db: Db) {
       const t = db.ask(`(select {from: {made} where: (and (== tests '${tests.replace(/[^a-z0-9-]/g, '')}) (not (in id (at (select {from: {answers} exercise: exercise}) 'exercise)))) body: body})`);
       return list(t, 'body').map((body) => JSON.parse(String(body)) as unknown);
     },
+    /** The exercise of this id as it was made, or null. */
+    exercise(id: string): unknown {
+      const t = db.ask(`(select {from: {made} where: (== id "${id.replace(/[^A-Za-z0-9_-]/g, '')}") body: body})`);
+      const body = list(t, 'body').at(-1);
+      return body === undefined ? null : JSON.parse(String(body)) as unknown;
+    },
     /** Sets down where the learner now stands with a topic. */
     stands(topic: string, stands: 'explained' | 'practice' | 'mastered', why: string): void { db.insert('standing', [{ topic, stands, why }]); },
     /** Where the learner stands with every topic they have met. */
