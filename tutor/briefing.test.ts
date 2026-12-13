@@ -59,6 +59,7 @@ test('the voice is told to make no listening sounds, not to open its turns with 
   expect(text).toContain('Interruption policy: Stop speaking when the learner interrupts.');
   expect(text).toContain('avoid repeated acknowledgments');
   expect(text).toContain('Never say that you do not remember what is written above.');
+  expect(text).toContain('Delegation policy:\nBackend tools:');
 });
 
 test('the voice is given new subjects to offer and told what is spent, so a call does not go round the last one', () => {
