@@ -12,7 +12,7 @@ import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
 // these keep is what can be counted: what was heard and whether it was right, where the learner
 // stands on the course's map, and what today's call is to listen for.
 
-interface Core { setting: (name: string) => string | undefined; line: () => { emit: (text: string) => void }; call: (tool: string, args: unknown) => Promise<string>; db: (spec: unknown) => Db; model: (asked: { system: string; prompt: string }) => Promise<string> }
+interface Core { setting: (name: string) => string | undefined; line: () => { emit: (text: string) => void }; db: (spec: unknown) => Db; model: (asked: { system: string; prompt: string }) => Promise<string> }
 type Args = Record<string, unknown>;
 
 /** Right uses in free speech on this many different days, with none wrong on them, before a topic may be called mastered. */
@@ -287,8 +287,9 @@ export default (env: { dir: string; core: Core }) => {
   const line = env.core.line();
   const door = Number.isInteger(port) && port > 0 && key !== '' ? () => openDoor({
     port, key, briefing: () => kept.briefing(),
-    // The agent's own search of its past (`recall`), which asks no model: a call cannot wait for a turn.
-    recall: (said) => env.core.call('recall', { query: said }),
+    // From the kit's own tables, which ask no model and hold nothing but the learner's own words: a call cannot wait for a turn,
+    // and the agent's whole past is not a voice's to read out. What the talks were about is in the briefing, which the agent wrote.
+    recall: async (said) => kept.heard(said.split(/[^\p{L}\p{N}]+/u)).map((h) => `On ${h.day} they said "${h.said}"${h.meant !== h.said ? ` (meant: "${h.meant}")` : ''}.`).join('\n'),
     // A call handed over twice is told once.
     ended: (call) => { if (kept.called(call)) line.emit(callTold(call)); },
   }) : null;

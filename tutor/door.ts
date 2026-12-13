@@ -5,7 +5,7 @@
 //
 //   GET  /briefing   the briefing the tutor last prepared for a call, as text; 404 when there is none
 //   POST /call       { session, minutes, turns: [{ who: 'learner' | 'tutor', text }] }: a call that ended
-//   POST /recall     { said }: what the tutor's own memory holds on what the learner just asked, with no model asked
+//   POST /recall     { said }: what the learner said before that holds the words of what they just asked, with no model asked
 
 export interface DoorDeps {
   port: number;

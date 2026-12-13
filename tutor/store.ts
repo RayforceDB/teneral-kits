@@ -80,6 +80,13 @@ export function store(db: Db) {
       const fresh = habitsFrom(`(select {from: ${tallied} where: (and (== streak 0) (> wrongs 0)) desc: last desc: wrongs})`).filter((h) => !have.has(h.habit));
       return [...due, ...fresh].slice(0, most);
     },
+    /** What the learner said that holds any of these words, with what was meant and the day, the latest first, `most` at most. The words are taken as letters and digits only. */
+    heard(words: string[], most = 6): { said: string; meant: string; day: string }[] {
+      const clean = [...new Set(words.map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, '')).filter((w) => w.length >= 4))].slice(0, 8);
+      if (clean.length === 0) return [];
+      const t = db.ask(`(select {from: {observations} where: (or ${clean.map((w) => `(>= (str-find (lower said) "${w}") 0)`).join(' ')} false) said: said meant: meant date: date})`);
+      return list(t, 'said').map((said, i) => ({ said: String(said), meant: String(list(t, 'meant')[i]), day: dayOf(list(t, 'date')[i]) })).reverse().slice(0, most);
+    },
     /** Sets down an answer to an exercise. */
     answered(a: { exercise: string; tests: string; kind: string; verdict: 'right' | 'wrong' | 'ask' | 'withdrawn'; given: string }): void { db.insert('answers', [{ ...a }]); },
     /** Keeps exercises that passed their checks. */
