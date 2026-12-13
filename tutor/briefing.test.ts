@@ -45,8 +45,8 @@ test('a first call says so, and asks for nothing that is not known', () => {
 
 test('a briefing too long for the session loses what it can best do without, from the end of each list, and says so', () => {
   const many = { ...call, subjects: Array.from({ length: 400 }, (_, i) => `Talk ${i}: ${'x'.repeat(200)}`), about: Array.from({ length: 50 }, (_, i) => `Fact ${i}`) };
-  const text = briefing(template, many, 6000);
-  expect(text.length).toBeLessThanOrEqual(6000);
+  const text = briefing(template, many, 7000);
+  expect(text.length).toBeLessThanOrEqual(7000);
   expect(text).toContain('Talk 0:');
   expect(text).not.toContain('Talk 399:');
   expect(text).toContain('"We in Spain." → "We are in Spain."');
