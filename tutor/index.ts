@@ -102,7 +102,7 @@ export default (env: { dir: string; core: Core }) => {
   const brief = {
     spec: {
       name: 'tutor_briefing',
-      description: 'The briefing for a voice call with your learner: what the voice is told before it speaks. The habits due today are put in from what you set down; you give what only you know. Make it before the call is due, not when it starts.',
+      description: 'The briefing for a voice call with your learner: what the voice is told before it speaks. The habits due today, and after them what was last wrong and not yet got right, are put in from what you set down; you give what only you know. Make it before the call is due, not when it starts.',
       parameters: { type: 'object', required: ['name', 'level', 'minutes'], properties: {
         name: { type: 'string', description: 'Your own name' }, level: { type: 'string' }, minutes: { type: 'integer' },
         mode: { type: 'string', enum: ['free', 'drill'], description: 'free: talk with little correcting (the default). drill: only when the learner asked for practice or today\'s plan has it' },
@@ -121,7 +121,7 @@ export default (env: { dir: string; core: Core }) => {
         name: text(a, 'name'), level: text(a, 'level'), minutes: Number(a.minutes) > 0 ? Math.trunc(Number(a.minutes)) : 10,
         mode: a.mode === 'drill' ? 'drill' : 'free', native: a.native === 'explain' || a.native === 'asked' ? a.native : 'stuck',
         about: lines(a, 'about'), returns: lines(a, 'returns'), ...(topic ? { topic: topic.title } : {}),
-        focus: kept.due(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
+        focus: kept.focus(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
       };
       const made = briefing(template, call);
       // Kept for the call itself: whoever carries the call takes it through the door.
