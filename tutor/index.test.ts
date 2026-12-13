@@ -22,6 +22,9 @@ real('a pitfall of the course is set down by its id alone; a habit of the tutor\
   const t = tools();
   expect(await t.tutor_observe!({ observations: [seen('drop-be', false), seen('drop-be', true)] })).toContain('drop-be: heard 2, wrong 1, right 1 in a row');
   await expect(t.tutor_observe!({ observations: [seen('says-how-for-what', false)] })).rejects.toThrow('has no name yet');
+  // A sentence that is merely right is no observation, and a habit does not begin with one.
+  await expect(t.tutor_observe!({ observations: [seen('present-simple-statement', true)] })).rejects.toThrow('a right use is set down only for one of those');
+  await expect(t.tutor_observe!({ observations: [seen('odd', false)], names: [{ habit: 'odd', topic: 'astrology', title: 't', wrong: 'w', good: 'g' }] })).rejects.toThrow('is no topic of the course');
   await t.tutor_observe!({ observations: [seen('swallows-endings', false)], names: [{ habit: 'swallows-endings', topic: 'plurals', title: 'Final -s is not sounded', wrong: 'two book', good: 'two books' }] });
   const all = await t.tutor_habits!({});
   expect(all).toContain('drop-be (be-present): The verb be is left out');
@@ -69,4 +72,13 @@ real('a learner who already knows some of it is placed at their level: what lies
   expect(now).not.toContain('present-perfect');
   expect(await t.tutor_topics!({ action: 'place', level: 'A2' })).toContain('0 topics');
   await expect(t.tutor_topics!({ action: 'place', level: 'C2' })).rejects.toThrow('is no level of the course');
+});
+
+real('the course\'s pitfalls are found by a few words, over every level, before a habit is given an id of the tutor\'s own', async () => {
+  const t = tools();
+  const found = await t.tutor_topics!({ action: 'pitfalls', query: "didn't understood did" });
+  expect(found.split('\n')[0]).toContain('did-plus-past (past-simple, A2)');
+  expect(await t.tutor_topics!({ action: 'pitfalls', query: 'we was angry' })).toContain('was-were (past-simple, A2)');
+  expect(await t.tutor_topics!({ action: 'pitfalls', query: 'since two years' })).toContain('since-period (for-since, B1)');
+  expect(await t.tutor_topics!({ action: 'pitfalls', query: 'zzzz' })).toContain('No pitfall of the course');
 });
