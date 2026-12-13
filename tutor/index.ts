@@ -4,7 +4,7 @@ import { briefing, type Call } from './briefing';
 import { faultsOfCourse, open, type Course, type Standing } from './course';
 import { faultsOfExercise, type Exercise } from './shapes';
 import { check as verdictOn } from './check';
-import { make } from './make';
+import { lesson as makeLesson, lessonText, make } from './make';
 import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
 
 // The tutor's hands. What is known of the learner as a person is the agent's own memory; what
@@ -216,6 +216,36 @@ export default (env: { dir: string; core: Core }) => {
     },
   };
 
+  const teach = {
+    spec: {
+      name: 'tutor_lesson',
+      description: 'Have a short lesson made for your learner on one topic of the course: the grammar, in blocks (the rule, examples, right against wrong, a table of forms, their own typical errors). One request writes it, with the learner\'s own habits in that topic among the errors it warns of; it is checked as data; a second request reads every sentence and rule for mistakes. A lesson in which a mistake is found is not kept, and you are told what was found. A kept lesson is given to you as text to pass on, and the topic is set down as explained. A lesson comes before the exercises on its topic; the talk afterwards is where it is used.',
+      parameters: { type: 'object', required: ['topic', 'level'], properties: { topic: { type: 'string', description: 'A topic\'s id' }, level: { type: 'string' }, about: { type: 'array', items: { type: 'string' } } } },
+    },
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const id = text(a, 'topic');
+      const topic = course.topics.find((t) => t.id === id);
+      if (topic === undefined) throw new Error(`${id} is no topic of the course ${course.id}`);
+      const level = text(a, 'level');
+      const own = kept.habits().filter((h) => h.topic === id && h.wrongs > 0).map((h) => ({ wrong: h.wrong, right: h.good, note: `this learner's own, heard wrong ${h.wrongs} time${h.wrongs === 1 ? '' : 's'}` }));
+      const theirs = new Set(own.map((p) => p.wrong));
+      const native = NATIVE[course.native] ?? course.native;
+      const made = await makeLesson(env.core.model, {
+        topic: id, title: topic.title, covers: topic.covers, level, teaches: course.subject, native, about: lines(a, 'about'),
+        pitfalls: [...own, ...topic.pitfalls.filter((p) => !theirs.has(p.wrong)).map((p) => ({ wrong: p.wrong, right: p.right, ...(p.note ? { note: p.note } : {}) }))],
+        // A beginner is explained to in their own language; from the course's last level on, in the one they learn.
+        explainIn: course.levels.indexOf(level) >= course.levels.length - 1 && course.levels.length > 1 ? `simple ${course.subject}` : native,
+      }, `${id}-${Date.now().toString(36)}`);
+      if (made.faults.length > 0) return `Not kept: the lesson is not sound as data (${made.faults.join('; ')}). Ask again.`;
+      if (made.found.length > 0) return `Not kept: a second reading found ${made.found.length === 1 ? 'a mistake' : `${made.found.length} mistakes`} in it.\n${made.found.map((f) => `- "${f.where}": ${f.why}`).join('\n')}\nAsk again, or explain it yourself with these in mind.`;
+      kept.taught(made.lesson);
+      const standing = kept.standing();
+      if (standing[id] === undefined) kept.stands(id, 'explained', `lesson ${made.lesson.id}`);
+      return `Kept as ${made.lesson.id}, read through with nothing found; ${id} stands as ${standing[id] ?? 'explained'}. Give it to your learner in your own voice, then exercises on it (tutor_exercises):\n\n${lessonText(made.lesson)}`;
+    },
+  };
+
   const answer = {
     spec: {
       name: 'tutor_answer',
@@ -244,5 +274,5 @@ export default (env: { dir: string; core: Core }) => {
     },
   };
 
-  return { tools: [observe, habits, brief, topics, check, exercises, answer] };
+  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer] };
 };

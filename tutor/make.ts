@@ -4,7 +4,7 @@
 // answer, and a learner told "wrong" for a right answer learns to distrust the tutor.
 
 import { check } from './check';
-import { CLOSED, faultsOfExercise, type Exercise } from './shapes';
+import { CLOSED, faultsOfExercise, faultsOfLesson, type Block, type Exercise, type Lesson } from './shapes';
 
 export type Ask = (asked: { system: string; prompt: string }) => Promise<string>;
 export interface Wanted {
@@ -85,4 +85,77 @@ export async function make(ask: Ask, wanted: Wanted, stamp: string): Promise<Mad
     else dropped.push({ id: e.id, why: `solved blind as ${JSON.stringify(solved.get(e.id))}, and the key says ${JSON.stringify(verdict.expected)}` });
   }
   return { kept, dropped };
+}
+
+// A lesson is made the same way and believed as little: one request writes its blocks, they are
+// checked as data, and a second request that is told nothing of who wrote them reads every
+// sentence of the language taught and every rule for what is wrong. A lesson with anything
+// found wrong is not kept: a learner cannot tell a wrong rule from a right one.
+
+
+export interface LessonWanted {
+  topic: string;
+  title: string;
+  covers: string[];
+  /** The errors to warn of: the course's for this topic, and the learner's own habits in it first. */
+  pitfalls: { wrong: string; right: string; note?: string }[];
+  level: string;
+  teaches: string;
+  native: string;
+  /** Whether the explaining is done in the learner's own language (a beginner) or in the one taught, simply. */
+  explainIn: string;
+  about: string[];
+}
+
+const BLOCKS = `A block is one JSON object:
+- {"kind":"explain","text":"..."}: the rule in two or three plain sentences
+- {"kind":"example","text":"a sentence","mark":"the part of it that matters, copied exactly","gloss":"what it means, in the learner's language"}
+- {"kind":"contrast","right":"...","wrong":"...","why":"one sentence"}
+- {"kind":"forms","head":["",""],"rows":[["",""]]}: a small table of forms, every row as wide as the head
+- {"kind":"pitfall","title":"...","text":"..."}: an error typical of this learner
+- {"kind":"dialogue","lines":[{"who":"A","text":"..."},{"who":"B","text":"..."}]}
+- {"kind":"hint","text":"..."}: one thing to remember`;
+
+const lessonSystem = (w: LessonWanted): string => `You write one short lesson for one learner of ${w.teaches} whose own language is ${w.native}, at level ${w.level}. Answer with one JSON object {"title": "...", "blocks": [...]} and nothing else.
+
+${BLOCKS}
+
+Rules. Six to nine blocks: begin with an explanation, show examples before more rules, use a table only where forms are learned as a set, give one contrast for each error named below, end with a hint. Explanations, glosses and titles are in ${w.explainIn}; every example is in ${w.teaches}. Say only what is true of ${w.teaches} as educated speakers use it; no rule that has exceptions you do not mention. Use only words a learner of level ${w.level} knows. Take the examples from this learner's own life where you can.`;
+
+const reviewerSystem = (teaches: string): string => `You check a language lesson for mistakes before a learner reads it. Read every sentence of ${teaches} in it and every rule it states. Answer with a JSON array of the mistakes you are sure of, each {"where": "the words at fault, copied", "why": "one sentence"}: a sentence that is not correct ${teaches}, a "wrong" form that is in fact acceptable, a rule that is false or has an exception it hides, a marked part that does not show what the text says. Answer [] if there are none. Do not report style, and do not report what you only would have written differently.`;
+
+function objectIn(reply: string): Record<string, unknown> {
+  const from = reply.indexOf('{'), to = reply.lastIndexOf('}');
+  if (from < 0 || to <= from) throw new Error('the model gave no lesson');
+  return JSON.parse(reply.slice(from, to + 1)) as Record<string, unknown>;
+}
+
+/** A lesson on `wanted`, sound as data and read through by a second request; `found` is what that reading faults, and a lesson with anything found is not to be kept. */
+export async function lesson(ask: Ask, wanted: LessonWanted, id: string): Promise<{ lesson: Lesson; faults: string[]; found: { where: string; why: string }[] }> {
+  const about = wanted.about.length === 0 ? '' : `\nWhat this learner cares about:\n${wanted.about.map((a) => `- ${a}`).join('\n')}`;
+  const errors = wanted.pitfalls.length === 0 ? '' : `\nErrors to warn of:\n${wanted.pitfalls.map((p) => `- "${p.wrong}" for "${p.right}"${p.note ? ` (${p.note})` : ''}`).join('\n')}`;
+  const given = objectIn(await ask({ system: lessonSystem(wanted), prompt: `The lesson is on: ${wanted.title}. It covers: ${wanted.covers.join('; ')}.${errors}${about}` }));
+  const made: Lesson = { id, topic: wanted.topic, title: typeof given.title === 'string' ? given.title : wanted.title, blocks: Array.isArray(given.blocks) ? given.blocks as Block[] : [] };
+  const faults = faultsOfLesson(made);
+  if (faults.length > 0) return { lesson: made, faults, found: [] };
+  const found = arrayIn(await ask({ system: reviewerSystem(wanted.teaches), prompt: JSON.stringify({ title: made.title, blocks: made.blocks }) }))
+    .flatMap((f) => (typeof f === 'object' && f !== null && typeof (f as { where?: unknown }).where === 'string' ? [{ where: String((f as { where: string }).where), why: String((f as { why?: unknown }).why ?? '') }] : []));
+  return { lesson: made, faults, found };
+}
+
+/** A lesson as plain text, for a tutor that gives it in a chat. An application draws the blocks itself. */
+export function lessonText(l: Lesson): string {
+  const block = (b: Block): string => {
+    switch (b.kind) {
+      case 'explain': return b.text;
+      case 'example': return `• ${b.mark ? b.text.replace(b.mark, `**${b.mark}**`) : b.text}${b.gloss ? ` — ${b.gloss}` : ''}`;
+      case 'contrast': return `✗ ${b.wrong}\n✓ ${b.right}${b.why ? `\n  ${b.why}` : ''}`;
+      case 'forms': return [b.head.join(' | '), ...b.rows.map((r) => r.join(' | '))].join('\n');
+      case 'pitfall': return `! ${b.title}: ${b.text}`;
+      case 'dialogue': return b.lines.map((line) => `${line.who}: ${line.text}`).join('\n');
+      case 'hint': return `→ ${b.text}`;
+      case 'picture': return '';
+    }
+  };
+  return [`# ${l.title}`, ...l.blocks.map(block).filter((t) => t !== '')].join('\n\n');
 }
