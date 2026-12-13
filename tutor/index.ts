@@ -114,8 +114,8 @@ export default (env: { dir: string; core: Core }) => {
   const topics = {
     spec: {
       name: 'tutor_topics',
-      description: `Your learner's place on the map of the course (${course.subject}). \`open\` lists the topics they may work on now, in order, with what each covers and its typical errors. \`stand\` sets down where they now stand with one: explained (a lesson was given), practice (the exercises go well), mastered. Mastered is not yours to give on exercises: it needs right use in free speech on ${MASTERY_DAYS} different days.`,
-      parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string', enum: ['open', 'stand'] }, topic: { type: 'string' }, stands: { type: 'string', enum: ['explained', 'practice', 'mastered'] }, why: { type: 'string', description: 'On what evidence' } } },
+      description: `Your learner's place on the map of the course (${course.subject}). \`open\` lists the topics they may work on now, in order, with what each covers and its typical errors. \`place\` puts a learner who already knows some of it on the map: give their \`level\` (\${course.levels.join(', ')}), and every topic of the levels before it is taken as in practice, not as mastered, so that what they do not really have still shows in free speech. Place a learner once, when you meet them or when the map proves wrong for them. \`stand\` sets down where they now stand with one: explained (a lesson was given), practice (the exercises go well), mastered. Mastered is not yours to give on exercises: it needs right use in free speech on ${MASTERY_DAYS} different days.`,
+      parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string', enum: ['open', 'place', 'stand'] }, level: { type: 'string', description: 'For place: the level the learner is at' }, topic: { type: 'string' }, stands: { type: 'string', enum: ['explained', 'practice', 'mastered'] }, why: { type: 'string', description: 'On what evidence' } } },
     },
     async run(args: unknown): Promise<string> {
       const a = args as Args;
@@ -125,7 +125,17 @@ export default (env: { dir: string; core: Core }) => {
         if (now.length === 0) return 'Every topic of the course is mastered.';
         return now.map((t) => `${t.id} (${t.level}, ${standing[t.id] ?? 'new'}): ${t.title}. Covers: ${t.covers.join('; ')}. Mastered when: ${t.mastered}${t.pitfalls.length === 0 ? '' : ` Typical errors: ${t.pitfalls.map((p) => `${p.id} "${p.wrong}"`).join(', ')}.`}`).join('\n');
       }
-      if (a.action !== 'stand') throw new Error('action is open or stand');
+      if (a.action === 'place') {
+        const level = text(a, 'level');
+        const at = course.levels.indexOf(level);
+        if (at < 0) throw new Error(`${level} is no level of the course ${course.id}; it has: ${course.levels.join(', ')}`);
+        // Only what is not yet as far: a place given later never takes back what the learner showed.
+        const below = course.topics.filter((t) => course.levels.indexOf(t.level) < at && (standing[t.id] === undefined || standing[t.id] === 'explained'));
+        for (const t of below) kept.stands(t.id, 'practice', `placed at ${level}`);
+        const now = open(course, kept.standing() as Record<string, Standing>);
+        return `Placed at ${level}: ${below.length} topic${below.length === 1 ? '' : 's'} of the levels before it taken as in practice, none as mastered. Open now: ${now.map((t) => t.id).join(', ')}.`;
+      }
+      if (a.action !== 'stand') throw new Error('action is open, place or stand');
       const id = text(a, 'topic');
       if (!course.topics.some((t) => t.id === id)) throw new Error(`${id} is no topic of the course ${course.id}`);
       const stands = text(a, 'stands');
