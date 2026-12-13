@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { briefing, type Call } from './briefing';
-import { faultsOfCourse, open, type Course, type Standing } from './course';
-import { faultsOfExercise, type Exercise } from './shapes';
+import { faultsOfCourse, inOrder, open, type Course, type Standing } from './course';
+import { items as placementItems, placed } from './placement';
+import { faultsOfExercise, type Exercise, type Lesson } from './shapes';
 import { check as verdictOn } from './check';
 import { lesson as makeLesson, lessonText, make } from './make';
 import { callTold, openDoor } from './door';
@@ -44,6 +45,38 @@ export default (env: { dir: string; core: Core }) => {
   const template = readFileSync(join(courseDir, 'briefing.md'), 'utf8');
   const pitfalls = new Map(course.topics.flatMap((t) => t.pitfalls.map((p) => [p.id, { habit: p.id, topic: t.id, title: p.title, wrong: p.wrong, good: p.right }] as const)));
   const kept = store(env.core.db(LAYOUT));
+
+  /** Puts a learner on the map at a level: every topic before it is taken as in practice. Gives how many were. Only what is not yet as far: a place given later never takes back what the learner showed. */
+  const placeAt = (level: string): number => {
+    const at = course.levels.indexOf(level);
+    if (at < 0) throw new Error(`${level} is no level of the course ${course.id}; it has: ${course.levels.join(', ')}`);
+    const standing = kept.standing() as Record<string, Standing>;
+    const below = course.topics.filter((t) => course.levels.indexOf(t.level) < at && (standing[t.id] === undefined || standing[t.id] === 'explained'));
+    for (const t of below) kept.stands(t.id, 'practice', `placed at ${level}`);
+    return below.length;
+  };
+
+  interface Taken { exercise: string; verdict: 'right' | 'wrong' | 'ask' | 'unknown'; expected?: string; after?: string }
+  /** Takes answers to exercises that were made: each is checked against its key and set down, and what it shows of a habit is set down with it. */
+  const take = (given: Args[]): Taken[] => {
+    const habitsNow = new Set([...kept.habits().map((h) => h.habit), ...pitfalls.keys()]);
+    const out: Taken[] = [], seen: Observation[] = [];
+    for (const g of given) {
+      const e = kept.exercise(String(g.exercise)) as Exercise | null;
+      if (e === null) { out.push({ exercise: String(g.exercise), verdict: 'unknown' }); continue; }
+      const said = e.kind === 'choose' && typeof g.given === 'string' ? e.options.findIndex((o) => o.trim().toLowerCase() === String(g.given).trim().toLowerCase()) : g.given;
+      const v = verdictOn(e, said);
+      const as = typeof g.given === 'string' ? g.given : e.kind === 'choose' && typeof g.given === 'number' ? e.options[g.given] ?? '' : JSON.stringify(g.given);
+      kept.answered({ exercise: e.id, tests: e.tests, kind: e.kind, verdict: v.verdict, given: as });
+      if (v.verdict !== 'ask' && habitsNow.has(e.tests)) seen.push({ habit: e.tests, ok: v.verdict === 'right', place: 'exercise', said: as, meant: v.expected ?? as });
+      out.push({ exercise: e.id, verdict: v.verdict, ...(v.expected !== undefined ? { expected: v.expected } : {}), ...(e.after ? { after: e.after } : {}) });
+    }
+    if (seen.length > 0) {
+      for (const id of new Set(seen.map((o) => o.habit))) { const p = pitfalls.get(id); if (p !== undefined && !kept.habits().some((h) => h.habit === id && h.title !== '')) kept.name(p); }
+      kept.observe(seen);
+    }
+    return out;
+  };
 
   const observe = {
     spec: {
@@ -158,13 +191,9 @@ export default (env: { dir: string; core: Core }) => {
       }
       if (a.action === 'place') {
         const level = text(a, 'level');
-        const at = course.levels.indexOf(level);
-        if (at < 0) throw new Error(`${level} is no level of the course ${course.id}; it has: ${course.levels.join(', ')}`);
-        // Only what is not yet as far: a place given later never takes back what the learner showed.
-        const below = course.topics.filter((t) => course.levels.indexOf(t.level) < at && (standing[t.id] === undefined || standing[t.id] === 'explained'));
-        for (const t of below) kept.stands(t.id, 'practice', `placed at ${level}`);
+        const below = placeAt(level);
         const now = open(course, kept.standing() as Record<string, Standing>);
-        return `Placed at ${level}: ${below.length} topic${below.length === 1 ? '' : 's'} of the levels before it taken as in practice, none as mastered. Open now: ${now.map((t) => t.id).join(', ')}.`;
+        return `Placed at ${level}: ${below} topic${below === 1 ? '' : 's'} of the levels before it taken as in practice, none as mastered. Open now: ${now.map((t) => t.id).join(', ')}.`;
       }
       if (a.action !== 'stand') throw new Error('action is open, place, pitfalls or stand');
       const id = text(a, 'topic');
@@ -253,7 +282,7 @@ export default (env: { dir: string; core: Core }) => {
       kept.taught(made.lesson);
       const standing = kept.standing();
       if (standing[id] === undefined) kept.stands(id, 'explained', `lesson ${made.lesson.id}`);
-      return `Kept as ${made.lesson.id}, read through with nothing found; ${id} stands as ${standing[id] ?? 'explained'}. Give it to your learner in your own voice, then exercises on it (tutor_exercises):\n\n${lessonText(made.lesson)}`;
+      return `Kept as ${made.lesson.id}, read through with nothing found; ${id} stands as ${standing[id] ?? 'explained'}. Where your learner has the application, it shows them the lesson once you put it in a day (tutor_today); otherwise give it in your own voice. Then exercises on it (tutor_exercises):\n\n${lessonText(made.lesson)}`;
     },
   };
 
@@ -266,24 +295,134 @@ export default (env: { dir: string; core: Core }) => {
     async run(args: unknown): Promise<string> {
       const given = items(args as Args, 'answers');
       if (given.length === 0) throw new Error('answers is needed: at least one');
-      const habitsNow = new Set([...kept.habits().map((h) => h.habit), ...pitfalls.keys()]);
-      const out: string[] = [], seen: Observation[] = [];
-      for (const g of given) {
-        const e = kept.exercise(String(g.exercise)) as Exercise | null;
-        if (e === null) { out.push(`${String(g.exercise)}: no exercise of this id was made`); continue; }
-        const said = e.kind === 'choose' && typeof g.given === 'string' ? e.options.findIndex((o) => o.trim().toLowerCase() === String(g.given).trim().toLowerCase()) : g.given;
-        const v = verdictOn(e, said);
-        kept.answered({ exercise: e.id, tests: e.tests, kind: e.kind, verdict: v.verdict, given: typeof g.given === 'string' ? g.given : JSON.stringify(g.given) });
-        if (v.verdict !== 'ask' && habitsNow.has(e.tests)) seen.push({ habit: e.tests, ok: v.verdict === 'right', place: 'exercise', said: typeof g.given === 'string' ? g.given : JSON.stringify(g.given), meant: v.expected ?? (typeof g.given === 'string' ? g.given : '') });
-        out.push(`${e.id}: ${v.verdict === 'right' ? 'right' : v.verdict === 'wrong' ? `wrong; the key: ${String(v.expected).replace(/[.!?]+$/, '')}${e.after ? `. ${e.after}` : ''}` : `not in the key (${v.expected ?? 'open'}): judge it yourself, and if it shows a habit set that down with tutor_observe`}`);
-      }
-      if (seen.length > 0) {
-        for (const id of new Set(seen.map((o) => o.habit))) { const p = pitfalls.get(id); if (p !== undefined && !kept.habits().some((h) => h.habit === id && h.title !== '')) kept.name(p); }
-        kept.observe(seen);
-      }
-      return out.join('\n');
+      return take(given).map((v) => `${v.exercise}: ${v.verdict === 'unknown' ? 'no exercise of this id was made' : v.verdict === 'right' ? 'right' : v.verdict === 'wrong' ? `wrong; the key: ${String(v.expected).replace(/[.!?]+$/, '')}${v.after ? `. ${v.after}` : ''}` : `not in the key (${v.expected ?? 'open'}): judge it yourself, and if it shows a habit set that down with tutor_observe`}`).join('\n');
     },
   };
+
+  // What the application opens on: the tutor's words for the day and the units of the session, in order.
+  type Unit = { kind: 'lesson'; lesson: string } | { kind: 'exercises'; on: string } | { kind: 'talk'; minutes: number };
+  const titleOf = (id: string): string => course.topics.find((t) => t.id === id)?.title ?? kept.habits().find((h) => h.habit === id)?.title ?? pitfalls.get(id)?.title ?? id;
+  const day = {
+    spec: {
+      name: 'tutor_today',
+      description: 'Set what your learner sees when they open the application: a few words from you on what is for today and why, and the units of the session in order. A unit is a lesson you made (`lesson`: its id), the exercises that wait on a topic or habit (`on`: its id), or a talk by voice (`minutes`). Make the lesson and the exercises first; set this when a session is done or a call reviewed, so that the next one lies ready before they come. What you set stands until you set it again.',
+      parameters: { type: 'object', required: ['note', 'units'], properties: {
+        note: { type: 'string', description: 'Two or three sentences to the learner, in the language they will understand at their level: what is for today and why, from what you know of them. Not a list of the units' },
+        units: { type: 'array', items: { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['lesson', 'exercises', 'talk'] }, lesson: { type: 'string' }, on: { type: 'string' }, minutes: { type: 'integer' } } } },
+      } },
+    },
+    async run(args: unknown): Promise<string> {
+      const a = args as Args;
+      const note = text(a, 'note');
+      if (note.length > 700) throw new Error('note is two or three sentences: at most 700 characters');
+      const asked = items(a, 'units');
+      if (asked.length === 0 || asked.length > 6) throw new Error('units holds one to six units');
+      const units: Unit[] = asked.map((u) => {
+        if (u.kind === 'lesson') { const id = text(u, 'lesson'); if (kept.lesson(id) === null) throw new Error(`no lesson of the id ${id} was made: make it with tutor_lesson first`); return { kind: 'lesson', lesson: id }; }
+        if (u.kind === 'exercises') { const on = text(u, 'on'); if (kept.waiting(on).length === 0) throw new Error(`no exercises wait on ${on}: make them with tutor_exercises first`); return { kind: 'exercises', on }; }
+        if (u.kind === 'talk') { const minutes = Math.trunc(Number(u.minutes)); if (!(minutes >= 1 && minutes <= 60)) throw new Error('a talk has minutes, 1 to 60'); return { kind: 'talk', minutes }; }
+        throw new Error('a unit is a lesson, exercises or a talk');
+      });
+      kept.plan({ note, units });
+      return `Set. They will see your words and: ${units.map((u) => (u.kind === 'lesson' ? `the lesson ${u.lesson}` : u.kind === 'exercises' ? `${kept.waiting(u.on).length} exercises on ${u.on}` : `a talk of ${u.minutes} minutes`)).join(', then ')}.${units.some((u) => u.kind === 'talk') && kept.briefing() === null ? ' No briefing is prepared for the talk yet: make it with tutor_briefing.' : ''}`;
+    },
+  };
+
+  const tell = {
+    spec: {
+      name: 'tutor_tell',
+      description: 'Say something to your learner in the application: it appears in their chat with you, whole. This is the only way your words reach them there: an ordinary reply of yours is not shown to them. Use it to answer what they wrote, to say what you found in an answer that was yours to judge, and when you have something worth their hearing; not for every event you are told of.',
+      parameters: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+    },
+    async run(args: unknown): Promise<string> {
+      const said = text(args as Args, 'text');
+      if (said.length > 2000) throw new Error('at most 2000 characters at a time');
+      kept.wrote('tutor', said);
+      return 'Told: it is in their chat.';
+    },
+  };
+
+  // What the application asks for through the door. Nothing here asks a model.
+  const reads: Record<string, () => unknown> = {
+    '/course': () => ({ id: course.id, subject: course.subject, teaches: course.teaches, native: course.native, levels: course.levels }),
+    '/placement': () => ({ items: placementItems(course) }),
+    '/today': () => {
+      const met = kept.met() as { name?: string; level?: string } | null;
+      if (met === null) return { met: false };
+      const planned = kept.planned() as { day: string; body: { note: string; units: Unit[] } } | null;
+      const units = planned === null ? [] : planned.body.units.map((u) => (
+        u.kind === 'lesson' ? { kind: u.kind, lesson: kept.lesson(u.lesson) as Lesson | null }
+        : u.kind === 'exercises' ? { kind: u.kind, on: u.on, title: titleOf(u.on), exercises: kept.waiting(u.on) }
+        : u)).filter((u) => u.kind !== 'lesson' || u.lesson !== null);
+      return { met: true, name: met.name ?? '', level: met.level ?? '', day: planned?.day ?? null, note: planned?.body.note ?? null, units, briefed: kept.briefing() !== null };
+    },
+    '/path': () => {
+      const standing = kept.standing();
+      return {
+        levels: course.levels,
+        topics: inOrder(course).map((t) => ({ id: t.id, level: t.level, title: t.title, covers: t.covers, stands: standing[t.id] ?? 'new' })),
+        habits: kept.habits().filter((h) => h.title !== '').map((h) => ({ habit: h.habit, topic: h.topic, title: h.title, wrong: h.wrong, right: h.good, seen: h.seen, wrongs: h.wrongs, streak: h.streak, last: h.last, due: h.due })),
+      };
+    },
+    '/chat': () => ({ lines: kept.chat() }),
+  };
+  const takes = (emit: (text: string) => void): Record<string, (body: Args) => unknown> => ({
+    '/meet': (b) => {
+      const was = kept.met() as { level?: string } | null;
+      if (was !== null) return { level: was.level, already: true };
+      const name = text(b, 'name').slice(0, 80);
+      const tested = typeof b.answers === 'object' && b.answers !== null ? placed(course, b.answers as Record<string, unknown>) : null;
+      const level = tested?.level ?? text(b, 'level');
+      const below = placeAt(level);
+      const aims = typeof b.aims === 'string' ? b.aims.trim().slice(0, 500) : '';
+      const minutes = Math.min(60, Math.max(5, Math.trunc(Number(b.minutes)) || 15)), days = Math.min(7, Math.max(1, Math.trunc(Number(b.days)) || 5)), talk = b.talk !== false;
+      // What they picked wrong in the test is the first that is heard of their habits; what they did not know is no habit.
+      const picked = tested === null ? [] : placementItems(course).filter((i) => { const g = (b.answers as Record<string, unknown>)[i.id]; return (g === 0 || g === 1) && g !== i.answer; });
+      if (picked.length > 0) {
+        for (const i of picked) kept.name(pitfalls.get(i.id)!);
+        kept.observe(picked.map((i) => ({ habit: i.id, ok: false, place: 'exercise' as const, said: i.options[1 - i.answer]!, meant: i.options[i.answer]! })));
+      }
+      kept.meet({ name, level, aims, minutes, days, talk, by: tested === null ? 'word' : 'test', ...(tested === null ? {} : { right: tested.right, of: tested.of }) });
+      emit([
+        `A new learner has come to you through the application. Name: ${name}. Their own language is ${NATIVE[course.native] ?? course.native}; they learn ${course.subject}.`,
+        tested === null
+          ? `Level: ${level}, by their own word, with no test.`
+          : `Level: ${level}, by the placement test: ${tested.right} of ${tested.of} right (${course.levels.map((l) => `${l}: ${tested.byLevel[l]?.right ?? 0}/${tested.byLevel[l]?.of ?? 0}`).join(', ')}).${picked.length === 0 ? '' : ` They chose the wrong form in: ${picked.map((i) => i.id).join(', ')}; these are set down as their first habits.`} The test is a first guess of a few minutes: move them (tutor_topics, place) when their speech shows otherwise.`,
+        `They are on the map: ${below} topic${below === 1 ? '' : 's'} before ${level} taken as in practice.`,
+        aims === '' ? 'They did not say what they want it for: ask when you talk.' : `What they want it for, in their words: ${aims}`,
+        `They asked for sessions of about ${minutes} minutes, ${days} day${days === 1 ? '' : 's'} a week, ${talk ? 'with a talk by voice' : 'without talks by voice for now'}.`,
+        '',
+        `Keep who they are in your own memory. Then make what they will see first, to that length: a lesson on the open topic that fits them best (tutor_lesson), exercises on it (tutor_exercises)${talk ? ', the briefing of a first call (tutor_briefing)' : ''}, and set the day (tutor_today). Greet them in a few words with tutor_tell: they are waiting on the first screen.`,
+      ].join('\n'));
+      return { level, ...(tested === null ? {} : { right: tested.right, of: tested.of }) };
+    },
+    '/answer': (b) => {
+      const [v] = take([{ exercise: text(b, 'exercise'), given: b.given }]);
+      if (v!.verdict === 'unknown') throw new Error(`no exercise of the id ${v!.exercise} was made`);
+      return v;
+    },
+    '/done': () => {
+      const answers = kept.answersOn(today());
+      const count = (v: string): number => answers.filter((x) => x.verdict === v).length;
+      const shown = answers.filter((x) => x.verdict !== 'right').map((x) => {
+        const e = kept.exercise(x.exercise) as Exercise | null;
+        return `- ${x.exercise} (${x.tests}, ${x.verdict === 'ask' ? 'yours to judge' : 'wrong'}): ${e === null ? '' : `${e.kind === 'mend' ? `${e.prompt} ${e.wrong}` : e.kind === 'translate' ? `${e.prompt} ${e.from}` : e.prompt} — `}they gave "${x.given}"`;
+      });
+      emit([
+        `Your learner finished a session in the application. Answers today: ${answers.length}; right ${count('right')}, wrong ${count('wrong')}, yours to judge ${count('ask')}. All are set down already.`,
+        ...shown,
+        '',
+        `${count('ask') > 0 ? 'Judge the ones that are yours: set down what they show (tutor_observe), and tell the learner what you found (tutor_tell). ' : ''}Then make the next session ready while nobody waits: a lesson or exercises where they are needed, and set the day (tutor_today) with new words from you.`,
+      ].join('\n'));
+      return { told: true, answers: answers.length };
+    },
+    '/say': (b) => {
+      const said = text(b, 'text').slice(0, 4000);
+      kept.wrote('learner', said);
+      emit(`Your learner wrote to you in the application's chat:\n\n${said}\n\nAnswer them with tutor_tell. If it is in the language they learn, set down what you heard (tutor_observe, place: chat).`);
+      return { taken: true };
+    },
+  });
 
   // The door is open only where the owner set it up: a port and a key (`./one setup tutor`).
   const port = Number(env.core.setting('door_port')), key = env.core.setting('door_key') ?? '';
@@ -295,7 +434,8 @@ export default (env: { dir: string; core: Core }) => {
     recall: async (said) => kept.heard(said.split(/[^\p{L}\p{N}]+/u)).map((h) => `On ${h.day} they said "${h.said}"${h.meant !== h.said ? ` (meant: "${h.meant}")` : ''}.`).join('\n'),
     // A call handed over twice is told once.
     ended: (call) => { if (kept.called(call)) line.emit(callTold(call)); },
+    reads, takes: takes((said) => line.emit(said)),
   }) : null;
 
-  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer], sensors: door === null ? [] : [door] };
+  return { tools: [observe, habits, brief, topics, check, teach, exercises, answer, day, tell], sensors: door === null ? [] : [door] };
 };

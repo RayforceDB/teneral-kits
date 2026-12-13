@@ -195,6 +195,72 @@ real('through the door a call begins with the briefing the tutor prepared, and a
   } finally { close(); }
 });
 
+real('through the door an application meets a learner, shows the day the tutor set, takes answers and the chat', async () => {
+  const port = 39000 + Math.floor(Math.random() * 900);
+  const SET = [{ kind: 'choose', prompt: 'We ___ late.', options: ['was', 'were'], answer: 1 }, { kind: 'fill', prompt: 'They ___ at home.', answers: ['were'] }, { kind: 'fill', prompt: 'I ___ tired.', answers: ['was'] }];
+  const model = (system: string, prompt: string) => (system.startsWith('You write one short lesson') ? JSON.stringify(LESSON) : system.startsWith('You check a language lesson') ? '[]' : system.startsWith('You write exercises') ? JSON.stringify(SET)
+    : JSON.stringify((JSON.parse(prompt) as { id: string }[]).map((e, n) => ({ id: e.id, answer: ['were', 'were', 'was'][n] }))));
+  const t = tools(model, { door_port: String(port), door_key: 'k1' });
+  const close = last.sensors[0]!();
+  try {
+    const at = `http://127.0.0.1:${port}`, auth = { authorization: 'Bearer k1', 'content-type': 'application/json' };
+    const get = async (path: string) => (await fetch(at + path, { headers: auth })).json() as Promise<Record<string, any>>;
+    const post = async (path: string, body: unknown) => { const r = await fetch(at + path, { method: 'POST', headers: auth, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json() as Record<string, any>) }; };
+    expect(await get('/course')).toMatchObject({ id: 'english-ru', levels: ['A1', 'A2', 'B1'] });
+    expect(await get('/today')).toEqual({ met: false });
+    const test = (await get('/placement')).items as { id: string; level: string; options: string[]; answer: number }[];
+    expect(test).toHaveLength(15);
+    // All of A1 right but one, which is picked wrong; of A2 nothing is known.
+    const slip = test.find((i) => i.level === 'A1')!;
+    const answers = Object.fromEntries(test.map((i) => [i.id, i.level !== 'A1' ? null : i === slip ? 1 - i.answer : i.answer]));
+    expect(await post('/meet', { name: 'Anton', answers, aims: 'Talks at work', minutes: 20, days: 4 })).toMatchObject({ status: 200, level: 'A2', right: 4, of: 15 });
+    expect(await post('/meet', { name: 'Anton', level: 'B1' })).toMatchObject({ level: 'A2', already: true });
+    expect(last.told()).toHaveLength(1);
+    expect(last.told()[0]).toContain('A new learner has come to you through the application. Name: Anton.');
+    expect(last.told()[0]).toContain(`Level: A2, by the placement test: 4 of 15 right (A1: 4/5, A2: 0/5, B1: 0/5). They chose the wrong form in: ${slip.id};`);
+    expect(last.told()[0]).toContain('sessions of about 20 minutes, 4 days a week, with a talk by voice');
+    expect(await t.tutor_habits!({})).toContain(slip.id);
+    expect(await t.tutor_topics!({ action: 'open' })).toContain('past-simple (A2, new)');
+    expect(await get('/today')).toMatchObject({ met: true, name: 'Anton', level: 'A2', note: null, units: [] });
+
+    await expect(t.tutor_today!({ note: 'Hi', units: [{ kind: 'lesson', lesson: 'nothing' }] })).rejects.toThrow('make it with tutor_lesson first');
+    await expect(t.tutor_today!({ note: 'Hi', units: [{ kind: 'exercises', on: 'past-simple' }] })).rejects.toThrow('make them with tutor_exercises first');
+    const lessonId = /Kept as ([A-Za-z0-9_-]+),/.exec(await t.tutor_lesson!({ topic: 'past-simple', level: 'A2' }))![1]!;
+    await t.tutor_exercises!({ tests: 'past-simple', level: 'A2' });
+    expect(await t.tutor_today!({ note: 'Сегодня was и were.', units: [{ kind: 'lesson', lesson: lessonId }, { kind: 'exercises', on: 'past-simple' }, { kind: 'talk', minutes: 5 }] })).toContain('No briefing is prepared for the talk yet');
+    const day = await get('/today');
+    expect(day).toMatchObject({ note: 'Сегодня was и were.', briefed: false });
+    expect(day.units.map((u: { kind: string }) => u.kind)).toEqual(['lesson', 'exercises', 'talk']);
+    expect(day.units[0].lesson.blocks.length).toBeGreaterThan(0);
+    const set = day.units[1].exercises as { id: string; kind: string; options?: string[]; answer?: number; answers?: string[] }[];
+    expect(day.units[1].title).toBe('What happened: the past simple');
+    expect(set.length).toBeGreaterThan(1);
+
+    const choose = set.find((e) => e.kind === 'choose')!, fill = set.find((e) => e.kind === 'fill')!;
+    expect(await post('/answer', { exercise: choose.id, given: choose.answer })).toMatchObject({ verdict: 'right' });
+    expect(await post('/answer', { exercise: fill.id, given: 'zzz' })).toMatchObject({ verdict: 'ask', expected: fill.answers![0] });
+    expect(await post('/answer', { exercise: 'none', given: 1 })).toMatchObject({ status: 400 });
+    expect((await get('/today')).units[1].exercises).toHaveLength(set.length - 2);
+    const told = last.told().length;
+    expect(await post('/done', {})).toMatchObject({ told: true, answers: 2 });
+    expect(last.told()).toHaveLength(told + 1);
+    expect(last.told().at(-1)).toContain('Answers today: 2; right 1, wrong 0, yours to judge 1.');
+    expect(last.told().at(-1)).toContain(`- ${fill.id} (past-simple, yours to judge)`);
+    expect(last.told().at(-1)).toContain('they gave "zzz"');
+
+    expect(await post('/say', { text: 'I goed home.' })).toMatchObject({ taken: true });
+    expect(last.told().at(-1)).toContain("Your learner wrote to you in the application's chat:\n\nI goed home.");
+    expect(await t.tutor_tell!({ text: 'Почти: I went home.' })).toContain('in their chat');
+    expect((await get('/chat')).lines.map((l: { n: number; who: string; text: string }) => [l.n, l.who, l.text])).toEqual([[1, 'learner', 'I goed home.'], [2, 'tutor', 'Почти: I went home.']]);
+
+    const path = await get('/path');
+    expect(path.topics).toHaveLength(30);
+    expect(path.topics.find((x: { id: string }) => x.id === 'be-present').stands).toBe('practice');
+    expect(path.topics.find((x: { id: string }) => x.id === 'past-simple').stands).toBe('explained');
+    expect(path.habits.map((h: { habit: string }) => h.habit)).toContain(slip.id);
+  } finally { close(); }
+});
+
 real('where the owner set no door, there is none', () => {
   tools();
   expect(last.sensors).toEqual([]);

@@ -1,6 +1,6 @@
 {
   "name": "tutor",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "api": 2,
   "family": "learn",
   "description": "Teach one person a subject over months: a course's map of topics, the learner's habits with when each is due for a check, where they stand on the map, the briefing of a voice call, and the checking of exercises as data. First course: English for Russian speakers. Needs a body with a database for kits (core.db).",
@@ -18,7 +18,7 @@
   "prompt": "PROMPT.md",
   "setup": {
     "title": "Tutor",
-    "about": "The door through which the service that carries the learner's calls speaks to the tutor: it takes the briefing of a call and hands over a call that ended. Leave it out and the tutor works in chat alone.",
+    "about": "The door through which the service the learner uses speaks to the tutor: an application meets the learner and places them, shows the day the tutor set, takes answers and the chat; a call begins with the tutor's briefing and is handed over when it ends. Leave it out and the tutor works in the agent's own chat alone.",
     "steps": [
       {
         "ask": "door_port",
