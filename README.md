@@ -49,7 +49,7 @@ One directory at the top of this repository, named as the kit, with a `kit.json`
 - `description`, `keywords`: how an agent finds the kit when it lacks something. Say what the kit
   lets an agent do, in the words of the task ("open a web page", "read C code"), not what it is made of.
 - `family`: the shelf the kit's card stands on at [kits.teneral.ai](https://kits.teneral.ai/): `code`
-  (reading code), `work` (workers), `chat` (chat services), `acct` (accounts and signals) or `web`.
+  (reading code), `work` (workers), `chat` (chat services), `acct` (accounts and signals), `web` or `learn` (teaching).
   The card is made from this file when the site is built, at every merge, so nothing is listed by
   hand; a kit without a family fails the repository's tests and cannot be merged. A body does not read it.
 - `entry`, optional: a module whose default export is a kit, or a function that returns one:

@@ -6,7 +6,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeF
 import { join, resolve } from 'node:path';
 
 /** The shelves of the catalogue, in the order the site shows them; the page's own `FAM` names the same ones. */
-export const FAMILIES = ['code', 'work', 'chat', 'acct', 'web'] as const;
+export const FAMILIES = ['code', 'work', 'chat', 'acct', 'web', 'learn'] as const;
 
 export interface Card { n: string; f: string; v: string; p?: 1; d: string; k: string[]; bin?: 1; setup?: 1; fetch: string[]; m: string[] }
 
