@@ -10,8 +10,8 @@ const real = test.skipIf(library === null);
 const benches: { dispose: () => void; dir: string }[] = [];
 afterEach(() => { for (const b of benches.splice(0)) { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); } });
 let n = 0;
-function tools() {
-  const b = bench(`tutork${++n}`, {}, { ray: ray() });
+function tools(model?: (system: string, prompt: string) => string) {
+  const b = bench(`tutork${++n}`, {}, { ray: ray(), ...(model ? { model } : {}) });
   benches.push(b);
   const made = kit({ dir: import.meta.dir, core: b.core });
   return Object.fromEntries(made.tools.map((t) => [t.spec.name, (args: unknown) => t.run(args)]));
@@ -81,4 +81,24 @@ real('the course\'s pitfalls are found by a few words, over every level, before 
   expect(await t.tutor_topics!({ action: 'pitfalls', query: 'we was angry' })).toContain('was-were (past-simple, A2)');
   expect(await t.tutor_topics!({ action: 'pitfalls', query: 'since two years' })).toContain('since-period (for-since, B1)');
   expect(await t.tutor_topics!({ action: 'pitfalls', query: 'zzzz' })).toContain('No pitfall of the course');
+});
+
+real('a set of exercises is made, checked blind and kept for the learner; one solved otherwise is dropped with its reason', async () => {
+  const set = [
+    { kind: 'choose', prompt: 'We ___ in Spain.', options: ['is', 'are'], answer: 1 },
+    { kind: 'fill', prompt: 'My clients ___ from Europe.', answers: ['are'] },
+    { kind: 'mend', prompt: 'Исправь', wrong: 'The database big.', answers: ['The database is big.'] },
+  ];
+  const asked: string[] = [];
+  const t = tools((system, prompt) => {
+    asked.push(system);
+    if (system.startsWith('You write exercises')) { expect(prompt).toContain('Works with databases.'); return JSON.stringify(set); }
+    return JSON.stringify((JSON.parse(prompt) as { id: string }[]).map((e, i) => ({ id: e.id, answer: [1, 'were', 'The database is big.'][i] })));
+  });
+  const said = await t.tutor_exercises!({ tests: 'be-present', level: 'A2', count: 3, about: ['Works with databases.'] });
+  expect(said).toContain('Asked for 3, kept 2');
+  expect(said).toContain('solved blind as "were", and the key says "are"');
+  expect(said).toContain('2 now wait for the learner on be-present.');
+  expect(asked[0]).toContain('learner of English whose own language is Russian, at level A2');
+  await expect(t.tutor_exercises!({ tests: 'alchemy', level: 'A2' })).rejects.toThrow('is no topic of the course');
 });
