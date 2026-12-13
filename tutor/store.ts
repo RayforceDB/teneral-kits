@@ -72,6 +72,14 @@ export function store(db: Db) {
     habits: (): Due[] => habitsFrom(`(select {from: ${tallied} asc: due desc: wrongs})`),
     /** The habits due for a check on this day or before it, the most pressing first, `most` at most. */
     due: (today: string, most = 5): Due[] => habitsFrom(`(select {from: ${tallied} where: (<= due ${literal(today)}) asc: due desc: wrongs take: ${Math.max(1, Math.trunc(most))}})`),
+    /** What a call is to listen for: what is due on this day, and after it what was last wrong and has not been got right since, `most` in all. A habit that was wrong this morning is due tomorrow, and a call this evening should still hear it. */
+    focus(today: string, most = 5): Due[] {
+      const due = this.due(today, most);
+      if (due.length >= most) return due;
+      const have = new Set(due.map((h) => h.habit));
+      const fresh = habitsFrom(`(select {from: ${tallied} where: (and (== streak 0) (> wrongs 0)) desc: last desc: wrongs})`).filter((h) => !have.has(h.habit));
+      return [...due, ...fresh].slice(0, most);
+    },
     /** Sets down an answer to an exercise. */
     answered(a: { exercise: string; tests: string; kind: string; verdict: 'right' | 'wrong' | 'ask' | 'withdrawn'; given: string }): void { db.insert('answers', [{ ...a }]); },
     /** Keeps exercises that passed their checks. */

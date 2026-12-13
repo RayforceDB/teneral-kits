@@ -88,3 +88,13 @@ real('the evidence of mastery is right use in free speech: an exercise does not 
   s.observe([heard('drop-be', false, 'call')]);
   expect(s.rightDays('be-present')).toBe(0);
 });
+
+real('a call listens for what is due and, after it, for what was last wrong and not got right since', () => {
+  const s = made();
+  for (const habit of ['a', 'b', 'c']) s.name({ habit, topic: 't', title: habit, wrong: 'w', good: 'g' });
+  s.observe([heard('a', false), heard('b', false), heard('b', true), heard('c', false), heard('c', false)]);
+  const today = new Date().toISOString().slice(0, 10);
+  expect(s.due(today)).toEqual([]);
+  expect(s.focus(today).map((h) => h.habit)).toEqual(['c', 'a']);
+  expect(s.focus(today, 1).map((h) => h.habit)).toEqual(['c']);
+});
