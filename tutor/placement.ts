@@ -16,16 +16,20 @@ export const HELD = 0.8;
 /** A number from a word, the same each time: which side the right form stands on must not be the same for every item, nor change between two looks at the test. */
 const coin = (s: string): number => { let h = 7; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 
+/** A pitfall whose two forms can be told apart as they stand. One that is wrong only in a context its author noted in brackets is no question for a test: without the note both read as right. */
+const plain = (p: { wrong: string; right: string }): boolean => !/[()]/.test(p.wrong + p.right);
+
 /** The test of a course: for each level, one pitfall from each of its first topics. */
 export function items(c: Course): Item[] {
   const out: Item[] = [];
   for (const level of c.levels) {
-    const topics = inOrder(c).filter((t) => t.level === level && t.pitfalls.length > 0);
+    const topics = inOrder(c).filter((t) => t.level === level && t.pitfalls.some(plain));
     // Spread over the level, not its first topics alone.
     const step = Math.max(1, Math.floor(topics.length / PER_LEVEL));
     const picked = topics.filter((_, i) => i % step === 0).slice(0, PER_LEVEL);
     for (const t of picked) {
-      const p = t.pitfalls[coin(t.id) % t.pitfalls.length]!;
+      const fit = t.pitfalls.filter(plain);
+      const p = fit[coin(t.id) % fit.length]!;
       const answer = (coin(p.id) % 2) as 0 | 1;
       out.push({ id: p.id, level, topic: t.id, options: answer === 0 ? [p.right, p.wrong] : [p.wrong, p.right], answer });
     }
