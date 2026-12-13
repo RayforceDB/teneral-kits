@@ -151,7 +151,8 @@ real('a lesson is made with the learner\'s own errors in it, read through by a s
   expect(said).toContain('# Was и were');
   expect(said).toContain('• We **were** in Valencia last week. — Мы были в Валенсии на прошлой неделе.');
   expect(said).toContain('✗ We was very angry.\n✓ We were very angry.');
-  expect(asked[0]!.system).toContain('Explanations, glosses and titles are in Russian');
+  expect(asked[0]!.system).toContain('are in Russian, whatever the level');
+  expect(asked[0]!.system).toContain('This is a card on ONE pattern');
   expect(asked[0]!.prompt).toContain("this learner's own, heard wrong 1 time");
   // The learner's own sentence is given to the writer, for the lesson's contrasts.
   expect(asked[0]!.prompt).toContain('"We was talking" for "We were talking"');
@@ -207,6 +208,7 @@ real('through the door an application meets a learner, shows the day the tutor s
     const get = async (path: string) => (await fetch(at + path, { headers: auth })).json() as Promise<Record<string, any>>;
     const post = async (path: string, body: unknown) => { const r = await fetch(at + path, { method: 'POST', headers: auth, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json() as Record<string, any>) }; };
     expect(await get('/course')).toMatchObject({ id: 'english-ru', levels: ['A1', 'A2', 'B1'] });
+    expect((await get('/course')).pairs.map((p: { id: string; native: string }) => [p.id, p.native])).toEqual([['english-ru', 'ru'], ['english-uk', 'uk']]);
     expect(await get('/today')).toEqual({ met: false });
     const test = (await get('/placement')).items as { id: string; level: string; options: string[]; answer: number }[];
     expect(test).toHaveLength(15);
@@ -227,10 +229,12 @@ real('through the door an application meets a learner, shows the day the tutor s
     await expect(t.tutor_today!({ note: 'Hi', units: [{ kind: 'exercises', on: 'past-simple' }] })).rejects.toThrow('make them with tutor_exercises first');
     const lessonId = /Kept as ([A-Za-z0-9_-]+),/.exec(await t.tutor_lesson!({ topic: 'past-simple', level: 'A2' }))![1]!;
     await t.tutor_exercises!({ tests: 'past-simple', level: 'A2' });
-    expect(await t.tutor_today!({ note: 'Сегодня was и were.', units: [{ kind: 'lesson', lesson: lessonId }, { kind: 'exercises', on: 'past-simple' }, { kind: 'talk', minutes: 5 }] })).toContain('No briefing is prepared for the talk yet');
+    expect(await t.tutor_today!({ note: 'Сегодня was и were.', units: [{ kind: 'lesson', lesson: lessonId }, { kind: 'exercises', on: 'past-simple' }, { kind: 'talk', minutes: 5, subject: 'Прошлые выходные', scene: 'weekend' }] })).toContain('No briefing is prepared for the talk yet');
+    await expect(t.tutor_today!({ note: 'Hi', units: [{ kind: 'talk', minutes: 5, subject: 'x', scene: 'moon' }] })).rejects.toThrow('a talk has a scene, one of: hello, home');
     const day = await get('/today');
     expect(day).toMatchObject({ note: 'Сегодня was и were.', briefed: false });
     expect(day.units.map((u: { kind: string }) => u.kind)).toEqual(['lesson', 'exercises', 'talk']);
+    expect(day.units[2]).toEqual({ kind: 'talk', minutes: 5, subject: 'Прошлые выходные', scene: 'weekend' });
     expect(day.units[0].lesson.blocks.length).toBeGreaterThan(0);
     const set = day.units[1].exercises as { id: string; kind: string; options?: string[]; answer?: number; answers?: string[] }[];
     expect(day.units[1].title).toBe('What happened: the past simple');
@@ -258,6 +262,25 @@ real('through the door an application meets a learner, shows the day the tutor s
     expect(path.topics.find((x: { id: string }) => x.id === 'be-present').stands).toBe('practice');
     expect(path.topics.find((x: { id: string }) => x.id === 'past-simple').stands).toBe('explained');
     expect(path.habits.map((h: { habit: string }) => h.habit)).toContain(slip.id);
+  } finally { close(); }
+});
+
+real('a learner who chose another pair of languages follows that course from the meeting on', async () => {
+  const port = 39000 + Math.floor(Math.random() * 900);
+  const asked: { system: string }[] = [];
+  const t = tools((system) => { asked.push({ system }); return system.startsWith('You write one short lesson') ? JSON.stringify(LESSON) : '[]'; }, { door_port: String(port), door_key: 'k1' });
+  const close = last.sensors[0]!();
+  try {
+    const at = `http://127.0.0.1:${port}`, auth = { authorization: 'Bearer k1', 'content-type': 'application/json' };
+    expect((await (await fetch(`${at}/placement?course=english-uk`, { headers: auth })).json() as { course: string }).course).toBe('english-uk');
+    expect((await fetch(`${at}/meet`, { method: 'POST', headers: auth, body: JSON.stringify({ name: 'x', course: 'klingon', level: 'A1' }) })).status).toBe(400);
+    const met = await (await fetch(`${at}/meet`, { method: 'POST', headers: auth, body: JSON.stringify({ name: 'Оля', course: 'english-uk', level: 'A1' }) })).json() as { level: string };
+    expect(met.level).toBe('A1');
+    expect(last.told()[0]).toContain('Their own language is Ukrainian');
+    expect(await (await fetch(`${at}/course`, { headers: auth })).json()).toMatchObject({ id: 'english-uk', native: 'uk' });
+    await t.tutor_lesson!({ topic: 'be-present', level: 'A1', habit: 'drop-be', talk: 'my family' });
+    expect(asked[0]!.system).toContain('whose own language is Ukrainian');
+    expect(await t.tutor_briefing!({ name: 'Mika', level: 'A1', minutes: 5 })).toContain('- Native language: Ukrainian');
   } finally { close(); }
 });
 

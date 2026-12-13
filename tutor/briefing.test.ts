@@ -63,8 +63,10 @@ test('the voice is told to make no listening sounds, not to open its turns with 
 });
 
 test('the call stays in English when the learner asks for Russian', () => {
-  expect(template).toContain('do not move the conversation into Russian');
-  expect(template).toContain('Never give a reply that is in Russian only.');
+  const said = briefing(template, { ...call, own: 'Ukrainian' });
+  expect(said).toContain('do not move the conversation into Ukrainian');
+  expect(said).toContain('Never give a reply that is in Ukrainian only.');
+  expect(briefing(template, call)).toContain('- Native language: Russian');
 });
 
 test('the voice is given new subjects to offer and told what is spent, so a call does not go round the last one', () => {

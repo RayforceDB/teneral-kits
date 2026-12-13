@@ -1,0 +1,911 @@
+{
+  "id": "english-uk",
+  "subject": "English",
+  "teaches": "en",
+  "native": "uk",
+  "levels": [
+    "A1",
+    "A2",
+    "B1"
+  ],
+  "topics": [
+    {
+      "id": "be-present",
+      "level": "A1",
+      "title": "To be in the present",
+      "covers": [
+        "am, is, are",
+        "negatives and questions with be",
+        "short forms"
+      ],
+      "needs": [],
+      "mastered": "Says who and where someone is, with the verb, without being reminded.",
+      "pitfalls": [
+        {
+          "id": "drop-be",
+          "title": "The verb be is left out",
+          "wrong": "We in Spain.",
+          "right": "We are in Spain.",
+          "note": "Ukrainian has no present form of \"to be\" in such sentences."
+        },
+        {
+          "id": "be-agree",
+          "title": "Be does not agree with the subject",
+          "wrong": "My friends is here.",
+          "right": "My friends are here."
+        }
+      ]
+    },
+    {
+      "id": "articles-basic",
+      "level": "A1",
+      "title": "A, an and the: the first idea",
+      "covers": [
+        "a/an for one of many",
+        "the for the one both know",
+        "no article with names"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Uses a/an when naming a thing for the first time and the when coming back to it.",
+      "pitfalls": [
+        {
+          "id": "drop-article",
+          "title": "The article is left out",
+          "wrong": "I have car.",
+          "right": "I have a car.",
+          "note": "Ukrainian has no articles."
+        },
+        {
+          "id": "article-profession",
+          "title": "No article before a profession",
+          "wrong": "She is doctor.",
+          "right": "She is a doctor."
+        }
+      ]
+    },
+    {
+      "id": "plurals",
+      "level": "A1",
+      "title": "More than one",
+      "covers": [
+        "regular plurals",
+        "men, women, children, people",
+        "this/these, that/those"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Makes plurals in passing, the irregular common ones included.",
+      "pitfalls": [
+        {
+          "id": "people-is",
+          "title": "People taken as singular",
+          "wrong": "People is friendly here.",
+          "right": "People are friendly here.",
+          "note": "Люди is plural too, but learners often match \"народ\"."
+        },
+        {
+          "id": "this-these",
+          "title": "This used for many",
+          "wrong": "This books are mine.",
+          "right": "These books are mine."
+        }
+      ]
+    },
+    {
+      "id": "have-got",
+      "level": "A1",
+      "title": "Have and have got",
+      "covers": [
+        "have/has",
+        "have got",
+        "questions with do and have"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Says what someone has, with has for he/she/it.",
+      "pitfalls": [
+        {
+          "id": "at-me-is",
+          "title": "Possession built as in Ukrainian",
+          "wrong": "At me is a brother.",
+          "right": "I have a brother.",
+          "note": "A calque of «у мене є»."
+        },
+        {
+          "id": "have-age",
+          "title": "Have used for age",
+          "wrong": "I have 30 years.",
+          "right": "I am 30."
+        }
+      ]
+    },
+    {
+      "id": "present-simple",
+      "level": "A1",
+      "title": "What one does: the present simple",
+      "covers": [
+        "habits and facts",
+        "the -s of he/she/it",
+        "always, usually, never"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Speaks of routines with the -s in place most of the time.",
+      "pitfalls": [
+        {
+          "id": "drop-s",
+          "title": "The -s of the third person is lost",
+          "wrong": "She work in a bank.",
+          "right": "She works in a bank."
+        },
+        {
+          "id": "be-plus-verb",
+          "title": "Be added before a plain verb",
+          "wrong": "I am work here.",
+          "right": "I work here."
+        }
+      ]
+    },
+    {
+      "id": "do-questions",
+      "level": "A1",
+      "title": "Questions and negatives with do",
+      "covers": [
+        "do/does in questions",
+        "don’t/doesn’t",
+        "short answers"
+      ],
+      "needs": [
+        "present-simple"
+      ],
+      "mastered": "Asks and denies in the present with do/does without building the question by tone alone.",
+      "pitfalls": [
+        {
+          "id": "question-no-do",
+          "title": "A question without do",
+          "wrong": "You like coffee?",
+          "right": "Do you like coffee?",
+          "note": "Ukrainian asks by intonation alone."
+        },
+        {
+          "id": "does-plus-s",
+          "title": "The -s kept after does",
+          "wrong": "Does she works here?",
+          "right": "Does she work here?"
+        },
+        {
+          "id": "double-negative",
+          "title": "Two negatives in one clause",
+          "wrong": "I don’t know nothing.",
+          "right": "I don’t know anything.",
+          "note": "Ukrainian requires the double negative."
+        }
+      ]
+    },
+    {
+      "id": "there-is",
+      "level": "A1",
+      "title": "There is, there are",
+      "covers": [
+        "saying something exists",
+        "some and any",
+        "how many"
+      ],
+      "needs": [
+        "plurals",
+        "articles-basic"
+      ],
+      "mastered": "Introduces what is in a place with there is/are.",
+      "pitfalls": [
+        {
+          "id": "place-first",
+          "title": "The place put first as in Ukrainian",
+          "wrong": "In the room is a table.",
+          "right": "There is a table in the room."
+        },
+        {
+          "id": "it-for-there",
+          "title": "It used where there is needed",
+          "wrong": "It is a park near my house.",
+          "right": "There is a park near my house."
+        }
+      ]
+    },
+    {
+      "id": "prepositions-place-time",
+      "level": "A1",
+      "title": "In, on, at",
+      "covers": [
+        "at 5, on Monday, in May",
+        "in the room, on the table, at home",
+        "from … to"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Places things in time and space with the common in/on/at.",
+      "pitfalls": [
+        {
+          "id": "in-monday",
+          "title": "In used with days",
+          "wrong": "in Monday",
+          "right": "on Monday",
+          "note": "«у понеділок» carries у over."
+        },
+        {
+          "id": "on-picture",
+          "title": "On used for what is in a picture or the street",
+          "wrong": "on the picture",
+          "right": "in the picture"
+        },
+        {
+          "id": "to-home",
+          "title": "To added before home",
+          "wrong": "I go to home.",
+          "right": "I go home."
+        }
+      ]
+    },
+    {
+      "id": "can",
+      "level": "A1",
+      "title": "Can",
+      "covers": [
+        "ability and permission",
+        "can’t",
+        "questions with can"
+      ],
+      "needs": [
+        "present-simple"
+      ],
+      "mastered": "Says what someone can and cannot do, with the plain verb after can.",
+      "pitfalls": [
+        {
+          "id": "can-to",
+          "title": "To after can",
+          "wrong": "I can to swim.",
+          "right": "I can swim.",
+          "note": "«можу плавати» has an infinitive, so to is added."
+        }
+      ]
+    },
+    {
+      "id": "pronouns-possessives",
+      "level": "A1",
+      "title": "Me, my, mine",
+      "covers": [
+        "object pronouns",
+        "my/your/his/her/its/our/their",
+        "’s"
+      ],
+      "needs": [
+        "be-present"
+      ],
+      "mastered": "Refers to people and their things without mixing he and she or his and her.",
+      "pitfalls": [
+        {
+          "id": "he-she-things",
+          "title": "He or she used for a thing",
+          "wrong": "Where is my phone? He is on the table.",
+          "right": "It is on the table.",
+          "note": "Ukrainian nouns have gender."
+        },
+        {
+          "id": "svoy",
+          "title": "His/her chosen by the thing, not the owner",
+          "wrong": "She loves his mother. (her own)",
+          "right": "She loves her mother.",
+          "note": "«свій» does not say whose."
+        }
+      ]
+    },
+    {
+      "id": "past-simple",
+      "level": "A2",
+      "title": "What happened: the past simple",
+      "covers": [
+        "regular -ed",
+        "the common irregular verbs",
+        "was/were",
+        "ago, yesterday, last"
+      ],
+      "needs": [
+        "do-questions"
+      ],
+      "mastered": "Tells a short story of yesterday in the past, with the common irregular verbs right.",
+      "pitfalls": [
+        {
+          "id": "past-in-present",
+          "title": "The story told in the present",
+          "wrong": "Yesterday I go to the cinema.",
+          "right": "Yesterday I went to the cinema."
+        },
+        {
+          "id": "did-plus-past",
+          "title": "The past form kept after did",
+          "wrong": "Did you went there?",
+          "right": "Did you go there?"
+        },
+        {
+          "id": "was-were",
+          "title": "Was used for we/you/they",
+          "wrong": "We was very angry.",
+          "right": "We were very angry."
+        },
+        {
+          "id": "regularised",
+          "title": "An irregular verb made regular",
+          "wrong": "I buyed a ticket.",
+          "right": "I bought a ticket."
+        }
+      ]
+    },
+    {
+      "id": "present-continuous",
+      "level": "A2",
+      "title": "What is happening now",
+      "covers": [
+        "am/is/are + -ing",
+        "now against usually",
+        "plans that are fixed"
+      ],
+      "needs": [
+        "present-simple"
+      ],
+      "mastered": "Chooses between what happens usually and what is happening now.",
+      "pitfalls": [
+        {
+          "id": "simple-for-now",
+          "title": "The simple used for now",
+          "wrong": "Look, it rains.",
+          "right": "Look, it is raining.",
+          "note": "Ukrainian has one present."
+        },
+        {
+          "id": "ing-without-be",
+          "title": "-ing without be",
+          "wrong": "I working now.",
+          "right": "I am working now."
+        },
+        {
+          "id": "stative-ing",
+          "title": "A verb of state put in -ing",
+          "wrong": "I am knowing him.",
+          "right": "I know him."
+        }
+      ]
+    },
+    {
+      "id": "countable",
+      "level": "A2",
+      "title": "Much, many, some, any",
+      "covers": [
+        "countable and uncountable",
+        "much/many/a lot of",
+        "a few/a little"
+      ],
+      "needs": [
+        "there-is"
+      ],
+      "mastered": "Speaks of amounts with the right word for what can and cannot be counted.",
+      "pitfalls": [
+        {
+          "id": "advices",
+          "title": "An uncountable noun made plural",
+          "wrong": "She gave me many advices.",
+          "right": "She gave me a lot of advice.",
+          "note": "порада, новина, інформація are countable or plural in Ukrainian."
+        },
+        {
+          "id": "money-are",
+          "title": "Money, news, hair taken as plural",
+          "wrong": "The money are on the table.",
+          "right": "The money is on the table.",
+          "note": "гроші is plural in Ukrainian."
+        }
+      ]
+    },
+    {
+      "id": "comparison",
+      "level": "A2",
+      "title": "Bigger, the biggest",
+      "covers": [
+        "-er and more",
+        "the -est and the most",
+        "as … as, than"
+      ],
+      "needs": [
+        "plurals"
+      ],
+      "mastered": "Compares two things and picks out one of many.",
+      "pitfalls": [
+        {
+          "id": "more-better",
+          "title": "More added to a comparative",
+          "wrong": "more better",
+          "right": "better"
+        },
+        {
+          "id": "than-missing",
+          "title": "Than replaced or left out",
+          "wrong": "She is taller from me.",
+          "right": "She is taller than me."
+        }
+      ]
+    },
+    {
+      "id": "future-going-will",
+      "level": "A2",
+      "title": "Going to and will",
+      "covers": [
+        "plans with going to",
+        "decisions and predictions with will",
+        "the present continuous for arrangements"
+      ],
+      "needs": [
+        "present-continuous"
+      ],
+      "mastered": "Speaks of plans and of what they have just decided, and tells the two apart most of the time.",
+      "pitfalls": [
+        {
+          "id": "will-after-if",
+          "title": "Will after when or if",
+          "wrong": "When I will come, I will call you.",
+          "right": "When I come, I will call you.",
+          "note": "Ukrainian uses the future in both halves."
+        },
+        {
+          "id": "will-for-plan",
+          "title": "Will for what is already planned",
+          "wrong": "Tomorrow I will go to the dentist. (an appointment)",
+          "right": "Tomorrow I am going to the dentist."
+        }
+      ]
+    },
+    {
+      "id": "modals-must",
+      "level": "A2",
+      "title": "Have to, must, should",
+      "covers": [
+        "obligation",
+        "mustn’t against don’t have to",
+        "advice with should"
+      ],
+      "needs": [
+        "can"
+      ],
+      "mastered": "Says what is necessary, what is forbidden and what is only advised.",
+      "pitfalls": [
+        {
+          "id": "must-to",
+          "title": "To after must or should",
+          "wrong": "You must to see it.",
+          "right": "You must see it."
+        },
+        {
+          "id": "mustnt-dont-have",
+          "title": "Mustn’t said for \"not necessary\"",
+          "wrong": "You mustn’t come if you are busy.",
+          "right": "You don’t have to come if you are busy."
+        }
+      ]
+    },
+    {
+      "id": "articles-more",
+      "level": "A2",
+      "title": "Articles: the harder cases",
+      "covers": [
+        "no article for things in general",
+        "the with the only one",
+        "places and institutions"
+      ],
+      "needs": [
+        "articles-basic",
+        "countable"
+      ],
+      "mastered": "Leaves the article out when speaking in general and keeps it for the one meant.",
+      "pitfalls": [
+        {
+          "id": "the-general",
+          "title": "The used for things in general",
+          "wrong": "The life is hard.",
+          "right": "Life is hard."
+        },
+        {
+          "id": "article-swapped",
+          "title": "A where the is meant, on coming back to a thing",
+          "wrong": "I bought a book. A book is good.",
+          "right": "I bought a book. The book is good."
+        }
+      ]
+    },
+    {
+      "id": "word-order",
+      "level": "A2",
+      "title": "The order of words",
+      "covers": [
+        "subject, verb, object",
+        "where adverbs go",
+        "time and place at the end"
+      ],
+      "needs": [
+        "past-simple"
+      ],
+      "mastered": "Keeps subject, verb and object in their places in long sentences too.",
+      "pitfalls": [
+        {
+          "id": "object-first",
+          "title": "The object moved before the verb",
+          "wrong": "This film I saw yesterday.",
+          "right": "I saw this film yesterday.",
+          "note": "Ukrainian word order is free."
+        },
+        {
+          "id": "adverb-split",
+          "title": "An adverb between verb and object",
+          "wrong": "I like very much this city.",
+          "right": "I like this city very much."
+        }
+      ]
+    },
+    {
+      "id": "verb-patterns",
+      "level": "A2",
+      "title": "Want to do, enjoy doing",
+      "covers": [
+        "verb + to",
+        "verb + -ing",
+        "want someone to do"
+      ],
+      "needs": [
+        "present-simple"
+      ],
+      "mastered": "Follows common verbs with the right form of the next one.",
+      "pitfalls": [
+        {
+          "id": "want-that",
+          "title": "That-clause after want",
+          "wrong": "I want that you come.",
+          "right": "I want you to come.",
+          "note": "A calque of «хочу, щоб»."
+        },
+        {
+          "id": "enjoy-to",
+          "title": "To after enjoy, finish, mind",
+          "wrong": "I enjoy to read.",
+          "right": "I enjoy reading."
+        }
+      ]
+    },
+    {
+      "id": "say-tell",
+      "level": "A2",
+      "title": "Say, tell, speak, talk",
+      "covers": [
+        "say something, tell someone",
+        "speak a language",
+        "talk about"
+      ],
+      "needs": [
+        "past-simple"
+      ],
+      "mastered": "Reports what someone said with the verb that fits.",
+      "pitfalls": [
+        {
+          "id": "said-me",
+          "title": "Say with a person and no to",
+          "wrong": "He said me the truth.",
+          "right": "He told me the truth."
+        },
+        {
+          "id": "explain-me",
+          "title": "Explain with a bare person",
+          "wrong": "Explain me this rule.",
+          "right": "Explain this rule to me."
+        }
+      ]
+    },
+    {
+      "id": "present-perfect",
+      "level": "B1",
+      "title": "The present perfect",
+      "covers": [
+        "experience: have you ever",
+        "a result that matters now",
+        "just, already, yet"
+      ],
+      "needs": [
+        "past-simple"
+      ],
+      "mastered": "Speaks of experience and of news with the perfect, and goes to the past simple when the time is named.",
+      "pitfalls": [
+        {
+          "id": "perfect-with-time",
+          "title": "The perfect with a finished time",
+          "wrong": "I have seen him yesterday.",
+          "right": "I saw him yesterday."
+        },
+        {
+          "id": "past-for-experience",
+          "title": "The past simple for experience",
+          "wrong": "Did you ever be in London?",
+          "right": "Have you ever been to London?"
+        }
+      ]
+    },
+    {
+      "id": "for-since",
+      "level": "B1",
+      "title": "For and since: how long",
+      "covers": [
+        "have lived … for/since",
+        "the perfect for what still goes on",
+        "how long"
+      ],
+      "needs": [
+        "present-perfect"
+      ],
+      "mastered": "Says how long something has been going on, with the perfect and the right for or since.",
+      "pitfalls": [
+        {
+          "id": "since-period",
+          "title": "Since with a length of time",
+          "wrong": "since two years",
+          "right": "for two years"
+        },
+        {
+          "id": "present-for-duration",
+          "title": "The present for what began in the past",
+          "wrong": "I live here for five years.",
+          "right": "I have lived here for five years.",
+          "note": "Ukrainian uses the present: «живу тут п'ять років»."
+        }
+      ]
+    },
+    {
+      "id": "past-continuous",
+      "level": "B1",
+      "title": "What was happening",
+      "covers": [
+        "was/were + -ing",
+        "a long action and a short one",
+        "while and when"
+      ],
+      "needs": [
+        "past-simple",
+        "present-continuous"
+      ],
+      "mastered": "Sets the scene of a story with the continuous and moves it on with the simple.",
+      "pitfalls": [
+        {
+          "id": "simple-for-background",
+          "title": "The simple for the background",
+          "wrong": "When he called, I cooked dinner. (was in the middle)",
+          "right": "When he called, I was cooking dinner."
+        }
+      ]
+    },
+    {
+      "id": "conditionals-1-2",
+      "level": "B1",
+      "title": "If: real and imagined",
+      "covers": [
+        "if + present, will",
+        "if + past, would",
+        "unless"
+      ],
+      "needs": [
+        "future-going-will"
+      ],
+      "mastered": "Speaks of what will happen if, and of what would happen if things were different.",
+      "pitfalls": [
+        {
+          "id": "would-after-if",
+          "title": "Would in the if-half",
+          "wrong": "If I would have money, I would travel.",
+          "right": "If I had money, I would travel.",
+          "note": "Ukrainian marks the condition in both halves: «якби» and «б»."
+        },
+        {
+          "id": "if-was-be",
+          "title": "Would be for a wish about now",
+          "wrong": "I wish I would be taller.",
+          "right": "I wish I were taller."
+        }
+      ]
+    },
+    {
+      "id": "passive",
+      "level": "B1",
+      "title": "The passive",
+      "covers": [
+        "is made, was built",
+        "by",
+        "when the doer does not matter"
+      ],
+      "needs": [
+        "past-simple"
+      ],
+      "mastered": "Uses the passive where the doer is unknown or does not matter.",
+      "pitfalls": [
+        {
+          "id": "active-for-passive",
+          "title": "The active with nobody doing it",
+          "wrong": "The house built in 1990.",
+          "right": "The house was built in 1990."
+        },
+        {
+          "id": "born",
+          "title": "Be born built as an active verb",
+          "wrong": "I born in Minsk.",
+          "right": "I was born in Minsk."
+        }
+      ]
+    },
+    {
+      "id": "relative-clauses",
+      "level": "B1",
+      "title": "Who, which, that",
+      "covers": [
+        "who for people, which for things",
+        "that",
+        "leaving the pronoun out"
+      ],
+      "needs": [
+        "word-order"
+      ],
+      "mastered": "Joins two facts about a person or a thing in one sentence.",
+      "pitfalls": [
+        {
+          "id": "which-for-people",
+          "title": "Which for a person",
+          "wrong": "The man which lives next door",
+          "right": "The man who lives next door",
+          "note": "«який» serves both."
+        },
+        {
+          "id": "double-pronoun",
+          "title": "The object repeated",
+          "wrong": "the film that I saw it",
+          "right": "the film that I saw"
+        }
+      ]
+    },
+    {
+      "id": "reported-speech",
+      "level": "B1",
+      "title": "Telling what was said",
+      "covers": [
+        "said that",
+        "the tense moves back",
+        "asking: if and question words"
+      ],
+      "needs": [
+        "say-tell",
+        "past-continuous"
+      ],
+      "mastered": "Passes on what someone said or asked without quoting them word for word.",
+      "pitfalls": [
+        {
+          "id": "reported-order",
+          "title": "Question order kept in a reported question",
+          "wrong": "He asked where do I live.",
+          "right": "He asked where I lived."
+        },
+        {
+          "id": "no-backshift",
+          "title": "The tense left as it was said",
+          "wrong": "She said she is tired. (then)",
+          "right": "She said she was tired.",
+          "note": "Ukrainian keeps the tense of the words said."
+        }
+      ]
+    },
+    {
+      "id": "used-to",
+      "level": "B1",
+      "title": "Used to",
+      "covers": [
+        "what was so and is not",
+        "didn’t use to",
+        "be used to doing"
+      ],
+      "needs": [
+        "past-simple"
+      ],
+      "mastered": "Speaks of how things were, as against now.",
+      "pitfalls": [
+        {
+          "id": "use-to-present",
+          "title": "Use to for a present habit",
+          "wrong": "I use to get up early.",
+          "right": "I usually get up early."
+        }
+      ]
+    },
+    {
+      "id": "prepositions-verbs",
+      "level": "B1",
+      "title": "Verbs and their prepositions",
+      "covers": [
+        "depend on, listen to, wait for",
+        "good at, interested in",
+        "no preposition: discuss, enter, answer"
+      ],
+      "needs": [
+        "prepositions-place-time"
+      ],
+      "mastered": "Uses the common verbs and adjectives with the preposition English gives them.",
+      "pitfalls": [
+        {
+          "id": "depend-from",
+          "title": "Depend with from",
+          "wrong": "It depends from the weather.",
+          "right": "It depends on the weather.",
+          "note": "«залежить від»."
+        },
+        {
+          "id": "listen-music",
+          "title": "Listen without to",
+          "wrong": "I listen music.",
+          "right": "I listen to music."
+        },
+        {
+          "id": "discuss-about",
+          "title": "About after discuss",
+          "wrong": "We discussed about the plan.",
+          "right": "We discussed the plan."
+        },
+        {
+          "id": "make-do",
+          "title": "Make and do mixed",
+          "wrong": "I did a mistake.",
+          "right": "I made a mistake.",
+          "note": "«робити» covers both."
+        }
+      ]
+    },
+    {
+      "id": "agree-feel",
+      "level": "B1",
+      "title": "False friends of grammar",
+      "covers": [
+        "I agree, not I am agree",
+        "I feel, not I feel myself",
+        "how it looks, what it is called"
+      ],
+      "needs": [
+        "present-simple"
+      ],
+      "mastered": "Says the everyday phrases that are built differently from Ukrainian the English way.",
+      "pitfalls": [
+        {
+          "id": "am-agree",
+          "title": "Agree built with be",
+          "wrong": "I am agree with you.",
+          "right": "I agree with you.",
+          "note": "«я згоден» is an adjective."
+        },
+        {
+          "id": "feel-myself",
+          "title": "Feel with myself",
+          "wrong": "I feel myself bad.",
+          "right": "I feel bad.",
+          "note": "«почуваю себе»."
+        },
+        {
+          "id": "how-called",
+          "title": "How for what",
+          "wrong": "How is it called?",
+          "right": "What is it called?",
+          "note": "«як це називається»."
+        }
+      ]
+    }
+  ]
+}
