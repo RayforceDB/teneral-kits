@@ -57,3 +57,16 @@ real('exercises are checked as data before a learner sees them', async () => {
   ] });
   expect(said).toBe('e1: sound\ne2: two options are the same: are');
 });
+
+real('a learner who already knows some of it is placed at their level: what lies before is in practice, never mastered, and nothing they showed is taken back', async () => {
+  const t = tools();
+  await t.tutor_topics!({ action: 'stand', topic: 'be-present', stands: 'practice', why: 'exercises' });
+  const said = await t.tutor_topics!({ action: 'place', level: 'A2' });
+  expect(said).toContain('Placed at A2: 9 topics of the levels before it taken as in practice, none as mastered.');
+  const now = await t.tutor_topics!({ action: 'open' });
+  expect(now).toContain('past-simple (A2, new)');
+  expect(now).toContain('be-present (A1, practice)');
+  expect(now).not.toContain('present-perfect');
+  expect(await t.tutor_topics!({ action: 'place', level: 'A2' })).toContain('0 topics');
+  await expect(t.tutor_topics!({ action: 'place', level: 'C2' })).rejects.toThrow('is no level of the course');
+});
