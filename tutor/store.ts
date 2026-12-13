@@ -10,7 +10,7 @@ export interface Db {
 }
 
 /** The layout. Its number changes with any column: a new number is a new, empty database, filled again from the journal's notes of that number. */
-export const LAYOUT = { version: 2, tables: {
+export const LAYOUT = { version: 3, tables: {
   // One case: what was said and what was meant, where it was heard, and whether it was right. A right use is an observation too: it is the evidence of mastery.
   observations: { by: 'day', columns: { habit: 'sym', ok: 'bool', place: 'sym', said: 'str', meant: 'str', session: 'str' } },
   // What a habit is: named once when it is first seen, and again when the tutor words it better. A course's pitfall keeps the pitfall's id.
@@ -21,6 +21,8 @@ export const LAYOUT = { version: 2, tables: {
   standing: { by: 'day', columns: { topic: 'sym', stands: 'sym', why: 'str' } },
   // An exercise that was made and passed its checks, whole, for whoever shows it to the learner.
   made: { by: 'day', columns: { id: 'str', tests: 'sym', kind: 'sym', body: 'str' } },
+  // A lesson that was made and read through, whole.
+  lessons: { by: 'day', columns: { id: 'str', topic: 'sym', title: 'str', body: 'str' } },
 } } as const;
 
 export interface Observation { habit: string; ok: boolean; place: 'call' | 'exercise' | 'chat'; said: string; meant: string; session?: string }
@@ -74,6 +76,13 @@ export function store(db: Db) {
     waiting(tests: string): unknown[] {
       const t = db.ask(`(select {from: {made} where: (and (== tests '${tests.replace(/[^a-z0-9-]/g, '')}) (not (in id (at (select {from: {answers} exercise: exercise}) 'exercise)))) body: body})`);
       return list(t, 'body').map((body) => JSON.parse(String(body)) as unknown);
+    },
+    /** Keeps a lesson that passed its checks. */
+    taught(l: { id: string; topic: string; title: string }): void { db.insert('lessons', [{ id: l.id, topic: l.topic, title: l.title, body: JSON.stringify(l) }]); },
+    /** How many lessons were given on each topic. */
+    lessons(): Record<string, number> {
+      const t = db.ask('(select {from: {lessons} by: topic n: (count id)})');
+      return Object.fromEntries(list(t, 'topic').map((topic, i) => [String(topic), Number(list(t, 'n')[i])]));
     },
     /** The exercise of this id as it was made, or null. */
     exercise(id: string): unknown {

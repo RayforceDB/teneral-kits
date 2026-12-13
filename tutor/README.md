@@ -15,13 +15,17 @@ English for Russian speakers, levels A1 to B1.
 | `briefing.ts` | The briefing of a voice call, from the course's template and what the tutor holds of its learner |
 | `store.ts` | The learner's observations, habits, answers and standing: tables of the kit's own (`core.db`), asked by queries |
 | `make.ts` | Exercises made by one request to the model and solved blind by a second that never saw the keys; only what is solved to its own key is kept |
-| `index.ts` | The tools: `tutor_observe`, `tutor_habits`, `tutor_briefing`, `tutor_topics`, `tutor_check`, `tutor_exercises` |
+| `index.ts` | The tools: `tutor_observe`, `tutor_habits`, `tutor_briefing`, `tutor_topics`, `tutor_check`, `tutor_lesson`, `tutor_exercises`, `tutor_answer` |
 
 A habit is checked again the day after a wrong use, and each right use in a row doubles the wait,
 to 64 days. A topic is mastered by right use in free speech on three different days, never by
 exercises.
 
-Not built yet: the door for the service, the making of a lesson's blocks, and the review of a call.
+The round is a lesson on a topic, exercises on it, their answers, and a talk where it is used; what
+is heard there goes back into what is due. A lesson is written by one request and read through for
+mistakes by a second, and is not kept when one is found.
+
+Not built yet: the door for the service, and the review of a call.
 The kit needs a body whose core gives a kit a database and a request to the model (`core.db`,
 `core.model`: teneral #296, #297, #298).
 

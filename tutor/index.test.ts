@@ -123,3 +123,37 @@ real('an answer to an exercise on a habit is an observation of that habit, in an
   expect(checked).toContain(`${ids[0]}: not in the key (were): judge it yourself`);
   expect(await t.tutor_habits!({})).toContain('heard 1, wrong 0, right 1 in a row');
 });
+
+const LESSON = { title: 'Was и were', blocks: [
+  { kind: 'explain', text: 'В прошедшем времени у глагола be две формы.' },
+  { kind: 'forms', head: ['кто', 'форма'], rows: [['I, he, she, it', 'was'], ['we, you, they', 'were']] },
+  { kind: 'example', text: 'We were in Valencia last week.', mark: 'were', gloss: 'Мы были в Валенсии на прошлой неделе.' },
+  { kind: 'contrast', wrong: 'We was very angry.', right: 'We were very angry.', why: 'После we всегда were.' },
+  { kind: 'hint', text: 'Один человек — was, несколько — were.' },
+] };
+
+real('a lesson is made with the learner\'s own errors in it, read through by a second request, kept, and the topic stands as explained', async () => {
+  const asked: { system: string; prompt: string }[] = [];
+  const t = tools((system, prompt) => { asked.push({ system, prompt }); return system.startsWith('You write one short lesson') ? JSON.stringify(LESSON) : '[]'; });
+  await t.tutor_topics!({ action: 'place', level: 'A2' });
+  await t.tutor_observe!({ observations: [{ habit: 'was-were', ok: false, place: 'chat', said: 'We was talking', meant: 'We were talking' }] });
+  const said = await t.tutor_lesson!({ topic: 'past-simple', level: 'A2', about: ['Conferences.'] });
+  expect(said).toContain('read through with nothing found; past-simple stands as explained');
+  expect(said).toContain('# Was и were');
+  expect(said).toContain('• We **were** in Valencia last week. — Мы были в Валенсии на прошлой неделе.');
+  expect(said).toContain('✗ We was very angry.\n✓ We were very angry.');
+  expect(asked[0]!.system).toContain('Explanations, glosses and titles are in Russian');
+  expect(asked[0]!.prompt).toContain("this learner's own, heard wrong 1 time");
+  expect(asked[1]!.system).toContain('You check a language lesson');
+  expect(await t.tutor_topics!({ action: 'open' })).toContain('past-simple (A2, explained)');
+});
+
+real('a lesson in which the second reading finds a mistake is not kept, and the tutor is told what was found', async () => {
+  const t = tools((system) => (system.startsWith('You write one short lesson') ? JSON.stringify(LESSON) : JSON.stringify([{ where: 'После we всегда were.', why: 'In the present it is are.' }])));
+  const said = await t.tutor_lesson!({ topic: 'past-simple', level: 'A2' });
+  expect(said).toContain('Not kept: a second reading found a mistake in it.');
+  expect(said).toContain('"После we всегда were.": In the present it is are.');
+  expect(await t.tutor_topics!({ action: 'open' })).not.toContain('explained');
+  const broken = tools(() => JSON.stringify({ title: 't', blocks: [{ kind: 'example', text: 'We were late.', mark: 'was' }] }));
+  expect(await broken.tutor_lesson!({ topic: 'past-simple', level: 'A2' })).toContain('not sound as data (block 1: the marked part "was" is not in the example)');
+});
