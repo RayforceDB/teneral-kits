@@ -18,8 +18,10 @@ export interface Call {
   focus: { title: string; wrong: string; right: string }[];
   /** The topic of the last lesson, to lead the talk towards. */
   topic?: string;
-  /** Earlier talks worth coming back to, the best first. */
-  returns: string[];
+  /** Fresh subjects to offer today, the best first: none of them talked over in the last calls. */
+  subjects: string[];
+  /** What the last calls were about: the voice does not bring these up itself. */
+  spent: string[];
 }
 
 const NATIVE: Record<Call['native'], string> = {
@@ -52,7 +54,8 @@ function filled(template: string, c: Call): string {
   const today = [
     ...(c.focus.length === 0 ? [] : [`Listen for these, and correct them when they come:\n${c.focus.map((f) => `- ${f.title}: "${f.wrong}" → "${f.right}"`).join('\n')}`]),
     ...(c.topic === undefined ? [] : [`Their last lesson was "${c.topic}". Lead the talk where it is needed, without naming the lesson.`]),
-    ...(c.returns.length === 0 ? [] : [`Worth coming back to:\n${c.returns.map((r) => `- ${r}`).join('\n')}`]),
+    ...(c.subjects.length === 0 ? [] : [`Subjects to offer today, new ones:\n${c.subjects.map((r) => `- ${r}`).join('\n')}`]),
+    ...(c.spent.length === 0 ? [] : [`Already talked over in the last calls. Do not bring these up yourself and do not ask about them again; if the learner goes there, follow:\n${c.spent.map((r) => `- ${r}`).join('\n')}`]),
   ];
   const slots: Record<string, string> = {
     name: c.name, level: c.level, minutes: String(c.minutes), about, native: NATIVE[c.native], mode: MODE[c.mode],
@@ -65,15 +68,15 @@ function filled(template: string, c: Call): string {
 export const BRIEFING_CHARS = 30_000;
 
 /**
- * The briefing for a call, within `max` characters. One that is too long loses earlier talks
+ * The briefing for a call, within `max` characters. One that is too long loses subjects to offer
  * first, then what is known of the learner, each from its end; today's habits are never dropped.
  */
 export function briefing(template: string, call: Call, max: number = BRIEFING_CHARS): string {
-  const c: Call = { ...call, about: [...call.about], returns: [...call.returns] };
+  const c: Call = { ...call, about: [...call.about], subjects: [...call.subjects], spent: [...call.spent] };
   for (;;) {
     const text = filled(template, c);
     if (text.length <= max) return text;
-    if (c.returns.length > 0) c.returns.pop();
+    if (c.subjects.length > 1) c.subjects.pop();
     else if (c.about.length > 1) c.about.pop();
     else throw new Error(`the briefing does not fit in ${max} characters even without what is remembered: it is ${text.length}`);
   }

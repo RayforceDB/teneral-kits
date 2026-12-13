@@ -107,8 +107,9 @@ export default (env: { dir: string; core: Core }) => {
         name: { type: 'string', description: 'Your own name' }, level: { type: 'string' }, minutes: { type: 'integer' },
         mode: { type: 'string', enum: ['free', 'drill'], description: 'free: talk with little correcting (the default). drill: only when the learner asked for practice or today\'s plan has it' },
         native: { type: 'string', enum: ['explain', 'stuck', 'asked'], description: 'How much of the learner\'s own language: explain for a beginner, stuck (the default), asked' },
-        about: { type: 'array', items: { type: 'string' }, description: 'What you know of the learner that bears on a talk, the most telling first' },
-        returns: { type: 'array', items: { type: 'string' }, description: 'Earlier talks worth coming back to' },
+        about: { type: 'array', items: { type: 'string' }, description: 'Lasting facts of the learner as a person, the most telling first: who they are, their work, what they like, how they want to be spoken to. At most 6 short lines. Not what was said in the last call, and no orders to the voice: how it corrects, praises and listens is in the briefing already' },
+        subjects: { type: 'array', items: { type: 'string' }, description: 'Two to four fresh subjects to offer today, from their life and interests, a line each. None of them talked over in the last two calls: a learner led back to the same episode call after call stops wanting to call' },
+        spent: { type: 'array', items: { type: 'string' }, description: 'What the last two calls were about, a few words each: the voice will not bring these up itself' },
         topic: { type: 'string', description: 'The id of the topic of their last lesson' },
       } },
     },
@@ -117,10 +118,12 @@ export default (env: { dir: string; core: Core }) => {
       const a = args as Args;
       const topic = typeof a.topic === 'string' ? course.topics.find((t) => t.id === a.topic) : undefined;
       if (typeof a.topic === 'string' && topic === undefined) throw new Error(`${a.topic} is no topic of the course ${course.id}`);
+      const about = lines(a, 'about');
+      if (about.length > 6 || about.some((l) => l.length > 240)) throw new Error('about holds at most 6 lines of at most 240 characters: lasting facts of the person. What a call was about goes to spent, what to talk of today to subjects, and how the voice behaves is in the briefing already');
       const call: Call = {
         name: text(a, 'name'), level: text(a, 'level'), minutes: Number(a.minutes) > 0 ? Math.trunc(Number(a.minutes)) : 10,
         mode: a.mode === 'drill' ? 'drill' : 'free', native: a.native === 'explain' || a.native === 'asked' ? a.native : 'stuck',
-        about: lines(a, 'about'), returns: lines(a, 'returns'), ...(topic ? { topic: topic.title } : {}),
+        about, subjects: lines(a, 'subjects'), spent: lines(a, 'spent'), ...(topic ? { topic: topic.title } : {}),
         focus: kept.focus(today()).map((h) => ({ title: h.title || h.habit, wrong: h.wrong, right: h.good })),
       };
       const made = briefing(template, call);
