@@ -20,7 +20,7 @@ const model = (made: unknown[], answers: unknown[]): { ask: Ask; asked: { system
 };
 
 test('a set is asked for by one request and solved blind by a second that never sees a key', async () => {
-  const m = model(set, [1, 'are', 'We are in Spain.', 'the database is big']);
+  const m = model(set, ['are', 'are', 'We are in Spain.', 'the database is big']);
   const made = await make(m.ask, wanted, 't1');
   expect(made.kept.map((e) => e.id)).toEqual(['be-present-t1-1', 'be-present-t1-2', 'be-present-t1-3', 'be-present-t1-4']);
   expect(made.kept.every((e) => e.tests === 'be-present')).toBe(true);
@@ -35,7 +35,7 @@ test('a set is asked for by one request and solved blind by a second that never 
 });
 
 test('an exercise the blind solver answers otherwise is not kept, and why is said', async () => {
-  const made = await make(model(set, [1, 'were', 'we are in Spain', 'The database is big.']).ask, wanted, 't2');
+  const made = await make(model(set, ['are', 'were', 'we are in Spain', 'The database is big.']).ask, wanted, 't2');
   expect(made.kept.map((e) => e.kind)).toEqual(['choose', 'order', 'mend']);
   expect(made.dropped).toEqual([{ id: 'be-present-t2-2', why: 'solved blind as "were", and the key says "are"' }]);
 });
@@ -51,4 +51,11 @@ test('an exercise that is not sound as data never reaches the solver, and an ope
 
 test('a reply that holds no list is a failure that says so', async () => {
   await expect(make(async () => 'I cannot do that.', wanted, 't4')).rejects.toThrow('the model gave no list');
+});
+
+test('a choice is solved by the words of its option: a number would be read from 0 by one model and from 1 by the next', async () => {
+  const made = await make(model([set[0]], ['Are']).ask, wanted, 't5');
+  expect(made.kept).toHaveLength(1);
+  const numbered = await make(model([set[0]], [2]).ask, wanted, 't6');
+  expect(numbered.dropped).toEqual([{ id: 'be-present-t6-1', why: 'solved blind as 2, and the key says "are"' }]);
 });

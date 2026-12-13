@@ -93,12 +93,33 @@ real('a set of exercises is made, checked blind and kept for the learner; one so
   const t = tools((system, prompt) => {
     asked.push(system);
     if (system.startsWith('You write exercises')) { expect(prompt).toContain('Works with databases.'); return JSON.stringify(set); }
-    return JSON.stringify((JSON.parse(prompt) as { id: string }[]).map((e, i) => ({ id: e.id, answer: [1, 'were', 'The database is big.'][i] })));
+    return JSON.stringify((JSON.parse(prompt) as { id: string }[]).map((e, i) => ({ id: e.id, answer: ['are', 'were', 'The database is big.'][i] })));
   });
   const said = await t.tutor_exercises!({ tests: 'be-present', level: 'A2', count: 3, about: ['Works with databases.'] });
   expect(said).toContain('Asked for 3, kept 2');
   expect(said).toContain('solved blind as "were", and the key says "are"');
   expect(said).toContain('2 now wait for the learner on be-present.');
   expect(asked[0]).toContain('learner of English whose own language is Russian, at level A2');
+  // The tutor is shown what was kept, with the keys, to give to the learner itself.
+  expect(said).toContain('(choose): We ___ in Spain. [is / are]   key: are');
+  const ids = [...said.matchAll(/^- (\S+) \(/gm)].map((m) => m[1]!);
+  expect(ids).toHaveLength(2);
+  // And the answers come back by id: checked with no model, and set down.
+  const checked = await t.tutor_answer!({ answers: [{ exercise: ids[0], given: 'is' }, { exercise: ids[1], given: 'The database is big' }, { exercise: 'nope', given: 'x' }] });
+  expect(checked.split('\n')).toEqual([`${ids[0]}: wrong; the key: are`, `${ids[1]}: right`, 'nope: no exercise of this id was made']);
   await expect(t.tutor_exercises!({ tests: 'alchemy', level: 'A2' })).rejects.toThrow('is no topic of the course');
+});
+
+real('an answer to an exercise on a habit is an observation of that habit, in an exercise and not in free speech', async () => {
+  const t = tools((system, prompt) => (system.startsWith('You write exercises')
+    ? JSON.stringify([{ kind: 'fill', prompt: 'We ___ in Spain last year.', answers: ['were'] }, { kind: 'fill', prompt: 'The talks ___ easy.', answers: ['were'] }, { kind: 'fill', prompt: 'They ___ late.', answers: ['were'] }])
+    : JSON.stringify((JSON.parse(prompt) as { id: string }[]).map((e) => ({ id: e.id, answer: 'were' })))));
+  const said = await t.tutor_exercises!({ tests: 'was-were', level: 'A2', count: 3 });
+  const ids = [...said.matchAll(/^- (\S+) \(/gm)].map((m) => m[1]!);
+  const checked = await t.tutor_answer!({ answers: [{ exercise: ids[0], given: 'was' }, { exercise: ids[1], given: 'were' }, { exercise: ids[2], given: 'have been' }] });
+  expect(checked).toContain(`${ids[2]}: not in the key (were): judge it yourself`);
+  expect(await t.tutor_habits!({})).toContain('was-were (past-simple): Was used for we/you/they');
+  // A typed answer the key does not hold is the tutor's to judge, so only the right one was set down here.
+  expect(checked).toContain(`${ids[0]}: not in the key (were): judge it yourself`);
+  expect(await t.tutor_habits!({})).toContain('heard 1, wrong 0, right 1 in a row');
 });

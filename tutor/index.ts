@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { briefing, type Call } from './briefing';
 import { faultsOfCourse, open, type Course, type Standing } from './course';
 import { faultsOfExercise, type Exercise } from './shapes';
+import { check as verdictOn } from './check';
 import { make } from './make';
 import { LAYOUT, store, type Db, type Habit, type Observation } from './store';
 
@@ -25,6 +26,12 @@ const items = (a: Args, name: string): Args[] => {
 };
 const lines = (a: Args, name: string): string[] => (Array.isArray(a[name]) ? (a[name] as unknown[]).map(String).filter((l) => l.trim() !== '') : []);
 const today = (): string => new Date().toISOString().slice(0, 10);
+/** An exercise as the tutor is shown it: what the learner sees, then its key. */
+function shown(e: Exercise): string {
+  const seen = e.kind === 'choose' ? `${e.prompt} [${e.options.join(' / ')}]` : e.kind === 'order' ? `${e.prompt} [${[...e.words].sort((a, b) => a.localeCompare(b)).join(' / ')}]` : e.kind === 'mend' ? `${e.prompt} ${e.wrong}` : e.kind === 'match' ? `${e.prompt} [${e.left.join(' / ')}] with [${[...e.right].sort((a, b) => a.localeCompare(b)).join(' / ')}]` : e.prompt;
+  const key = e.kind === 'choose' ? e.options[e.answer] : e.kind === 'match' ? e.right.join(' / ') : 'answers' in e ? e.answers.join(' | ') : '';
+  return `- ${e.id} (${e.kind}): ${seen}   key: ${key}`;
+}
 /** A language's tag as it is said to a model. */
 const NATIVE: Record<string, string> = { ru: 'Russian', en: 'English', es: 'Spanish', de: 'German', fr: 'French' };
 
@@ -204,10 +211,38 @@ export default (env: { dir: string; core: Core }) => {
       return [
         `Asked for ${count}, kept ${made.kept.length}${made.kept.length === 0 ? '' : `: ${made.kept.map((e) => `${e.id} (${e.kind})`).join(', ')}`}.`,
         ...made.dropped.map((d) => `Dropped ${d.id}: ${d.why}`),
-        ...(made.kept.length === 0 ? ['Nothing is kept: ask again, or set this one yourself.'] : [`${kept.waiting(id).length} now wait for the learner on ${id}.`]),
+        ...(made.kept.length === 0 ? ['Nothing is kept: ask again, or set this one yourself.'] : [`${kept.waiting(id).length} now wait for the learner on ${id}. Give them as they are, without the keys, and hand each answer to tutor_answer by its id:`, ...made.kept.map(shown)]),
       ].join('\n');
     },
   };
 
-  return { tools: [observe, habits, brief, topics, check, exercises] };
+  const answer = {
+    spec: {
+      name: 'tutor_answer',
+      description: 'Hand over your learner\'s answers to exercises that were made for them, each by the exercise\'s id. Each is checked against its key with no model asked and set down; a wrong answer to an exercise on a habit is set down as an observation of that habit too, and a right one as a right use in an exercise. Where the key cannot settle it (another answer may be as right) you are told to judge it yourself. `given` is: for a choice the option\'s words, for a gap the word, for tiles or a sentence to mend the sentence, for a matching the right side in the learner\'s order.',
+      parameters: { type: 'object', required: ['answers'], properties: { answers: { type: 'array', items: { type: 'object', required: ['exercise', 'given'], properties: { exercise: { type: 'string' }, given: {} } } } } },
+    },
+    async run(args: unknown): Promise<string> {
+      const given = items(args as Args, 'answers');
+      if (given.length === 0) throw new Error('answers is needed: at least one');
+      const habitsNow = new Set([...kept.habits().map((h) => h.habit), ...pitfalls.keys()]);
+      const out: string[] = [], seen: Observation[] = [];
+      for (const g of given) {
+        const e = kept.exercise(String(g.exercise)) as Exercise | null;
+        if (e === null) { out.push(`${String(g.exercise)}: no exercise of this id was made`); continue; }
+        const said = e.kind === 'choose' && typeof g.given === 'string' ? e.options.findIndex((o) => o.trim().toLowerCase() === String(g.given).trim().toLowerCase()) : g.given;
+        const v = verdictOn(e, said);
+        kept.answered({ exercise: e.id, tests: e.tests, kind: e.kind, verdict: v.verdict, given: typeof g.given === 'string' ? g.given : JSON.stringify(g.given) });
+        if (v.verdict !== 'ask' && habitsNow.has(e.tests)) seen.push({ habit: e.tests, ok: v.verdict === 'right', place: 'exercise', said: typeof g.given === 'string' ? g.given : JSON.stringify(g.given), meant: v.expected ?? (typeof g.given === 'string' ? g.given : '') });
+        out.push(`${e.id}: ${v.verdict === 'right' ? 'right' : v.verdict === 'wrong' ? `wrong; the key: ${v.expected}${e.after ? `. ${e.after}` : ''}` : `not in the key (${v.expected ?? 'open'}): judge it yourself, and if it shows a habit set that down with tutor_observe`}`);
+      }
+      if (seen.length > 0) {
+        for (const id of new Set(seen.map((o) => o.habit))) { const p = pitfalls.get(id); if (p !== undefined && !kept.habits().some((h) => h.habit === id && h.title !== '')) kept.name(p); }
+        kept.observe(seen);
+      }
+      return out.join('\n');
+    },
+  };
+
+  return { tools: [observe, habits, brief, topics, check, exercises, answer] };
 };
