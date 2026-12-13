@@ -151,6 +151,8 @@ real('a lesson is made with the learner\'s own errors in it, read through by a s
   expect(said).toContain('✗ We was very angry.\n✓ We were very angry.');
   expect(asked[0]!.system).toContain('Explanations, glosses and titles are in Russian');
   expect(asked[0]!.prompt).toContain("this learner's own, heard wrong 1 time");
+  // The learner's own sentence is given to the writer, for the lesson's contrasts.
+  expect(asked[0]!.prompt).toContain('"We was talking" for "We were talking"');
   expect(asked[1]!.system).toContain('You check a language lesson');
   expect(await t.tutor_topics!({ action: 'open' })).toContain('past-simple (A2, explained)');
 });

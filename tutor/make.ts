@@ -23,7 +23,7 @@ export interface Made { kept: Exercise[]; dropped: { id: string; why: string }[]
 
 const SHAPES = `Each exercise is one JSON object with "id", "kind", "prompt" and, where it helps, "after" (one short sentence said after an error). Kinds:
 - {"kind":"choose","options":[...],"answer":<index of the one right option>}
-- {"kind":"fill","prompt":"a sentence with exactly one gap written ___","answers":[every form that is right in the gap]}
+- {"kind":"fill","prompt":"a sentence with exactly one gap written ___","answers":[every form that is right in the gap],"wrongs":[the forms a learner would wrongly put there, the typical error first]}
 - {"kind":"order","words":[the words of the answer, shuffled, plus one or two that do not belong],"answers":["the sentence"]}
 - {"kind":"mend","wrong":"a sentence with the one typical error","answers":["the sentence put right"]}
 - {"kind":"match","left":[...],"right":[...]} where left[i] goes with right[i], and no item fits two.`;
@@ -99,6 +99,8 @@ export interface LessonWanted {
   covers: string[];
   /** The errors to warn of: the course's for this topic, and the learner's own habits in it first. */
   pitfalls: { wrong: string; right: string; note?: string }[];
+  /** What this learner really said and what was meant, the latest first: the lesson's own examples of the errors. */
+  said: { said: string; meant: string }[];
   level: string;
   teaches: string;
   native: string;
@@ -120,7 +122,7 @@ const lessonSystem = (w: LessonWanted): string => `You write one short lesson fo
 
 ${BLOCKS}
 
-Rules. Six to nine blocks: begin with an explanation, show examples before more rules, use a table only where forms are learned as a set, give one contrast for each error named below, end with a hint. Explanations, glosses and titles are in ${w.explainIn}; every example is in ${w.teaches}. Say only what is true of ${w.teaches} as educated speakers use it; no rule that has exceptions you do not mention. Use only words a learner of level ${w.level} knows. Take the examples from this learner's own life where you can.`;
+Rules. Six to nine blocks: begin with an explanation, show examples before more rules, use a table only where forms are learned as a set, give one contrast for each error named below, end with a hint. Explanations, glosses and titles are in ${w.explainIn}; every example is in ${w.teaches}. Say only what is true of ${w.teaches} as educated speakers use it; no rule that has exceptions you do not mention. Use only words a learner of level ${w.level} knows. Cover everything the lesson is said to cover, each thing at least by an example. Where the learner's own sentences are given, use those for the contrasts in place of invented ones, and take the other examples from this learner's own life.`;
 
 const reviewerSystem = (teaches: string): string => `You check a language lesson for mistakes before a learner reads it. Read every sentence of ${teaches} in it and every rule it states. Answer with a JSON array of the mistakes you are sure of, each {"where": "the words at fault, copied", "why": "one sentence"}: a sentence that is not correct ${teaches}, a "wrong" form that is in fact acceptable, a rule that is false or has an exception it hides, a marked part that does not show what the text says. Answer [] if there are none. Do not report style, and do not report what you only would have written differently.`;
 
@@ -134,7 +136,8 @@ function objectIn(reply: string): Record<string, unknown> {
 export async function lesson(ask: Ask, wanted: LessonWanted, id: string): Promise<{ lesson: Lesson; faults: string[]; found: { where: string; why: string }[] }> {
   const about = wanted.about.length === 0 ? '' : `\nWhat this learner cares about:\n${wanted.about.map((a) => `- ${a}`).join('\n')}`;
   const errors = wanted.pitfalls.length === 0 ? '' : `\nErrors to warn of:\n${wanted.pitfalls.map((p) => `- "${p.wrong}" for "${p.right}"${p.note ? ` (${p.note})` : ''}`).join('\n')}`;
-  const given = objectIn(await ask({ system: lessonSystem(wanted), prompt: `The lesson is on: ${wanted.title}. It covers: ${wanted.covers.join('; ')}.${errors}${about}` }));
+  const own = wanted.said.length === 0 ? '' : `\nWhat this learner really said, and what was meant:\n${wanted.said.map((s) => `- "${s.said}" for "${s.meant}"`).join('\n')}`;
+  const given = objectIn(await ask({ system: lessonSystem(wanted), prompt: `The lesson is on: ${wanted.title}. It covers: ${wanted.covers.join('; ')}.${errors}${own}${about}` }));
   const made: Lesson = { id, topic: wanted.topic, title: typeof given.title === 'string' ? given.title : wanted.title, blocks: Array.isArray(given.blocks) ? given.blocks as Block[] : [] };
   const faults = faultsOfLesson(made);
   if (faults.length > 0) return { lesson: made, faults, found: [] };

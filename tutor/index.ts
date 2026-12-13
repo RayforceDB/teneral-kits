@@ -236,7 +236,7 @@ export default (env: { dir: string; core: Core }) => {
       const theirs = new Set(own.map((p) => p.wrong));
       const native = NATIVE[course.native] ?? course.native;
       const made = await makeLesson(env.core.model, {
-        topic: id, title: topic.title, covers: topic.covers, level, teaches: course.subject, native, about: lines(a, 'about'),
+        topic: id, title: topic.title, covers: topic.covers, level, teaches: course.subject, native, about: lines(a, 'about'), said: kept.saidWrong(id),
         pitfalls: [...own, ...topic.pitfalls.filter((p) => !theirs.has(p.wrong)).map((p) => ({ wrong: p.wrong, right: p.right, ...(p.note ? { note: p.note } : {}) }))],
         // A beginner is explained to in their own language; from the course's last level on, in the one they learn.
         explainIn: course.levels.indexOf(level) >= course.levels.length - 1 && course.levels.length > 1 ? `simple ${course.subject}` : native,
@@ -268,7 +268,7 @@ export default (env: { dir: string; core: Core }) => {
         const v = verdictOn(e, said);
         kept.answered({ exercise: e.id, tests: e.tests, kind: e.kind, verdict: v.verdict, given: typeof g.given === 'string' ? g.given : JSON.stringify(g.given) });
         if (v.verdict !== 'ask' && habitsNow.has(e.tests)) seen.push({ habit: e.tests, ok: v.verdict === 'right', place: 'exercise', said: typeof g.given === 'string' ? g.given : JSON.stringify(g.given), meant: v.expected ?? (typeof g.given === 'string' ? g.given : '') });
-        out.push(`${e.id}: ${v.verdict === 'right' ? 'right' : v.verdict === 'wrong' ? `wrong; the key: ${v.expected}${e.after ? `. ${e.after}` : ''}` : `not in the key (${v.expected ?? 'open'}): judge it yourself, and if it shows a habit set that down with tutor_observe`}`);
+        out.push(`${e.id}: ${v.verdict === 'right' ? 'right' : v.verdict === 'wrong' ? `wrong; the key: ${String(v.expected).replace(/[.!?]+$/, '')}${e.after ? `. ${e.after}` : ''}` : `not in the key (${v.expected ?? 'open'}): judge it yourself, and if it shows a habit set that down with tutor_observe`}`);
       }
       if (seen.length > 0) {
         for (const id of new Set(seen.map((o) => o.habit))) { const p = pitfalls.get(id); if (p !== undefined && !kept.habits().some((h) => h.habit === id && h.title !== '')) kept.name(p); }

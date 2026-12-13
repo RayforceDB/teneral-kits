@@ -32,8 +32,8 @@ interface Asked {
 
 export type Exercise =
   | (Asked & { kind: 'choose'; options: string[]; answer: number })
-  /** One gap, `___`, typed into. Every answer that is right is listed. */
-  | (Asked & { kind: 'fill'; answers: string[] })
+  /** One gap, `___`, typed into. Every answer that is right is listed; `wrongs` are answers known to be wrong, the typical error among them, so that they need nobody's judgement. */
+  | (Asked & { kind: 'fill'; answers: string[]; wrongs?: string[] })
   /** Pairs by position: `left[i]` goes with `right[i]`. The application shuffles one side. */
   | (Asked & { kind: 'match'; left: string[]; right: string[] })
   /** Tiles put in order. `words` may hold tiles that belong to no answer. */
@@ -71,6 +71,7 @@ export function faultsOfExercise(e: Exercise): string[] {
       if (gaps > 1) faults.push('the prompt has more than one gap');
       if (e.answers.length === 0) faults.push('it has no answer');
       if (e.answers.some(blank)) faults.push('an answer is empty');
+      if ((e.wrongs ?? []).some((w) => e.answers.some((a) => a.trim().toLowerCase() === w.trim().toLowerCase()))) faults.push('an answer is listed as right and as wrong');
       break;
     }
     case 'match': {
