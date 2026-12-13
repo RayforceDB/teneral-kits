@@ -37,7 +37,7 @@ export default (env: { dir: string; core: Core }) => {
   const observe = {
     spec: {
       name: 'tutor_observe',
-      description: 'Set down what you heard from your learner: each case of a habit, wrong or right. A right use counts as much as a wrong one: it is how a habit fades and a topic is mastered. `habit` is a pitfall\'s id from the course, or an id of your own (small letters and hyphens) for a habit the course does not name; name a habit of your own once, in `names`. Use it after a call, when you judge a free answer, and when you see it in chat.',
+      description: 'Set down what you heard from your learner: each case of a habit, wrong or right. A right use counts as much as a wrong one: it is how a habit fades and a topic is mastered; but it is set down only for a habit they already have or a pitfall of the course, since a sentence that is merely right shows nothing. `habit` is a pitfall\'s id from the course: look for it first (`tutor_topics` with `pitfalls` and a few words), because the course names most of what a learner of this language gets wrong, and two ids for one habit split its count. Only where the course has none, give an id of your own (small letters and hyphens) and say once what it is, in `names`. Use it after a call, when you judge a free answer, and when you see it in chat.',
       parameters: { type: 'object', required: ['observations'], properties: {
         observations: { type: 'array', items: { type: 'object', required: ['habit', 'ok', 'place', 'said', 'meant'], properties: {
           habit: { type: 'string' }, ok: { type: 'boolean', description: 'true: they used it rightly by themselves' }, place: { type: 'string', enum: ['call', 'exercise', 'chat'] },
@@ -57,9 +57,14 @@ export default (env: { dir: string; core: Core }) => {
         if (typeof o.ok !== 'boolean' || !['call', 'exercise', 'chat'].includes(o.place)) throw new Error(`the observation of ${o.habit} needs ok (true or false) and place (call, exercise or chat)`);
         if (!named.has(o.habit) && !naming.has(o.habit)) {
           const pitfall = pitfalls.get(o.habit);
+          if (pitfall === undefined && o.ok) throw new Error(`${o.habit} is no habit of this learner and no pitfall of the course, and a right use is set down only for one of those: a sentence that is merely right is no observation`);
           if (pitfall === undefined) throw new Error(`${o.habit} is no pitfall of the course and has no name yet: say what it is in names (habit, topic, title, wrong, good)`);
           naming.set(o.habit, pitfall);
         }
+      }
+      for (const h of naming.values()) {
+        if (!pitfalls.has(h.habit) && !course.topics.some((t) => t.id === h.topic)) throw new Error(`the habit ${h.habit} is of the topic ${String(h.topic)}, which is no topic of the course: see tutor_topics`);
+        if (!pitfalls.has(h.habit) && seen.some((o) => o.habit === h.habit && o.ok) && !seen.some((o) => o.habit === h.habit && !o.ok)) throw new Error(`${h.habit} is named with a right use alone: a habit begins with what was wrong`);
       }
       for (const h of naming.values()) kept.name(h);
       kept.observe(seen);
@@ -114,8 +119,8 @@ export default (env: { dir: string; core: Core }) => {
   const topics = {
     spec: {
       name: 'tutor_topics',
-      description: `Your learner's place on the map of the course (${course.subject}). \`open\` lists the topics they may work on now, in order, with what each covers and its typical errors. \`place\` puts a learner who already knows some of it on the map: give their \`level\` (\${course.levels.join(', ')}), and every topic of the levels before it is taken as in practice, not as mastered, so that what they do not really have still shows in free speech. Place a learner once, when you meet them or when the map proves wrong for them. \`stand\` sets down where they now stand with one: explained (a lesson was given), practice (the exercises go well), mastered. Mastered is not yours to give on exercises: it needs right use in free speech on ${MASTERY_DAYS} different days.`,
-      parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string', enum: ['open', 'place', 'stand'] }, level: { type: 'string', description: 'For place: the level the learner is at' }, topic: { type: 'string' }, stands: { type: 'string', enum: ['explained', 'practice', 'mastered'] }, why: { type: 'string', description: 'On what evidence' } } },
+      description: `Your learner's place on the map of the course (${course.subject}). \`open\` lists the topics they may work on now, in order, with what each covers and its typical errors. \`place\` puts a learner who already knows some of it on the map: give their \`level\` (\${course.levels.join(', ')}), and every topic of the levels before it is taken as in practice, not as mastered, so that what they do not really have still shows in free speech. Place a learner once, when you meet them or when the map proves wrong for them. \`pitfalls\` finds the course's typical errors by a few words of \`query\` (the wrong form, or what it is about), over every level: use it before you give a habit an id of your own. \`stand\` sets down where they now stand with one: explained (a lesson was given), practice (the exercises go well), mastered. Mastered is not yours to give on exercises: it needs right use in free speech on ${MASTERY_DAYS} different days.`,
+      parameters: { type: 'object', required: ['action'], properties: { action: { type: 'string', enum: ['open', 'place', 'pitfalls', 'stand'] }, query: { type: 'string', description: 'For pitfalls: a few words' }, level: { type: 'string', description: 'For place: the level the learner is at' }, topic: { type: 'string' }, stands: { type: 'string', enum: ['explained', 'practice', 'mastered'] }, why: { type: 'string', description: 'On what evidence' } } },
     },
     async run(args: unknown): Promise<string> {
       const a = args as Args;
@@ -124,6 +129,15 @@ export default (env: { dir: string; core: Core }) => {
         const now = open(course, standing);
         if (now.length === 0) return 'Every topic of the course is mastered.';
         return now.map((t) => `${t.id} (${t.level}, ${standing[t.id] ?? 'new'}): ${t.title}. Covers: ${t.covers.join('; ')}. Mastered when: ${t.mastered}${t.pitfalls.length === 0 ? '' : ` Typical errors: ${t.pitfalls.map((p) => `${p.id} "${p.wrong}"`).join(', ')}.`}`).join('\n');
+      }
+      if (a.action === 'pitfalls') {
+        const words = text(a, 'query').toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((w) => w.length > 1);
+        const scored = course.topics.flatMap((t) => t.pitfalls.map((p) => {
+          const hay = `${p.id} ${p.title} ${p.wrong} ${p.right} ${p.note ?? ''} ${t.title}`.toLowerCase();
+          return { p, t, hits: words.filter((w) => hay.includes(w)).length };
+        })).filter((x) => x.hits > 0).sort((x, y) => y.hits - x.hits).slice(0, 8);
+        if (scored.length === 0) return `No pitfall of the course ${course.id} has any of these words. If it is a real habit, name it yourself in tutor_observe.`;
+        return scored.map(({ p, t }) => `${p.id} (${t.id}, ${t.level}): ${p.title} — "${p.wrong}" → "${p.right}"`).join('\n');
       }
       if (a.action === 'place') {
         const level = text(a, 'level');
@@ -135,7 +149,7 @@ export default (env: { dir: string; core: Core }) => {
         const now = open(course, kept.standing() as Record<string, Standing>);
         return `Placed at ${level}: ${below.length} topic${below.length === 1 ? '' : 's'} of the levels before it taken as in practice, none as mastered. Open now: ${now.map((t) => t.id).join(', ')}.`;
       }
-      if (a.action !== 'stand') throw new Error('action is open, place or stand');
+      if (a.action !== 'stand') throw new Error('action is open, place, pitfalls or stand');
       const id = text(a, 'topic');
       if (!course.topics.some((t) => t.id === id)) throw new Error(`${id} is no topic of the course ${course.id}`);
       const stands = text(a, 'stands');
