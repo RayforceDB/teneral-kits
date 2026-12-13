@@ -30,7 +30,7 @@ const NATIVE: Record<Call['native'], string> = {
 
 const MODE: Record<Call['mode'], string> = {
   free: [
-    'This is free talk. Correct lightly, at the right moment, and little.',
+    'This is free talk. Correct lightly, at the right moment, and little, but do correct: a talk of several minutes in which the learner made errors and heard none of them put right has failed them.',
     '- Only after the learner has finished a long phrase or a few turns, never in the middle.',
     '- At most one or two corrections at a time: the ones that matter most for being understood, and the ones listed under Today. Let the rest go.',
     '- The way: say their sentence back correctly as part of your reply, with a slight stress on the corrected part, and continue the conversation. No lecture, no grammar terms.',
