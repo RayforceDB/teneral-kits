@@ -12,6 +12,8 @@ test('the test has a few items of every level, each a pitfall of the course with
   expect(new Set(all.map((i) => i.id)).size).toBe(all.length);
   const pitfalls = new Map(course.topics.flatMap((t) => t.pitfalls.map((p) => [p.id, p] as const)));
   for (const i of all) { expect(i.options[i.answer]).toBe(pitfalls.get(i.id)!.right); expect(i.options[1 - i.answer]).toBe(pitfalls.get(i.id)!.wrong); }
+  // No item needs a note in brackets to be told right from wrong.
+  for (const i of all) expect(i.options.join(' ')).not.toMatch(/[()]/);
   // The right form is not always on the same side, and the test is the same at every look.
   expect(new Set(all.map((i) => i.answer)).size).toBe(2);
   expect(items(course)).toEqual(all);
