@@ -45,8 +45,8 @@ test('a first call says so, and asks for nothing that is not known', () => {
 
 test('a briefing too long for the session loses what it can best do without, from the end of each list, and says so', () => {
   const many = { ...call, subjects: Array.from({ length: 400 }, (_, i) => `Talk ${i}: ${'x'.repeat(200)}`), about: Array.from({ length: 50 }, (_, i) => `Fact ${i}`) };
-  const text = briefing(template, many, 6000);
-  expect(text.length).toBeLessThanOrEqual(6000);
+  const text = briefing(template, many, 7000);
+  expect(text.length).toBeLessThanOrEqual(7000);
   expect(text).toContain('Talk 0:');
   expect(text).not.toContain('Talk 399:');
   expect(text).toContain('"We in Spain." → "We are in Spain."');
@@ -60,6 +60,11 @@ test('the voice is told to make no listening sounds, not to open its turns with 
   expect(text).toContain('avoid repeated acknowledgments');
   expect(text).toContain('Never say that you do not remember what is written above.');
   expect(text).toContain('Delegation policy:\nBackend tools:');
+});
+
+test('the call stays in English when the learner asks for Russian', () => {
+  expect(template).toContain('do not move the conversation into Russian');
+  expect(template).toContain('Never give a reply that is in Russian only.');
 });
 
 test('the voice is given new subjects to offer and told what is spent, so a call does not go round the last one', () => {
