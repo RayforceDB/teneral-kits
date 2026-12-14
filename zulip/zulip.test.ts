@@ -835,6 +835,28 @@ test('queue failures back off and recovery is observable without ids, credential
   } finally { console.error = original; }
 });
 
+test('a conversation of several is a shared place: addressed only by a mention, and named as a group', async () => {
+  const pages: unknown[][] = [[
+    { id: 1, sender_id: 8, sender_full_name: 'Bo', type: 'private', content: '@**Mica** is it yours?', flags: ['mentioned'], display_recipient: [{ id: 8 }, { id: 99 }, { id: 7 }] },
+    { id: 2, sender_id: 7, sender_full_name: 'Ann', type: 'private', content: 'they are busy', flags: [], display_recipient: [{ id: 8 }, { id: 99 }, { id: 7 }] },
+    { id: 3, sender_id: 7, sender_full_name: 'Ann', type: 'private', content: 'just us', flags: [], display_recipient: [{ id: 99 }, { id: 7 }] },
+  ]];
+  const send = (async (url: URL) => {
+    if (url.pathname === '/api/v1/users/me') return new Response(JSON.stringify({ user_id: 99, full_name: 'Mica' }));
+    return new Response(JSON.stringify({ messages: pages.shift() ?? [] }));
+  }) as unknown as typeof fetch;
+  const heard: string[] = [];
+  const got: Stimulus[] = [];
+  const p = zulipPoller({ baseline: false, credentials, events: () => [], send, heard: (m, how) => heard.push(`${m.id} ${m.kind} ${m.where}: ${how}`) }, s => got.push(s));
+  await p.poll();
+  expect(heard).toEqual(['1 channel a group conversation: mention', '2 channel a group conversation: none', '3 direct a direct message: dm']);
+  // The mention wakes as a mention, and its line says who else reads the answer; the unmentioned word is not told as a private one.
+  expect(got[0]!.text).toStartWith('Zulip mention 1\n');
+  expect(got[0]!.text).toContain('"type":"group","with":[7,8]');
+  expect(got.some(s => s.text.startsWith('Zulip private 2\n'))).toBe(false);
+  expect(got.some(s => s.text.startsWith('Zulip private 3\n'))).toBe(true);
+});
+
 test('each direct conversation is a place of its own, by who is in it besides the agent, and every message taken is reported for the record', async () => {
   const heard: string[] = [];
   const pages: unknown[][] = [[
@@ -848,7 +870,8 @@ test('each direct conversation is a place of its own, by who is in it besides th
   }) as unknown as typeof fetch;
   const p = zulipPoller({ baseline: false, credentials, events: () => [], send, heard: (m, how) => heard.push(`${m.sender?.name} in ${m.place}: ${how}`) }, () => {});
   await p.poll();
-  expect(heard).toEqual(['Ann in dm:7: dm', 'Mica in dm:7: own', 'Bo in dm:7,8: dm']);
+  // A conversation of several is a shared place: what is said there with no mention is not said to the agent.
+  expect(heard).toEqual(['Ann in dm:7: dm', 'Mica in dm:7: own', 'Bo in dm:7,8: none']);
 });
 
 

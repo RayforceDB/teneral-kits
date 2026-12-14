@@ -210,6 +210,7 @@ export function zulipPoller(o: Options) {
     const ids = Array.isArray(m.display_recipient) ? m.display_recipient.map((p: any) => p?.id).filter((id: unknown): id is number => Number.isSafeInteger(id) && id !== identity!.id) : [];
     return (ids.length > 0 ? ids : [m.sender_id]).sort((x: number, y: number) => x - y);
   };
+  const shared = (m: any): boolean => sharedOf(m, identity!.id);
   /** A Zulip message as the body takes it. Who wrote it is the API's word, never a display name or message content; whose word that is, the body says. */
   function toChat(c: Credentials, m: any, again = false): Message {
     const mentioned = Array.isArray(m.flags) && m.flags.includes('mentioned');
@@ -223,16 +224,17 @@ export function zulipPoller(o: Options) {
     return {
       ...(oneToOne ? { privateAudience: { audience: 'one-to-one', conversationId: JSON.stringify([new URL(c.site).origin, self, peer]) } } : {}),
       // A direct conversation is a place of its own, by who is in it besides the agent.
-      id: m.id, place: m.type === 'private' ? `dm:${direct(m).join(',')}` : `${m.stream_id}\n${m.subject}`, kind: m.type === 'private' ? 'direct' : 'channel',
+      id: m.id, place: m.type === 'private' ? `dm:${direct(m).join(',')}` : `${m.stream_id}\n${m.subject}`, kind: m.type === 'private' && !shared(m) ? 'direct' : 'channel',
       ...(Number.isSafeInteger(m.sender_id) ? { sender: { id: String(m.sender_id), name: text(m.sender_full_name, 200) || `user ${m.sender_id}` } } : {}),
-      ...(m.type === 'stream' && typeof m.display_recipient === 'string' ? { where: `#${text(m.display_recipient, 100)}` } : m.type === 'private' ? { where: 'a direct message' } : {}),
+      ...(m.type === 'stream' && typeof m.display_recipient === 'string' ? { where: `#${text(m.display_recipient, 100)}` } : m.type === 'private' ? { where: shared(m) ? 'a group conversation' : 'a direct message' } : {}),
       ...(m.type === 'stream' && Number.isSafeInteger(m.stream_id) ? { channel: { id: String(m.stream_id), name: `#${text(m.display_recipient, 100) || m.stream_id}` } } : {}),
       own: m.sender_id === identity!.id, bot: everyone?.get(m.sender_id)?.bot, mentioned, text: text(m.content, 6000), ...(again ? { again } : {}), current,
       // Zulip's quote-and-reply names the quoted author by a silent mention with their id.
       answers: text(m.content, 6000).includes(`|${identity!.id}** [`),
       line: JSON.stringify({
         sender_id: m.sender_id, sender: text(m.sender_full_name, 200),
-        type: m.type, stream_id: m.stream_id, ...(m.type === 'stream' && typeof m.display_recipient === 'string' ? { stream: text(m.display_recipient, 100) } : {}), topic: text(m.subject, 200),
+        // A group conversation is named as one, with who else is in it: `private` would read as a word for the agent alone.
+        type: shared(m) ? 'group' : m.type, ...(shared(m) ? { with: direct(m) } : {}), stream_id: m.stream_id, ...(m.type === 'stream' && typeof m.display_recipient === 'string' ? { stream: text(m.display_recipient, 100) } : {}), topic: text(m.subject, 200),
         mentioned, self: false,
         timestamp: m.timestamp, ...(Number.isSafeInteger(m.timestamp) ? { at: new Date(m.timestamp * 1000).toISOString() } : {}),
         ...(m.last_edit_timestamp ? { edited: true } : {}), content: text(m.content, 6000),
@@ -390,7 +392,7 @@ export function zulipPoller(o: Options) {
         if (!current()) return;
         await attention.take(toChat(c, m));
         if (!current()) return;
-        if (m.type === 'private' || (Array.isArray(m.flags) && m.flags.includes('mentioned'))) addressed.add(m.id);
+        if ((m.type === 'private' && !shared(m)) || (Array.isArray(m.flags) && m.flags.includes('mentioned'))) addressed.add(m.id);
         // Advanced only when the message was taken: a stimulus that could not be journaled is fetched again,
         // and a page of the agent's own messages still moves on so later traffic is reachable.
         cursor = m.id;
@@ -553,7 +555,7 @@ export function zulipReactionPoller(o: Options) {
       if (m && typeof m === 'object') {
         const muted = m.type === 'stream' && Number.isSafeInteger(m.stream_id)
           && o.line.mode({ id: String(m.stream_id), name: `#${typeof m.display_recipient === 'string' ? m.display_recipient.slice(0, 100) : m.stream_id}` }) === 'muted';
-        mine = !muted && (m.sender_id === identity!.id || m.type === 'private' || (Array.isArray(m.flags) && m.flags.includes('mentioned')));
+        mine = !muted && (m.sender_id === identity!.id || (m.type === 'private' && !sharedOf(m, identity!.id)) || (Array.isArray(m.flags) && m.flags.includes('mentioned')));
       }
     } catch { /* a message that cannot be read is none of its business */ }
     whose.set(id, mine);
@@ -788,19 +790,25 @@ async function request(c: Credentials, send: typeof fetch, path: string, method:
   if (data?.result !== 'success') throw new Error('Zulip request was not successful');
   return data;
 }
-export function replyRoute(message: any, self: number, group = false): Record<string, string> {
+/**
+ * Whether a direct conversation holds more people than the agent and one other. Such a conversation is a shared
+ * place, as a stream's topic is: what is said in it is addressed to the agent only when it is mentioned, and
+ * an answer belongs there, where all of them read it. Morsel, 14 Dec 2026: asked by name in a conversation of
+ * three, he answered the asker alone, so that for the others he had said nothing; and when his owner then
+ * wrote to the asker there, he took it as a private word to himself and answered his owner alone.
+ */
+export const sharedOf = (m: any, self: number): boolean => m?.type === 'private' && Array.isArray(m.display_recipient)
+  && m.display_recipient.filter((p: any) => Number.isSafeInteger(p?.id) && p.id !== self).length > 1;
+export function replyRoute(message: any, self: number, _group = false): Record<string, string> {
   if (message.type === 'stream' && Number.isSafeInteger(message.stream_id) && typeof message.subject === 'string') {
     return { type: 'stream', to: String(message.stream_id), topic: message.subject };
   }
   if (message.type === 'private' && Array.isArray(message.display_recipient)) {
     const ids = message.display_recipient.map((p: any) => p.id).filter((id: unknown) => Number.isSafeInteger(id) && id !== self);
-    // A group DM is not a private one-to-one conversation. Never copy its whole recipient
-    // list for an ordinary reply: private owner work must not leak to the other participants.
-    // An explicit group=true is required when the reply really is for everyone in that DM.
-    if (ids.length === 1 || group) return { type: 'direct', to: JSON.stringify(ids) };
-    if (Number.isSafeInteger(message.sender_id) && message.sender_id > 0 && message.sender_id !== self) {
-      return { type: 'direct', to: JSON.stringify([message.sender_id]) };
-    }
+    // An answer goes where the question was asked. In a conversation of several that is the conversation: answered to
+    // its sender alone, the others see a question that nobody answered. What is private to the owner is kept out of
+    // it as out of a stream, by what the agent says, not by where the answer is sent.
+    if (ids.length >= 1) return { type: 'direct', to: JSON.stringify(ids) };
   }
   throw new Error('Cannot safely route a reply to this message');
 }
@@ -809,8 +817,8 @@ function integer(value: unknown): number {
   return value;
 }
 export const zulipReply = {
-  spec: { name: 'zulip_reply', description: 'Reply to a Zulip DM or stream topic. In a group DM this replies only to its sender unless group=true is explicitly set; never assume other participants should see private work. Use for Zulip conversations, not console replies. Do not disclose private console history or secrets. A failed send may have succeeded remotely: check history before retrying.', parameters: {
-    type: 'object', properties: { message_id: { type: 'integer' }, content: { type: 'string' }, group: { type: 'boolean', description: 'Only for a group DM: deliberately reply to every participant instead of just its sender.' } }, required: ['message_id', 'content'],
+  spec: { name: 'zulip_reply', description: 'Reply to a Zulip DM or stream topic, where the message was said: in a group conversation the reply goes to the conversation, and everyone in it reads it. Use for Zulip conversations, not console replies. Do not disclose private console history or secrets. A failed send may have succeeded remotely: check history before retrying.', parameters: {
+    type: 'object', properties: { message_id: { type: 'integer' }, content: { type: 'string' }, group: { type: 'boolean', description: 'No longer needed: a reply in a group conversation always goes to the conversation.' } }, required: ['message_id', 'content'],
   } },
   async run(args: unknown, ctx: unknown, signal?: AbortSignal) {
     // The same answer as chat_reply gives, under the name older stimuli in every journal still call it by.
@@ -865,6 +873,7 @@ export function typingTarget(stimulus: string): Record<string, string> | undefin
   try { const parsed: unknown = JSON.parse(first ?? ''); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) m = parsed as Record<string, unknown>; } catch { /* not a message */ }
   if (m === undefined) return undefined;
   if (m.type === 'private' && Number.isSafeInteger(m.sender_id) && (m.sender_id as number) > 0) return { type: 'direct', to: JSON.stringify([m.sender_id]) };
+  if (m.type === 'group' && Array.isArray(m.with) && m.with.length > 1 && m.with.every((id) => Number.isSafeInteger(id) && id > 0)) return { type: 'direct', to: JSON.stringify(m.with) };
   if (m.type === 'stream' && Number.isSafeInteger(m.stream_id) && (m.stream_id as number) > 0 && typeof m.topic === 'string' && m.topic.length <= 200) return { type: 'stream', stream_id: String(m.stream_id), topic: m.topic };
   return undefined;
 }

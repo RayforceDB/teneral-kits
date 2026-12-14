@@ -7,7 +7,7 @@ body's own chat tools (`chat_reply`, `chat_send`, `chat_history`, `chat_places`,
 it, is told to it on a line of its own, as nobody's word.
 
 This kit is Zulip's own half only: how its API is asked, what a message, an edit and a reaction
-look like, how an answer is routed so that private work never reaches a group. Whose word is the
+look like, how an answer is routed to where its question was asked. Whose word is the
 owner's, when talk is worth waking for and what is known of who spoke are the body's.
 
 Two things listen. A poller asks for the messages after the last it took: its place orders the
@@ -40,8 +40,8 @@ regular PNG, JPEG, GIF, WebP, and canonical mono 16-bit PCM WAV files up to 10 M
 symbolic links at the file itself.
 
 The kit uploads the attachment to the configured Zulip organization and shares its link in the
-message with the caption. Audio is sent as a file link; inline playback depends on the client. In a group DM, a reply goes to the sender by default. Set
-`everyone: true` to share with all participants. If Zulip does not confirm the message send,
+message with the caption. Audio is sent as a file link; inline playback depends on the client. A conversation of several people is a shared place, as a
+stream's topic is: only a mention addresses the agent there, and a reply goes to the whole conversation. If Zulip does not confirm the message send,
 read the conversation back before trying again. An upload can remain in Zulip after a failed send.
 
 ## Setting it up
