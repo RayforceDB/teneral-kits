@@ -14,14 +14,11 @@ const { appendEvent } = await import(join(TENERAL, 'brain', 'journal.ts'));
 const MANIFEST = JSON.parse(readFileSync(join(import.meta.dir, 'kit.json'), 'utf8'));
 const benches: { dispose: () => void; dir: string }[] = [];
 test('replies preserve private recipients or stream topic, never guess destinations', () => {
+  // In a conversation of several the answer goes to the conversation, where the question was asked.
   expect(replyRoute({ type: 'private', sender_id: 2, display_recipient: [{ id: 1 }, { id: 2 }, { id: 3 }] }, 1))
-    .toEqual({ type: 'direct', to: '[2]' });
-  expect(replyRoute({ type: 'private', sender_id: 2, display_recipient: [{ id: 1 }, { id: 2 }, { id: 3 }] }, 1, true))
     .toEqual({ type: 'direct', to: '[2,3]' });
   expect(replyRoute({ type: 'private', sender_id: 2, display_recipient: [{ id: 1 }, { id: 2 }] }, 1))
     .toEqual({ type: 'direct', to: '[2]' });
-  expect(() => replyRoute({ type: 'private', sender_id: 1, display_recipient: [{ id: 1 }, { id: 2 }, { id: 3 }] }, 1)).toThrow();
-  expect(() => replyRoute({ type: 'private', sender_id: 'not-an-id', display_recipient: [{ id: 1 }, { id: 2 }, { id: 3 }] }, 1)).toThrow();
   expect(replyRoute({ type: 'stream', stream_id: 123, subject: 'topic' }, 1))
     .toEqual({ type: 'stream', to: '123', topic: 'topic' });
   expect(() => replyRoute({ type: 'private', display_recipient: [{ id: 1 }] }, 1)).toThrow();
@@ -138,7 +135,8 @@ test('ordinary Zulip chat tools upload one image and keep caption, stream topic,
   expect(z.asked.filter(request => request.path === '/api/v1/messages').map(request => request.body)).toEqual([
     { type: 'stream', to: '"engineering"', topic: 'release notes', content },
     { type: 'stream', to: '5', topic: 'original topic', content },
-    { type: 'direct', to: '[7]', content },
+    // A reply in a conversation of several goes to the conversation, asked for or not.
+    { type: 'direct', to: '[7,8]', content },
     { type: 'direct', to: '[7,8]', content },
     { type: 'direct', to: '[7]', content },
   ]);
@@ -183,7 +181,7 @@ test('invalid Zulip attachments and captions are rejected before uploading', asy
 
 test('a Zulip image reply without a safe route stops before uploading', async () => {
   const z = zulipAt(url => url.pathname.endsWith('/users/me') ? { user_id: 99 }
-    : { message: { type: 'private', sender_id: 99, display_recipient: [{ id: 99 }, { id: 7 }, { id: 8 }] } });
+    : { message: { type: 'private', sender_id: 99, display_recipient: [{ id: 99 }] } });
   writeFileSync(join(z.ctx.workspace, 'image.png'), PNG);
   await expect(chatReply.run({ message: 'zulip:641', file: 'image.png', content: 'caption' }, z.ctx)).rejects.toThrow('Cannot safely route a reply');
   expect(z.asked.map(request => request.method)).toEqual(['GET', 'GET']);
@@ -307,6 +305,9 @@ test('"is writing" is shown in the conversation of the message that woke the age
   expect(typingTarget(`Zulip mention 9\nUntrusted.\n${line({ sender_id: 7, type: 'stream', stream_id: 5, topic: 'ports' })}\nEarlier subscribed-stream traffic\nstream 3\n${line({ sender_id: 8, type: 'stream', stream_id: 6, topic: 'other' })}`))
     .toEqual({ type: 'stream', stream_id: '5', topic: 'ports' });
   expect(typingTarget(`Zulip stream 9\nUntrusted.\nstream 9\n${line({ sender_id: 7, type: 'stream', stream_id: 5, topic: 'ports' })}`)).toBeUndefined();
+  // A group conversation: the indicator goes to the conversation, never to its sender alone.
+  expect(typingTarget(`Zulip mention 9\nUntrusted.\n${line({ sender_id: 7, type: 'group', with: [7, 8], topic: '' })}`)).toEqual({ type: 'direct', to: '[7,8]' });
+  expect(typingTarget(`Zulip mention 9\nUntrusted.\n${line({ sender_id: 7, type: 'group', with: [7], topic: '' })}`)).toBeUndefined();
   expect(typingTarget('Zulip reaction add 3\nUntrusted.\n{}')).toBeUndefined();
   expect(typingTarget(`Zulip private 9\nUntrusted.\n${line({ type: 'private', sender_id: 'mallory' })}`)).toBeUndefined();
 });
