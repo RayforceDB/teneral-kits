@@ -150,9 +150,14 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         const replied = seqReplied !== null && o.posted.has(seqReplied);
         const where = `${room} (${at.room(room)})`;
-        if (mentions.includes('brain') || replied) {
+        // The hub says whom a message is for (data.for, src/hub/rooms.ts); a hub without it, by the mentions.
+        if (d.for === 'brain' || mentions.includes('brain') || replied) {
+          const how = replied ? `answers your message ${seqReplied}` : mentions.includes('brain') ? 'mentions @brain' : 'writes to you (no agent or person is there to answer)';
+          const t = task === null ? null : await o.task(task);
+          const over = t !== null && typeof t.state === 'string' && !LIVE.has(t.state);
           return {
-            text: `${head(e, 'room.message')}: ${speaker(from)} ${replied ? `answers your message ${seqReplied}` : 'mentions @brain'} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}\n`
+            text: `${head(e, 'room.message')}: ${speaker(from)} ${how} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}\n`
+              + (over ? `This is the thread of task ${task}, which is ${t.state}: answer about its result (kinetic_task ${task}: attempts, outcome, its pull request). ` : '')
               + `Answer in the room with kinetic_post {room: "${room}", reply_to: ${e.seq}${kind === 'question' ? ', kind: "answer"' : ''}}.`,
           };
         }

@@ -27,7 +27,7 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 
 | Event | Address | Wakes the agent |
 | --- | --- | --- |
-| A room message that mentions `@brain`, or answers a message of the brain's | none | always |
+| A room message the hub marks as for the brain (`for: "brain"`: it mentions `@brain` or the brain's token, or a person's word reaches no working agent and no person), or one that answers a message of the brain's; `@brain` is still looked for on hubs without the mark. In a finished task's thread the brain is asked to answer about its result | none | always |
 | An approval request (`approval.request`, `task.waiting` on a new request) | `https://HUB/waiting` | while it watches approvals |
 | A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |

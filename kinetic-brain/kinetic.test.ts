@@ -392,3 +392,22 @@ test('what was gathered and not yet told is read again after a restart, and told
   expect(second.b.got).toHaveLength(1);
   await until(() => second.b.notes(CURSOR_KIND).at(-1)?.seq === at + 3);
 });
+
+test('a message the hub says is for the brain wakes it whatever it watches, and in a finished task\'s thread asks about the result', async () => {
+  const x = brain(), { hub, b, quiet } = x;
+  hub.tasks.set('6', { id: 6, repo: 'octo/proj', kind: 'issue', number: 4, role: 'fix', title: 'Docs typo', state: 'done', attempts: [] });
+  hub.tasks.set('7', { id: 7, repo: 'octo/proj', kind: 'issue', number: 3, role: 'fix', title: 'Crash', state: 'assigned', attempts: [] });
+  await ready(x);
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'alice' }, kind: 'question', text: 'How do I add my repo?', mentions: [], for: 'brain' });
+  hub.push('room.message', '#task/6', { from: { kind: 'person', login: 'bob' }, kind: 'question', text: 'Did this land?', mentions: [], for: 'brain' });
+  hub.push('room.message', '#task/7', { from: { kind: 'person', login: 'bob' }, kind: 'message', text: 'Hi agent', mentions: [] });
+  await until(() => b.got.length === 2);
+  await x.k.bus.settled();
+  expect(texts(b)[0]).toStartWith('Kinetic #1 room.message: @alice writes to you (no agent or person is there to answer) in #lobby (https://hub.test/r/lobby), a question, message 1:\n> How do I add my repo?');
+  expect(texts(b)[0]).toContain('kinetic_post {room: "#lobby", reply_to: 1, kind: "answer"}');
+  expect(texts(b)[0]).not.toContain('This is the thread');
+  expect(texts(b)[1]).toContain('in #task/6 (https://hub.test/r/task/6)');
+  expect(texts(b)[1]).toContain('This is the thread of task 6, which is done: answer about its result (kinetic_task 6');
+  // Not for the brain: told about its task, and only while followed.
+  expect(quiet().map((q) => q.about)).toEqual(['https://hub.test/t/7']);
+});
