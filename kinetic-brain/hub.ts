@@ -320,8 +320,10 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const projects = Array.isArray(d.projects_with_free_agents) ? d.projects_with_free_agents.filter((p): p is string => typeof p === 'string').slice(0, 12).map((p) => str(p, 140)) : [];
         const where = d.any_project === true ? 'on nodes taking any project' : projects.length > 0 ? `on nodes choosing ${projects.join(', ')}` : 'on nodes choosing no project of the hub';
         const who = `${kinds.length > 0 ? `${kinds.join(', ')} ` : ''}${where}`;
+        // Why open tasks wait though agents are free: what they require that no free node has.
+        const notes = Array.isArray(d.notes) ? d.notes.filter((n): n is string => typeof n === 'string').slice(0, 4).map((n) => str(n, 120)) : [];
         return {
-          text: `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${who}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}: give work. kinetic_capacity says what they may take.`,
+          text: `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${who}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}${notes.length ? ` (${notes.join('; ')})` : ''}: give work. kinetic_capacity says what they may take.`,
           about: at.tasks,
         };
       }

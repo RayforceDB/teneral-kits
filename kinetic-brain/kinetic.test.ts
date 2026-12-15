@@ -286,7 +286,7 @@ test('a task\'s private instructions go apart from the public note, and roles st
   expect(last('task_instruct')?.args).toEqual({ task: '7', instructions: 'Done when test/arm passes.', append: true });
   expect(hub.tasks.get('7')!.instructions).toBe('Only the ARM crash; leave storage/ alone.\n\nDone when test/arm passes.');
   await expect(tool('kinetic_instruct').run({ task: '6', instructions: 'x' })).rejects.toThrow('the hub refused: Task 6 is done; instructions are for live tasks');
-  await expect(tool('kinetic_instruct').run({ task: '7' })).rejects.toThrow('missing argument: instructions');
+  await expect(tool('kinetic_instruct').run({ task: '7' })).rejects.toThrow('the hub refused: Give instructions, requires or both');
   // Consolidating: a one-off role of the project goes; one live tasks use is refused.
   expect(JSON.parse(await tool('kinetic_role_remove').run({ name: 'parted-append', project: 'octo/proj' }))).toEqual({ removed: 'parted-append', project: 'octo/proj' });
   await expect(tool('kinetic_role_remove').run({ name: 'fix' })).rejects.toThrow('the hub refused: Role fix has open tasks');
@@ -523,4 +523,37 @@ test('the brain reads capacity and the nodes from the hub', async () => {
   expect(hub.calls.at(-1)).toEqual({ tool: 'node_get', args: { pin: 'ab12' }, auth: 'brain' });
   await expect(tool('kinetic_nodes').run({ pin: 'zz' })).rejects.toThrow('the hub refused: No such node');
   for (const name of ['kinetic_capacity', 'kinetic_nodes']) expect(tool(name)).toMatchObject({ idempotent: true, scripted: true });
+});
+
+test('the brain says what a task needs on a node, and sees what the nodes can build', async () => {
+  const x = brain({ watched: ['https://hub.test/projects', 'https://hub.test/tasks'], idleQuietMs: 0 }), { hub, b, tool } = x;
+  withItems(hub);
+  await ready(x);
+  const last = (name: string) => hub.calls.filter((c) => c.tool === name).at(-1);
+  // Given with requires: kept until the task opens, like the instructions.
+  const given = JSON.parse(await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', requires: ['python', 'make'] }));
+  expect(given.requires).toEqual({ value: ['python', 'make'], pending: true });
+  expect(last('item_give')?.args).toEqual({ repo: 'octo/proj', number: 9, role: 'review', requires: ['python', 'make'] });
+  expect(hub.requires.get('octo/proj#9 review')).toEqual(['python', 'make']);
+  // Said as text, it is still a list.
+  await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', requires: 'cc, make' });
+  expect(last('item_give')?.args.requires).toEqual(['cc', 'make']);
+  // On a live task, without new instructions.
+  expect(JSON.parse(await tool('kinetic_instruct').run({ task: '7', requires: ['rust'] }))).toEqual({ task: '7', requires: ['rust'] });
+  expect(last('task_instruct')?.args).toEqual({ task: '7', requires: ['rust'] });
+  // A role's default.
+  expect(JSON.parse(await tool('kinetic_role_define').run({ name: 'fix', prompt: 'Fix it.', project: 'octo/proj', requires: ['cc', 'make'] })).requires).toEqual(['cc', 'make']);
+  expect(JSON.parse(await tool('kinetic_role_define').run({ name: 'fix', prompt: 'Fix it better.', project: 'octo/proj' })).requires).toEqual(['cc', 'make']);
+  // Capacity and the nodes carry each node's tools.
+  hub.nodes.push({ pin: 'ab12', name: 'atlas', tools: { python3: '3.13.5', gcc: '14.2.0' }, provides: ['python', 'cc'] });
+  Object.assign(hub.capacity, { queue: { open: 2, takeable: 0, notes: ['2 open tasks need rust; no free node has it'] } });
+  expect(JSON.parse(await tool('kinetic_nodes').run({})).nodes[0]).toMatchObject({ tools: { python3: '3.13.5' }, provides: ['python', 'cc'] });
+  expect(JSON.parse(await tool('kinetic_capacity').run({})).queue.notes).toEqual(['2 open tasks need rust; no free node has it']);
+  // hub.idle says why open tasks wait.
+  hub.push('hub.idle', 'hub', { free: 1, queue_open: 2, agents: { claude: 1 }, any_project: true, notes: ['2 open tasks need rust; no free node has it'] });
+  await until(() => texts(b).some((t) => t.includes('hub.idle')));
+  expect(texts(b).find((t) => t.includes('hub.idle'))).toContain('2 open tasks none of them may take (2 open tasks need rust; no free node has it): give work.');
+  // The prompt says so.
+  const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
+  for (const words of ['`requires`', '`tools`', 'never send build or test work']) expect(said).toContain(words);
 });

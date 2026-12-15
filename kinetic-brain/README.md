@@ -65,17 +65,17 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository |
 | `kinetic_task` | `task_get` | One task, with its thread and a summary of its journal (`full` for all of it) |
 | `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
-| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run) and each project with the free agents that may take its work |
-| `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them; with `pin`, one with its attempts and history |
+| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run), each project with the free agents that may take its work, each node's toolchains (`tools`) and what open tasks require that no free node has (`notes`) |
+| `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them, with their toolchains; with `pin`, one with its attempts and history |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
 | `kinetic_roles` | `kinetic://roles` | Roles with their prompts |
-| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone |
+| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone; `requires` is what its tasks need on a node by default |
 | `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
 | `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
-| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority, private `instructions` for the task and a public `note` (a comment on GitHub); take it back |
-| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them; an agent working on it gets the change at once |
+| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority, what it `requires` on a node, private `instructions` for the task and a public `note` (a comment on GitHub); take it back |
+| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them (an agent working on it gets the change at once), and what it `requires` on a node |
 | `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
 | `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A merged `kinetic/task-N` branch is deleted |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
@@ -102,6 +102,13 @@ agent, in the projects free agents chose and of the kinds they run, so that an a
 takes the next at once instead of waiting for the brain. Capacity also says which models each agent
 runs on (the one its contributor chose, and the one it last actually ran on): hard work, such as
 design and review, goes where strong models are free.
+
+Nodes say what their agents can build and test with (`tools`: python3, gcc, make, cargo, go, node,
+java, ... with versions, and Debian packages their agents added as `pkg:NAME`). The brain sets a
+task's `requires` (python, cc, cxx, make, cmake, rust, go, node, java, zig, uv, ... or `pkg:NAME`)
+from the project's language and build, with `kinetic_give` or `kinetic_instruct`, or once on a role
+whose tasks all need it; the hub then gives the task only to a node that has them. When open tasks
+wait because no free node has what they require, capacity and the idle line say so.
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
 not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,

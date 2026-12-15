@@ -4,7 +4,8 @@ import type { Server, ServerWebSocket } from 'bun';
 // since} with replay, `event` notifications, the topics `items`, `results` and `capacity` among them) and of MCP
 // over HTTP (tools/call, tools/list, resources/read with a bearer token) that the brain uses, over an
 // event log the test writes to and the projects' issues and pull requests it sets. Tasks keep their
-// private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does.
+// private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does, and
+// what a task requires on a node (item_give's, task_instruct's, a role's default).
 
 type Row = Record<string, unknown>;
 export interface Ev { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -35,6 +36,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) 
   const nodes: Row[] = [];
   /** Instructions item_give asked for, by `OWNER/REPO#N ROLE`, until the task opens. */
   const pending = new Map<string, string>();
+  /** What item_give said the task requires on a node, likewise. */
+  const requires = new Map<string, string[]>();
   let connections = 0;
 
   const send = (ws: ServerWebSocket<Peer>, m: Row): void => { ws.send(JSON.stringify({ jsonrpc: '2.0', ...m })); };
@@ -75,7 +78,10 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) 
         push('item.updated', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, labels: i.labels, state: i.state, changed: ['labels'] });
         // As the hub keeps them: pending until the task opens (never on GitHub, unlike the note).
         if (name === 'item_give' && typeof a.instructions === 'string') pending.set(`${a.repo}#${a.number} ${a.role}`, a.instructions);
-        return { repo: a.repo, number: a.number, labels: i.labels, ...(name === 'item_give' && typeof a.instructions === 'string' ? { instructions: { pending: true } } : {}) };
+        // And what it requires on a node, likewise until the task opens.
+        if (name === 'item_give' && Array.isArray(a.requires)) requires.set(`${a.repo}#${a.number} ${a.role}`, a.requires as string[]);
+        return { repo: a.repo, number: a.number, labels: i.labels, ...(name === 'item_give' && typeof a.instructions === 'string' ? { instructions: { pending: true } } : {}),
+          ...(name === 'item_give' && Array.isArray(a.requires) ? { requires: { value: a.requires, pending: true } } : {}) };
       }
       case 'item_comment': {
         const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
@@ -120,9 +126,11 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) 
       }
       case 'role_define': {
         const at = roles.findIndex((r) => r.name === a.name && r.project === a.project);
-        const role = { name: a.name, prompt: a.prompt, version: at === -1 ? 1 : Number(roles[at]!.version) + 1, ...(a.project ? { project: a.project } : {}) };
+        const had = at === -1 ? undefined : roles[at]!.requires;
+        const req = Array.isArray(a.requires) ? (a.requires.length ? a.requires : undefined) : had;
+        const role = { name: a.name, prompt: a.prompt, version: at === -1 ? 1 : Number(roles[at]!.version) + 1, ...(a.project ? { project: a.project } : {}), ...(req ? { requires: req } : {}) };
         if (at === -1) roles.push(role); else roles[at] = role;
-        return { name: a.name, version: role.version, ...(a.project ? { project: a.project } : {}) };
+        return { name: a.name, version: role.version, ...(a.project ? { project: a.project } : {}), ...(req ? { requires: req } : {}) };
       }
       case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
       case 'waiting_list': return waiting;
@@ -147,6 +155,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) 
       case 'task_instruct': {
         const t = tasks.get(String(a.task));
         if (!t) throw new Refusal('No such task');
+        if (a.instructions === undefined && a.requires === undefined) throw new Refusal('Give instructions, requires or both');
+        if (a.instructions === undefined) { t.requires = a.requires; push('task.required', String(a.task), { requires: a.requires }); return { task: String(a.task), requires: a.requires }; }
         if (!['open', 'assigned', 'waiting'].includes(String(t.state))) throw new Refusal(`Task ${a.task} is ${t.state}; instructions are for live tasks`);
         const text = String(a.instructions).trim();
         if (a.append === true && !text) throw new Refusal('Give the instructions to add');
@@ -221,7 +231,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) 
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, capacity, nodes,
+    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */
