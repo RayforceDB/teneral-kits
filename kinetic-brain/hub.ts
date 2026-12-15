@@ -306,7 +306,14 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         if (e.type === 'result.reviewed') {
           return { text: `${head(e, 'result.reviewed')}: ${author === '' ? 'someone' : `@${author}`} reviewed ${whose}: ${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'}.${text === '' ? '' : `\n${quoted(text, 1500)}`}`, about: at.task(task) };
         }
-        return { text: `${head(e, 'result.checks')}: the checks of ${whose} ended ${str(d.conclusion, 40) || str(d.state, 40) || '?'}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, about: at.task(task) };
+        const check = isRow(d.check) ? d.check : d;
+        const name = str(check.name, 100);
+        const result = str(check.conclusion, 40) || str(check.state, 40) || 'unknown';
+        const aggregate = str(d.checks, 40);
+        return {
+          text: `${head(e, 'result.checks')}: ${whose}, check${name ? ` (${name})` : ''}: ${result}${aggregate ? `; hub aggregate: ${aggregate}` : ''}.`,
+          about: at.task(task),
+        };
       }
       // Agents free with nothing to take: the brain's cue to give work. Once until they are busy again, and not too often.
       case 'hub.busy': idle = false; return null;

@@ -360,6 +360,13 @@ test('issues and pull requests are told about their project, or the task that wo
   await k.bus.digest();
   await until(() => b.got.length === 6);
   expect(texts(b)[5]).toBe(`Kinetic #${at + 13}-${at + 15} items.digest: 2 changes in octo/proj (https://hub.test/p/octo/proj):\n- #9 "Speed up" reviewed (commented) by @erin: Looks fine.\n- #4 "Docs typo" commented by @dave: Old issue, old talk.`);
+  expect(quiet()[7]?.text).toContain('check: success');
+  hub.push('result.checks', '7', { task: '7', repo: 'octo/proj', number: 12, check: { source: 'check_suite', name: 'github-actions', conclusion: 'success' }, checks: 'pending' });
+  hub.push('result.checks', '7', { task: '7', repo: 'octo/proj', number: 12, check: { name: 'lint', conclusion: 'failure' } });
+  await until(() => k.bus.status().seq === at + 17);
+  await k.bus.settled();
+  expect(quiet().at(-2)?.text).toContain('check (github-actions): success; hub aggregate: pending.');
+  expect(quiet().at(-1)?.text).toContain('check (lint): failure.');
 });
 
 test('what the brain does to items goes to the hub as its tools name it, and its own comments are not told back', async () => {
