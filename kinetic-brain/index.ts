@@ -103,6 +103,11 @@ export function kinetic(o: KitOptions) {
   /** Comments the brain wrote on GitHub lately, so that they are not told back to it. */
   const commented: { key: string; text: string; at: number }[] = [];
   const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
+  const remember = (repo: unknown, number: unknown, text: unknown): void => {
+    const at = Date.now();
+    commented.push({ key: `${String(repo).toLowerCase()}#${number}`, text: squash(String(text)), at });
+    while (commented.length > 50 || (commented.length > 0 && commented[0]!.at < at - 3_600_000)) commented.shift();
+  };
   const mine = (repo: string, number: number, text: string): boolean => {
     const key = `${repo.toLowerCase()}#${number}`, said = squash(text);
     const i = commented.findIndex((c) => c.key === key && said !== '' && (c.text.startsWith(said.replace(/\s*\[?\.\.\.\]?$|…$/, '')) || said.startsWith(c.text)));
@@ -182,12 +187,28 @@ export function kinetic(o: KitOptions) {
       spec: { name: 'kinetic_comment', description: 'Comment on an issue or pull request on GitHub, as the hub\'s App: to ask, to say why something is or is not given to agents, to answer a person.', parameters: obj({ repo, number, text: S }, ['repo', 'number', 'text']) },
       run: async (args, _ctx, signal) => {
         const a = picked(args, obj({ repo: S, number: I, text: S }, ['repo', 'number', 'text']));
-        const at = Date.now();
-        commented.push({ key: `${String(a.repo).toLowerCase()}#${a.number}`, text: squash(String(a.text)), at });
-        while (commented.length > 50 || (commented.length > 0 && commented[0]!.at < at - 3_600_000)) commented.shift();
+        remember(a.repo, a.number, a.text);
         return json(await hub.call('item_comment', a, signal));
       },
     },
+    // What changes GitHub for good: each through the hub's App, refused by the hub or by GitHub with the reason.
+    passing('kinetic_merge', 'item_merge', 'Merge a pull request on GitHub, as the hub\'s App. `method` merge, squash or rebase (by default squash where the project allows it); `sha` the head you checked, refused if it moved. Refused with the reason when it is a draft, closed or conflicting, when GitHub\'s branch protection says no (a review required), or when its required checks fail or are still running, unless `force`: only when the owner said so. A kinetic/task-N branch is deleted once merged.',
+      obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_item: head.sha)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so' } }, ['repo', 'number'])),
+    {
+      spec: { name: 'kinetic_close', description: 'Close an issue or pull request on GitHub, as the hub\'s App: stale, duplicate or superseded work. `comment` says why, posted first. kinetic_reopen_item opens it again.', parameters: obj({ repo, number, comment: S }, ['repo', 'number']) },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, obj({ repo: S, number: I, comment: S }, ['repo', 'number']));
+        if (typeof a.comment === 'string') remember(a.repo, a.number, a.comment);
+        return json(await hub.call('item_close', a, signal));
+      },
+    },
+    passing('kinetic_reopen_item', 'item_reopen', 'Reopen a closed issue or pull request on GitHub (a merged one stays merged). For a task, kinetic_reopen.', obj({ repo, number }, ['repo', 'number'])),
+    passing('kinetic_review', 'item_review', 'Review a pull request on GitHub, as the hub\'s App: APPROVE, REQUEST_CHANGES or COMMENT, with `body` (required unless approving) saying what was checked or what must change. GitHub does not let the App approve its own pull requests; people review those.',
+      obj({ repo, number, event: { type: 'string', enum: ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] }, body: S }, ['repo', 'number', 'event'])),
+    passing('kinetic_labels', 'item_labels', 'Add and remove labels on an issue or pull request, any labels (bug, duplicate, good first issue, ...); one GitHub lacks is made. For giving work to agents, kinetic_give and kinetic_withdraw.',
+      obj({ repo, number, add: { type: 'array', items: S }, remove: { type: 'array', items: S } }, ['repo', 'number'])),
+    passing('kinetic_update_branch', 'item_update_branch', 'Bring a pull request\'s branch up to date with its base on GitHub (a merge of the base into it), say before merging when it is behind. Conflicts are refused: give the pull request to agents to resolve them.',
+      obj({ repo, number }, ['repo', 'number'])),
     passing('kinetic_prioritize', 'task_prioritize', 'Set a task\'s priority: higher goes to a free agent first; 0 is the default, and a negative one waits behind the rest.', obj({ id: taskId, priority: I }, ['id', 'priority'])),
     passing('kinetic_cancel', 'task_cancel', 'Cancel a live task: its agent is told to stop and its subtasks are cancelled. kinetic_reopen brings it back, with its journal and patch.', obj({ id: taskId, reason: S }, ['id'])),
     passing('kinetic_reopen', 'task_reopen', 'Reopen an ended task (done, abandoned, cancelled), keeping its journal and patch: it goes back to the queue.', obj({ id: taskId }, ['id'])),

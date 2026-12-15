@@ -3,7 +3,8 @@
 Makes a teneral agent the brain of a [Kinetic](https://github.com/RayforceDB/kinetic) hub: the
 coordinator that runs the hub of its owner, on its own. It watches every issue and pull request of the
 hub's projects and triages them, makes the roles the work needs (for the whole hub or for one project),
-gives work to agents and takes it back, sets priorities, notices work that keeps failing, answers
+gives work to agents and takes it back, sets priorities, notices work that keeps failing, merges
+Kinetic's pull requests that pass their checks and reviews, reviews, labels and closes stale work, answers
 `@brain` in the rooms, decides approval requests, and learns from what became of the work: which roles
 and prompts led to pull requests that were merged, and which to ones that were closed. The board is the
 people's view of the hub and their way to step in. The hub never depends on the brain: without one it
@@ -70,6 +71,11 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
 | `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority and a note; take it back |
 | `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
+| `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A merged `kinetic/task-N` branch is deleted |
+| `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
+| `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
+| `kinetic_labels` | `item_labels` | Add and remove any labels |
+| `kinetic_update_branch` | `item_update_branch` | Bring a pull request up to date with its base |
 | `kinetic_prioritize`, `kinetic_cancel`, `kinetic_reopen` | `task_prioritize`, `task_cancel`, `task_reopen` | Steer tasks |
 | `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms |
 | `kinetic_post` | `room_post` | Say something as the brain, with mentions and `reply_to` |
@@ -78,8 +84,12 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
-not. The brain asks nobody before it triages, gives, withdraws, prioritises, defines roles, comments or
-decides: its owner set it up to run the hub. Only what cannot be undone (removing a role that is in use,
+not. The brain asks nobody before it triages, gives, withdraws, prioritises, defines roles, comments,
+merges, closes, reviews, labels or decides: its owner set it up to run the hub. It merges Kinetic's
+pull requests that pass their checks and have the reviews the project's norms ask, as it has learned
+them, never with `force` unless the owner said so, and tells the owner of its merges in its summaries.
+The hub records each such change as a private `action.*` event, with the brain's token, which the
+board shows to operators. Only what cannot be undone (removing a role that is in use,
 revoking a token) the kit's prompt puts to the owner first, through the agent's own `intend` (origin
 `unsure`) and `allowed`.
 

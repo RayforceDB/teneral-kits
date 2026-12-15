@@ -231,6 +231,42 @@ test('the kit loads as the body loads it, and says the hub\'s addresses in its p
 });
 
 /** The projects of the tests below: octo/proj with an issue a task works on and one nobody does. */
+test('the brain merges, closes, reopens, reviews, labels and updates items through the hub, none of it scriptable, and hears refusals whole', async () => {
+  const x = brain({ watched: ['https://hub.test/projects'] }), { hub, b, k, tool } = x;
+  withItems(hub);
+  hub.items.get('octo/proj')!.push({ number: 12, kind: 'pr', title: 'Fix the crash', state: 'open', labels: [], author: 'kinetic-hub[bot]', checks: 'pending' });
+  await ready(x);
+  const last = (name: string) => hub.calls.filter((c) => c.tool === name).at(-1);
+  const changing = ['kinetic_merge', 'kinetic_close', 'kinetic_reopen_item', 'kinetic_review', 'kinetic_labels', 'kinetic_update_branch'];
+  for (const n of changing) expect(tool(n)).toMatchObject({ spec: { name: n } });
+  for (const n of changing) expect([tool(n).scripted, tool(n).idempotent]).toEqual([undefined, undefined]);
+  // A merge waits on checks unless the owner said to force it; the hub's reason comes back whole.
+  await expect(tool('kinetic_merge').run({ repo: 'octo/proj', number: 12, method: 'squash', sha: 'a'.repeat(40) })).rejects.toThrow('the hub refused: octo/proj#12 is not ready: checks pending: test');
+  expect(last('item_merge')?.args).toEqual({ repo: 'octo/proj', number: 12, method: 'squash', sha: 'a'.repeat(40) });
+  expect(JSON.parse(await tool('kinetic_merge').run({ repo: 'octo/proj', number: '12', force: true, title: 'Fix the crash (#12)', extra: 'dropped' }))).toMatchObject({ merged: true, method: 'squash' });
+  expect(last('item_merge')).toEqual({ tool: 'item_merge', args: { repo: 'octo/proj', number: 12, force: true, title: 'Fix the crash (#12)' }, auth: 'brain' });
+  await expect(tool('kinetic_merge').run({ repo: 'octo/proj', number: 4 })).rejects.toThrow('is an issue, not a pull request');
+  await expect(tool('kinetic_merge').run({ repo: 'octo/proj' })).rejects.toThrow('missing argument: number');
+  // Close with a reason; the brain's own words are not told back to it. Reopen.
+  expect(JSON.parse(await tool('kinetic_close').run({ repo: 'octo/proj', number: 4, comment: 'Duplicate of #3, which agents are fixing.' }))).toEqual({ repo: 'octo/proj', number: 4, kind: 'issue', state: 'closed' });
+  expect(last('item_close')?.args).toEqual({ repo: 'octo/proj', number: 4, comment: 'Duplicate of #3, which agents are fixing.' });
+  await expect(tool('kinetic_close').run({ repo: 'octo/proj', number: 4 })).rejects.toThrow('is already closed');
+  await tool('kinetic_reopen_item').run({ repo: 'octo/proj', number: 4 });
+  expect(last('item_reopen')?.args).toEqual({ repo: 'octo/proj', number: 4 });
+  // kinetic_reopen stays the task's.
+  await tool('kinetic_reopen').run({ id: '6' });
+  expect(last('task_reopen')?.args).toEqual({ id: '6' });
+  // Reviews, labels, an update.
+  await tool('kinetic_review').run({ repo: 'octo/proj', number: 9, event: 'REQUEST_CHANGES', body: 'Add a benchmark.' });
+  expect(last('item_review')?.args).toEqual({ repo: 'octo/proj', number: 9, event: 'REQUEST_CHANGES', body: 'Add a benchmark.' });
+  await expect(tool('kinetic_review').run({ repo: 'octo/proj', number: 12, event: 'APPROVE' })).rejects.toThrow('Can not approve your own pull request');
+  expect(JSON.parse(await tool('kinetic_labels').run({ repo: 'octo/proj', number: 3, add: ['good first issue'], remove: ['bug'] }))).toMatchObject({ labels: ['kinetic:fix', 'good first issue'], added: ['good first issue'], removed: ['bug'] });
+  expect(JSON.parse(await tool('kinetic_update_branch').run({ repo: 'octo/proj', number: 9 }))).toEqual({ repo: 'octo/proj', number: 9, updated: true, message: 'Updating pull request branch.' });
+  await until(() => hub.events.length === k.bus.status().seq);
+  await k.bus.digest();
+  expect(texts(b).some((t) => t.includes('Duplicate of #3'))).toBe(false);
+});
+
 function withItems(hub: ReturnType<typeof fakeHub>): void {
   hub.projects.push({ repo: 'octo/proj', open: 1, done: 0, assigned: 1 });
   hub.items.set('octo/proj', [

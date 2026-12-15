@@ -76,6 +76,39 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
         push('item.commented', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, author: 'kinetic-hub[bot]', excerpt: text.length > 40 ? `${text.slice(0, 40)}...` : text });
         return { repo: a.repo, number: a.number, url: `https://github.com/${a.repo}/issues/${a.number}#issuecomment-1` };
       }
+      // What changes GitHub for good, as the hub does it through the App: refused with the reason, else done.
+      case 'item_merge': case 'item_close': case 'item_reopen': case 'item_review': case 'item_labels': case 'item_update_branch': {
+        const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
+        if (!i) throw new Refusal(`No item #${a.number} in ${a.repo}`);
+        const at = `${a.repo}#${a.number}`;
+        if (name === 'item_merge') {
+          if (i.kind !== 'pr') throw new Refusal(`${at} is an issue, not a pull request`);
+          if (i.state !== 'open') throw new Refusal(`${at} is closed`);
+          if (i.checks === 'pending' && a.force !== true) throw new Refusal(`${at} is not ready: checks pending: test. Wait for them, or pass force: true if the owner said to merge anyway`);
+          i.state = 'closed'; i.merged = true;
+          push('item.closed', at, { repo: a.repo, number: a.number, kind: 'pr', title: i.title, state: 'closed', merged: true, by: 'kinetic-hub[bot]' });
+          return { repo: a.repo, number: a.number, merged: true, sha: 'f'.repeat(40), message: 'Pull Request successfully merged', method: a.method ?? 'squash' };
+        }
+        if (name === 'item_close' || name === 'item_reopen') {
+          const to = name === 'item_close' ? 'closed' : 'open';
+          if (i.state === to) throw new Refusal(`${at} is already ${to}`);
+          if (typeof a.comment === 'string') push('item.commented', at, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, author: 'kinetic-hub[bot]', excerpt: a.comment.length > 40 ? `${a.comment.slice(0, 40)}...` : a.comment });
+          i.state = to;
+          return { repo: a.repo, number: a.number, kind: i.kind, state: to };
+        }
+        if (name === 'item_review') {
+          if (a.event !== 'APPROVE' && !a.body) throw new Refusal('body says why: GitHub requires it to request changes');
+          if (a.event === 'APPROVE' && i.author === 'kinetic-hub[bot]') throw new Refusal(`The review on ${at} was not posted: GitHub answered 422: Unprocessable Entity (Can not approve your own pull request)`);
+          return { repo: a.repo, number: a.number, event: a.event, id: 1, state: String(a.event).toLowerCase(), url: `https://github.com/${a.repo}/pull/${a.number}#pullrequestreview-1` };
+        }
+        if (name === 'item_labels') {
+          const have = Array.isArray(i.labels) ? i.labels as string[] : [];
+          const remove = Array.isArray(a.remove) ? a.remove as string[] : [], add = (Array.isArray(a.add) ? a.add as string[] : []).filter((l) => !have.includes(l));
+          i.labels = [...have.filter((l) => !remove.includes(l)), ...add];
+          return { repo: a.repo, number: a.number, labels: i.labels, added: add, removed: have.filter((l) => remove.includes(l)) };
+        }
+        return { repo: a.repo, number: a.number, updated: true, message: 'Updating pull request branch.' };
+      }
       case 'role_define': {
         const at = roles.findIndex((r) => r.name === a.name && r.project === a.project);
         const role = { name: a.name, prompt: a.prompt, version: at === -1 ? 1 : Number(roles[at]!.version) + 1, ...(a.project ? { project: a.project } : {}) };
@@ -108,7 +141,7 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'token_create', 'token_revoke', 'mute', 'unmute'].map((n) => ({ name: n })) });
+      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'token_create', 'token_revoke', 'mute', 'unmute'].map((n) => ({ name: n })) });
       if (m.method === 'resources/read') {
         calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
         const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;
