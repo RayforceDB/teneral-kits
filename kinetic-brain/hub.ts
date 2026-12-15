@@ -9,11 +9,11 @@
 //     pull request merged or closed (what the brain learns from): no address, so it is always told;
 //   - an approval request waiting for a person: https://HUB/waiting;
 //   - a new task, a task that failed or was released again and again, a task abandoned: https://HUB/tasks;
-//   - a project that joined or left: https://HUB/projects;
-//   - a new issue or pull request of a project, and a digest of its smaller changes: https://HUB/p/OWNER/REPO;
+//   - a project that joined or left, a new issue or pull request of any project, a digest of a project's
+//     smaller changes, talk on an item no task works on: https://HUB/projects, so that one intention
+//     watches every project, those that join later too;
 //   - anything else of one task (done, released once, handed on, its thread, comments, reviews and
 //     checks on its item or its pull request): https://HUB/t/ID;
-//   - a comment or review on an item no task works on: the item's own address on GitHub;
 //   - talk in another room that is not for the brain: https://HUB/r/ROOM.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
@@ -203,7 +203,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
       case 'task.reopened': return { text: `${head(e, 'task.reopened')}: task ${id} was reopened (it was ${str(d.from, 32)}).`, about: at.task(id) };
       case 'task.handoff': return { text: `${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, about: at.task(id) };
       case 'task.started': return { text: `${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, about: at.task(id) };
-      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Its labelled issues and pull requests become tasks; to hear its new ones, name ${at.project(id)} in your intention.`, about: at.projects };
+      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Its labelled issues and pull requests become tasks, and its new ones are told about ${at.projects} like every project's.`, about: at.projects };
       case 'project.removed': return { text: `${head(e, 'project.removed')}: ${id} left the hub; its live tasks were cancelled.`, about: at.projects };
       case 'item.opened': case 'item.updated': case 'item.closed': case 'item.commented': case 'item.reviewed': case 'item.checks': {
         const repo = str(d.repo, 140) || id.replace(/#\d+$/, '');
@@ -226,7 +226,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return {
             text: `${head(e, 'item.opened')}: ${by} opened ${ref}${labels.length > 0 ? `, labelled ${labels.join(', ')}` : ''}.${text === '' ? '' : `\n${quoted(text, 1500)}`}\n`
               + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `Triage it: kinetic_give {repo: "${repo}", number: ${n}, role, priority, note} gives it to agents; kinetic_item reads it whole; kinetic_comment answers on GitHub.`),
-            about: at.project(repo),
+            about: at.projects,
           };
         }
         if (what === 'commented' && (d.brain === true || o.mine?.(repo, n, text) === true)) return null;
@@ -238,7 +238,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return {
             text: `${head(e, `item.${what}`)}: ${by} ${what === 'reviewed' ? 'reviewed' : 'commented on'} ${ref}${verdict}${on}:\n${quoted(text, 1500)}\n`
               + `kinetic_comment {repo: "${repo}", number: ${n}, text} answers on GitHub${live === null ? '' : `; kinetic_post {room: "#task/${live.id}"} tells its agent`}.`,
-            about: live === null ? link : at.task(live.id),
+            about: live === null ? at.projects : at.task(live.id),
           };
         }
         if (what === 'checks') {
@@ -325,20 +325,19 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
   return { call, read, rpc };
 }
 
-/** The intention that has the brain watch the whole hub: its tasks, approvals, projects and each project's issues and pull requests. */
-export function watching(origin: string, projects: string[]): string {
+/** The intention that has the brain watch the whole hub: its tasks, approvals, and every project's issues and pull requests, those that join later too. */
+export function watching(origin: string): string {
   const at = board(origin);
-  return `Coordinate the Kinetic hub: tasks ${at.tasks}, approvals ${at.waiting}, projects ${at.projects}`
-    + (projects.length === 0 ? '' : `; issues and pull requests of ${projects.map((p) => at.project(p)).join(', ')}`);
+  return `Coordinate the Kinetic hub: tasks ${at.tasks}, approvals ${at.waiting}, projects and their issues and pull requests ${at.projects}`;
 }
 
 /** What the brain is told the first time its kit reaches a hub. */
-export function connectedLine(origin: string, seq: number, name: string | null, projects: string[] = []): string {
+export function connectedLine(origin: string, seq: number, name: string | null): string {
   const at = board(origin);
   return `Kinetic #${seq} hub.connected: you are now the brain of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
-    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks are told about ${at.tasks}, approval requests about ${at.waiting}, projects joining about ${at.projects}, `
-    + `a project's new issues and pull requests about ${at.project('OWNER/REPO')}, and what happens to one task about ${at.task('ID')}: `
-    + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin, projects)}", and add a project's address when one joins. `
+    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks are told about ${at.tasks}, approval requests about ${at.waiting}, `
+    + `every project's new issues and pull requests, their digests and the talk on them about ${at.projects}, and what happens to one task about ${at.task('ID')}: `
+    + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin)}". `
     + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items).`;
 }
 
@@ -357,8 +356,6 @@ export interface ConnectionOptions {
   live?: (repo: string, number: number) => Promise<TaskView | null>;
   /** Whether a comment is the brain's own. */
   mine?: (repo: string, number: number, text: string) => boolean;
-  /** The hub's projects (OWNER/REPO), for the intention suggested at a first look. */
-  projects?: () => Promise<string[]>;
   WebSocket?: typeof WebSocket;
   /** Waits before connecting again: the first, doubled each time to the last. */
   backoff?: { min: number; max: number };
@@ -427,7 +424,7 @@ export function connection(o: ConnectionOptions) {
       const first = entries[0]!.seq, last = entries.at(-1)!.seq;
       const shown = entries.slice(-12);
       line.emit(`Kinetic #${first}${last === first ? '' : `-${last}`} items.digest: ${entries.length} change${entries.length === 1 ? '' : 's'} in ${repo} (${at.project(repo)}):\n`
-        + shown.map((x) => `- ${x.text}`).join('\n') + (entries.length > shown.length ? `\n- and ${entries.length - shown.length} more; kinetic_items {repo: "${repo}"} lists them` : ''), { about: at.project(repo) });
+        + shown.map((x) => `- ${x.text}`).join('\n') + (entries.length > shown.length ? `\n- and ${entries.length - shown.length} more; kinetic_items {repo: "${repo}"} lists them` : ''), { about: at.projects });
       for (const x of entries) told.add(x.seq);
     }
     gathered.clear(); gatheredCount = 0; gatheredFrom = 0;
@@ -487,14 +484,10 @@ export function connection(o: ConnectionOptions) {
         // A first look: what lies in the log is the past, and the brain is told of what comes after.
         if (since === undefined) {
           looked = true; queued = Math.max(queued, seq);
-          chain = chain.then(async () => {
+          chain = chain.then(() => {
             done = Math.max(done, seq); status.seq = done;
             // Said once for a hub, ever: what the brain is now, and what wakes it.
-            if (!told.has(seq)) {
-              let projects: string[] = [];
-              try { projects = (await o.projects?.()) ?? []; } catch { /* the line says how to find them */ }
-              line.emit(connectedLine(hub, seq, status.brain, projects)); told.add(seq);
-            }
+            if (!told.has(seq)) { line.emit(connectedLine(hub, seq, status.brain)); told.add(seq); }
             // Set down even for an empty log: from here on the bus is read from where it was.
             try { cursors.put({ hub, seq: done }); noted = done; } catch { /* set down with the next event */ }
           });

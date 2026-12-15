@@ -110,11 +110,7 @@ export function kinetic(o: KitOptions) {
     commented.splice(i, 1);
     return true;
   };
-  const projectsOf = async (): Promise<string[]> => {
-    const list = await hub.read('kinetic://projects');
-    return Array.isArray(list) ? list.flatMap((p) => (isRow(p) && typeof p.repo === 'string' ? [p.repo] : isRow(p) && typeof p.fullName === 'string' ? [p.fullName] : [])) : [];
-  };
-  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, projects: projectsOf, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}) });
+  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}) });
 
   /** A tool that is one of the hub's: the arguments it takes go to it as they are. */
   const passing = (name: string, hubTool: string, description: string, parameters: Row, o2: { reads?: boolean; shape?: (v: unknown) => unknown } = {}): Tool => ({
@@ -129,12 +125,10 @@ export function kinetic(o: KitOptions) {
       idempotent: true, scripted: true,
       run: async () => {
         const s = bus.status(), at = origin();
-        let projects: string[] | null = null;
-        try { projects = at === null ? null : await projectsOf(); } catch { /* left out while the hub cannot be read */ }
         return json({
           ...s,
           addresses: at === null ? null : { approvals: board(at).waiting, tasks: board(at).tasks, projects: board(at).projects, project: board(at).project('OWNER/REPO'), task: board(at).task('ID'), room: board(at).room('#ROOM') },
-          ...(at === null || projects === null ? {} : { watch: watching(at, projects) }),
+          ...(at === null ? {} : { watch: watching(at) }),
         });
       },
     },
@@ -171,7 +165,7 @@ export function kinetic(o: KitOptions) {
       obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' } }, ['name', 'prompt'])),
     passing('kinetic_role_remove', 'role_remove', 'Remove a role. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S }, ['name'])),
     {
-      spec: { name: 'kinetic_projects', description: 'The hub\'s projects, with their open, assigned and done tasks and usage, and each one\'s board address, which an intention names to hear its new issues and pull requests.', parameters: obj({}) },
+      spec: { name: 'kinetic_projects', description: 'The hub\'s projects, with their open, assigned and done tasks and usage, and each one\'s board address.', parameters: obj({}) },
       idempotent: true, scripted: true,
       run: async (_args, _ctx, signal) => {
         const list = await hub.read('kinetic://projects', signal), at = origin();
@@ -242,7 +236,7 @@ export function kinetic(o: KitOptions) {
   const at = origin();
   // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses, but for a hub of a very long name.
   const full = at !== null && at.length <= 64, h = full ? at : '';
-  const prompt = at === null ? '' : `The hub is ${at}. Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects, ${h}/p/OWNER/REPO (a project's new issues and pull requests, and digests), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
+  const prompt = at === null ? '' : `The hub is ${at}. Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects (every project: new issues and pull requests, digests, talk on them), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
   return { tools, sensors: [() => bus.start()], prompt, bus, hub };
 }
 

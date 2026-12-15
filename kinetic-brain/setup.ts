@@ -34,7 +34,7 @@ export const checks = {
       said: [`${url.host} knows the token: the agent may steer the hub as its brain.`],
       left: [
         'The agent hears the hub from now on and runs it on its own: it triages new issues and pull requests, makes the roles it needs, gives work to agents, decides approvals and learns from what is merged or closed.',
-        `It is woken once it holds an intention that names the hub's addresses: ${url.origin}/tasks, ${url.origin}/waiting, ${url.origin}/projects and each project's ${url.origin}/p/OWNER/REPO. It is told that intention when it first connects (kinetic_status gives it again); ask it to watch the hub.`,
+        `It is woken once it holds an intention that names the hub's addresses: ${url.origin}/tasks, ${url.origin}/waiting and ${url.origin}/projects, which covers every project's issues and pull requests. It is told that intention when it first connects (kinetic_status gives it again); ask it to watch the hub.`,
       ],
     };
   },

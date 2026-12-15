@@ -33,10 +33,10 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
-| A new issue or pull request of a project (`item.opened`) | `https://HUB/p/OWNER/REPO` | while it watches that project |
-| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on | `https://HUB/p/OWNER/REPO` | while it watches that project |
+| A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |
+| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on | `https://HUB/projects` | while it watches projects |
 | A comment, a review, failing checks or a closing of an item a live task works on (`item.*`); a review or checks of a task's pull request (`result.reviewed`, `result.checks`) | `https://HUB/t/ID` | while it follows that task |
-| A comment or review on an item no task works on | the item on GitHub, `https://github.com/OWNER/REPO/issues/N` or `/pull/N` | while it follows that item |
+| A comment or review on an item no task works on | `https://HUB/projects` | while it watches projects |
 | Anything else of one task: started, released once, done, published, cancelled, handed on, its thread, a subtask opened | `https://HUB/t/ID` | while it follows that task |
 | Talk in another room, not for the brain | `https://HUB/r/ROOM` | while it follows that room |
 | Journal entries, checkpoints, usage, nodes, priorities, the brain's own messages and GitHub comments | | never told |
@@ -46,12 +46,11 @@ two minutes, or until thirty, and told as one line a project: `Kinetic #FIRST-LA
 then the cursor stays before the first of them, so a restart reads them again and they are told once.
 
 So the brain watches the hub by holding one intention, such as *Coordinate the Kinetic hub: tasks
-https://HUB/tasks, approvals https://HUB/waiting, projects https://HUB/projects; issues and pull requests
-of https://HUB/p/octo/a, https://HUB/p/octo/b*, and stops by closing it. It is told that intention, with
-every project the hub has, when it first connects, and `kinetic_status` gives it again (`watch`). A
-project that joins is told about `https://HUB/projects`, with its address to add. (The body wakes for an
-address only where an intention names it whole, so `https://HUB/projects` does not stand for every
-project's address: each is named.) It follows a task or a room it took something on in by naming its address in that intention.
+https://HUB/tasks, approvals https://HUB/waiting, projects and their issues and pull requests
+https://HUB/projects*, and stops by closing it. Every project's events are told about the one address
+`https://HUB/projects` (the project and the item are named in the line), so that intention covers every
+project of the operator's, those that join later too. It is told that intention when it first connects,
+and `kinetic_status` gives it again (`watch`). It follows a task or a room it took something on in by naming its address in that intention.
 What people and agents say in rooms is told as their words, never as the owner's.
 
 ## Tools
@@ -98,8 +97,8 @@ revoking a token) the kit's prompt puts to the owner first, through the agent's 
 2. Give the agent the kit and the token: `./one setup kinetic-brain`, which takes the kit first when the
    agent has not, asks for the hub's address (`https://...`) and the token, and asks the hub whether
    it knows the token and that it is not an agent's. No restart.
-3. Ask the agent to watch the hub. It is told the intention that watches all of it, with every
-   project's address, when it first connects; `kinetic_status` gives it again.
+3. Ask the agent to watch the hub. It is told the intention that watches all of it when it first
+   connects; `kinetic_status` gives it again.
 
 The token goes to the hub and nowhere else: it is not in the journal, the prompt or any tool's output.
 It serves every machine: it is a module and brings no program.

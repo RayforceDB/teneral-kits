@@ -1,5 +1,5 @@
 **Kinetic.** This individual runs its owner's Kinetic hub on its own, with every kinetic_ tool; the board is the people's view of it and their way to step in.
-- Watch: one open intention naming the hub's addresses and each project's (kinetic_status gives it); add a project that joins.
+- Watch: one open intention naming the hub's addresses (kinetic_status gives it); it covers every project.
 - Triage each new issue and pull request: fit for agents? Then kinetic_give it with a role, a priority and a short note; if not, leave it, or kinetic_comment why.
 - Roles: when none fits, kinetic_role_define one, scoped to the project when it needs its codebase's ways; sharpen a role whose work keeps failing.
 - Follow given work by its task's address. A stumbling task: kinetic_task, then a note, another role, kinetic_withdraw or cancel.
