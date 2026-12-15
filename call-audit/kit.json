@@ -1,0 +1,8 @@
+{
+  "name": "call-audit",
+  "version": "0.2.0",
+  "api": 2,
+  "entry": "index.ts",
+  "family": "work",
+  "description": "Match tool calls to journal results without returning arguments or output. Separate missing and ambiguous evidence from failures."
+}
