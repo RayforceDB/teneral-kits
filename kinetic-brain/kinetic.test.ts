@@ -250,7 +250,7 @@ test('issues and pull requests are told about their project, or the task that wo
   hub.push('item.opened', 'octo/proj#10', { repo: 'octo/proj', number: 10, kind: 'issue', title: 'Flaky test', author: 'alice', labels: ['bug'], state: 'open', url: 'https://github.com/octo/proj/issues/10', excerpt: 'It fails one run in five.' });
   hub.push('item.opened', 'octo/proj#11', { repo: 'octo/proj', number: 11, kind: 'pr', title: 'Add retries', author: 'bob', labels: ['kinetic'], state: 'open' });
   hub.push('item.commented', 'octo/proj#3', { repo: 'octo/proj', number: 3, kind: 'issue', title: 'Crash on start', author: 'carol', excerpt: 'Still crashes on ARM.' });
-  hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Who takes this?' });
+  hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Who takes this? @brain' });
   hub.push('item.reviewed', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', author: 'erin', state: 'CHANGES_REQUESTED', excerpt: 'Needs a benchmark.', task: 7 });
   hub.push('item.checks', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', conclusion: 'failure', name: 'ci', task: 7 });
   hub.push('result.reviewed', '7', { task: 7, repo: 'octo/proj', number: 12, state: 'APPROVED', by: 'erin' });
@@ -286,6 +286,16 @@ test('issues and pull requests are told about their project, or the task that wo
   hub.push('item.opened', 'octo/later#14', { repo: 'octo/later', number: 14, kind: 'issue', title: 'Add a flag', author: 'alice', labels: [], state: 'open' });
   await until(() => b.got.length === 3);
   expect(texts(b)[2]).toStartWith(`Kinetic #${at + 11} item.opened: @alice opened issue octo/later#14 "Add a flag" (https://github.com/octo/later/issues/14)`);
+  // Talk on an item no task works on: told at once while the item is fresh or the brain is called, gathered otherwise.
+  hub.push('item.commented', 'octo/later#14', { repo: 'octo/later', number: 14, kind: 'issue', title: 'Add a flag', author: 'bob', excerpt: 'Also for the CLI?' });
+  hub.push('item.reviewed', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', author: 'erin', state: 'COMMENTED', excerpt: 'Looks fine.' });
+  hub.push('item.commented', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', author: 'erin', excerpt: 'Ping @coordinator: who reviews this?' });
+  hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Old issue,  old talk.', created_at: '2020-01-01T00:00:00Z' });
+  await until(() => b.got.length === 5);
+  expect(texts(b).slice(3).map((t) => t.split(':')[0])).toEqual([`Kinetic #${at + 12} item.commented`, `Kinetic #${at + 14} item.commented`]);
+  await k.bus.digest();
+  await until(() => b.got.length === 6);
+  expect(texts(b)[5]).toBe(`Kinetic #${at + 13}-${at + 15} items.digest: 2 changes in octo/proj (https://hub.test/p/octo/proj):\n- #9 "Speed up" reviewed (commented) by @erin: Looks fine.\n- #4 "Docs typo" commented by @dave: Old issue, old talk.`);
 });
 
 test('what the brain does to items goes to the hub as its tools name it, and its own comments are not told back', async () => {
@@ -312,9 +322,10 @@ test('what the brain does to items goes to the hub as its tools name it, and its
   expect(last('item_comment')?.args).toEqual({ repo: 'octo/proj', number: 4, text: 'Given to agents with the docs role: a fix comes as a pull request.' });
   // Someone else's comment on the same issue is told; the brain's own, though GitHub tells only its beginning, is not.
   hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Thanks!' });
-  await until(() => b.got.some((g: { text: string }) => g.text.includes('Thanks!')));
+  await until(() => hub.events.length === k.bus.status().seq);
   await k.bus.digest();
-  expect(texts(b).filter((t) => t.includes('item.commented')).length).toBe(1);
+  await until(() => b.got.some((g: { text: string }) => g.text.includes('Thanks!')));
+  expect(texts(b).filter((t) => t.includes('commented by')).length).toBe(1);
   expect(texts(b).some((t) => t.includes('Given to agents'))).toBe(false);
 
   await tool('kinetic_mute').run({ who: 'spammer' });

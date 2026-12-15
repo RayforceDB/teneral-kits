@@ -118,6 +118,9 @@ const labelsOf = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((l) => 
 export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> {
   const at = board(o.origin);
   const head = (e: HubEvent, what: string): string => `Kinetic #${e.seq} ${what}`;
+  /** When items were opened, as their events told it: talk on a fresh one is told at once, for its triage. */
+  const opened = new Map<string, number>();
+  const FRESH_MS = 3_600_000;
   const taskLine = (t: TaskView | null, id: string): string => {
     if (t === null) return `task ${id} (${at.task(id)})`;
     const item = itemUrl(t.repo, t.kind, t.number);
@@ -217,6 +220,11 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const by = author === '' ? 'someone' : `@${author}`;
         const what = e.type.slice('item.'.length);
         const text = typeof d.excerpt === 'string' ? d.excerpt : typeof d.text === 'string' ? d.text : typeof d.body === 'string' ? d.body : '';
+        const born = typeof d.created_at === 'string' ? Date.parse(d.created_at) : typeof d.created_at === 'number' ? d.created_at : what === 'opened' ? e.ts : opened.get(`${repo}#${n}`);
+        if (what === 'opened' && typeof born === 'number' && Number.isFinite(born)) {
+          opened.set(`${repo}#${n}`, born);
+          if (opened.size > 2000) opened.delete(opened.keys().next().value!);
+        }
         if (what === 'opened' && (typeof d.task === 'number' || typeof d.task === 'string')) {
           // A pull request a task published: its task tells of it, and the brain follows it there.
           return { text: `${head(e, 'item.opened')}: ${ref} was opened for task ${str(d.task, 20)} (${at.task(str(d.task, 20))}).`, about: at.task(str(d.task, 20)) };
@@ -235,6 +243,13 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const on = live === null ? '' : `, which task ${live.id}${live.role ? ` (${live.role})` : ''} works on (${at.task(live.id)})`;
         if (what === 'commented' || what === 'reviewed') {
           const verdict = what === 'reviewed' ? ` (${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'})` : '';
+          // Talk on an item no task works on is gathered, unless it calls the brain or the item is fresh.
+          const calls = /(^|[^\w-])@(brain|coordinator)\b/i.test(text);
+          const fresh = typeof born === 'number' && Number.isFinite(born) && (e.ts || Date.now()) - born < FRESH_MS;
+          if (live === null && !calls && !fresh) {
+            const said = text.replace(/\s+/g, ' ').trim();
+            return { text: `#${n} "${str(d.title, 80)}" ${what === 'reviewed' ? `reviewed${verdict}` : 'commented'} by ${by}${said === '' ? '' : `: ${said.length > 160 ? `${said.slice(0, 160)} [...]` : said}`}`, digest: repo };
+          }
           return {
             text: `${head(e, `item.${what}`)}: ${by} ${what === 'reviewed' ? 'reviewed' : 'commented on'} ${ref}${verdict}${on}:\n${quoted(text, 1500)}\n`
               + `kinetic_comment {repo: "${repo}", number: ${n}, text} answers on GitHub${live === null ? '' : `; kinetic_post {room: "#task/${live.id}"} tells its agent`}.`,

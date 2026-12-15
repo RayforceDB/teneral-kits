@@ -34,9 +34,9 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
 | A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |
-| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on | `https://HUB/projects` | while it watches projects |
+| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on, other comments and reviews on items no task works on | `https://HUB/projects` | while it watches projects |
 | A comment, a review, failing checks or a closing of an item a live task works on (`item.*`); a review or checks of a task's pull request (`result.reviewed`, `result.checks`) | `https://HUB/t/ID` | while it follows that task |
-| A comment or review on an item no task works on | `https://HUB/projects` | while it watches projects |
+| A comment or review on an item no task works on that calls `@brain` or `@coordinator`, or on an item opened within the hour | `https://HUB/projects` | while it watches projects |
 | Anything else of one task: started, released once, done, published, cancelled, handed on, its thread, a subtask opened | `https://HUB/t/ID` | while it follows that task |
 | Talk in another room, not for the brain | `https://HUB/r/ROOM` | while it follows that room |
 | Journal entries, checkpoints, usage, nodes, priorities, the brain's own messages and GitHub comments | | never told |
