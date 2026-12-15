@@ -612,3 +612,71 @@ test('a hub from before pipeline rules is followed without the topic', async () 
   await ready(x);
   expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'] }]);
 });
+
+test('the brain reads pull requests\' merge pictures and the hub\'s metrics, and republishes a failed result, through the hub', async () => {
+  const x = brain(), { hub, tool } = x;
+  withItems(hub);
+  await ready(x);
+  // One pull request: canned at first, then the test's own.
+  const one = JSON.parse(await tool('kinetic_pr_status').run({ repo: 'octo/proj', number: '12', extra: 'dropped' }));
+  expect(hub.calls.at(-1)).toEqual({ tool: 'pr_status', args: { repo: 'octo/proj', number: 12 }, auth: 'brain' });
+  expect(one).toMatchObject({ repo: 'octo/proj', number: 12, kinetic: true, ready_to_merge: false, missing_roles: ['audit'], blockers: [{ kind: 'missing-role' }] });
+  hub.prs.set('octo/proj#12', { ...one, missing_roles: [], blockers: [], ready_to_merge: true });
+  expect(JSON.parse(await tool('kinetic_pr_status').run({ repo: 'octo/proj', number: 12 })).ready_to_merge).toBe(true);
+  await expect(tool('kinetic_pr_status').run({ repo: 'octo/proj' })).rejects.toThrow('missing argument: number');
+  // Every pull request Kinetic is on, of one project or all.
+  expect(JSON.parse(await tool('kinetic_prs_status').run({ repo: 'octo/proj', state: 'open' })).prs).toEqual([expect.objectContaining({ number: 12, ready_to_merge: true })]);
+  expect(hub.calls.at(-1)).toEqual({ tool: 'prs_status', args: { repo: 'octo/proj', state: 'open' }, auth: 'brain' });
+  await tool('kinetic_prs_status').run({});
+  expect(hub.calls.at(-1)).toEqual({ tool: 'prs_status', args: {}, auth: 'brain' });
+  // A failed publish again, from the hub's patch; refused with the reason for a task not done.
+  expect(JSON.parse(await tool('kinetic_republish').run({ task: 6 }))).toEqual({ task: '6', pull_url: 'https://github.com/octo/proj/pull/104', comment_url: null, published: true });
+  expect(hub.calls.at(-1)).toEqual({ tool: 'task_republish', args: { task: '6' }, auth: 'brain' });
+  await expect(tool('kinetic_republish').run({ task: '7' })).rejects.toThrow('the hub refused: Task 7 is assigned');
+  await expect(tool('kinetic_republish').run({})).rejects.toThrow('missing argument: task');
+  // What the work came to.
+  const m = JSON.parse(await tool('kinetic_metrics').run({ repo: 'octo/proj', since: '1700000000000' }));
+  expect(hub.calls.at(-1)).toEqual({ tool: 'metrics', args: { repo: 'octo/proj', since: 1700000000000 }, auth: 'brain' });
+  expect(m).toMatchObject({ since: 1700000000000, repo: 'octo/proj', merged: { count: 3 }, lead_times: { reviewed_to_merged: { median_ms: 7_200_000 } } });
+  await tool('kinetic_metrics').run({});
+  expect(hub.calls.at(-1)).toEqual({ tool: 'metrics', args: {}, auth: 'brain' });
+  // Reading is scriptable; republishing changes GitHub, so it is not.
+  for (const name of ['kinetic_pr_status', 'kinetic_prs_status', 'kinetic_metrics']) expect(tool(name)).toMatchObject({ idempotent: true, scripted: true });
+  expect(tool('kinetic_republish').scripted).toBeUndefined();
+  // The prompt says so.
+  const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
+  for (const words of ['kinetic_pr_status', 'ready_to_merge', 'kinetic_republish', 'kinetic_metrics', 'fixes merged', 'lead times', 'not review count']) expect(said).toContain(words);
+});
+
+test('a pull request of Kinetic\'s that turns ready to merge or gains a blocker wakes the brain about the projects; other changes do not', async () => {
+  const x = brain({ watched: ['https://hub.test/projects'] }), { hub, b, k, quiet } = x;
+  await ready(x);
+  const sha = 'abcdef01'.repeat(5);
+  const base = { repo: 'octo/proj', number: 12, url: 'https://github.com/octo/proj/pull/12', title: 'Fix the crash on ARM', head: sha, kinetic: true, task: '7' };
+  // Turned ready.
+  hub.push('pr.status', 'octo/proj#12', { ...base, ready_to_merge: true, blockers: [], was: { ready_to_merge: false, blockers: ['missing-role'] }, added: [], removed: ['missing-role'] });
+  await until(() => b.got.length === 1);
+  expect(b.got[0]!.text).toBe(`Kinetic #1 pr.status: pull request octo/proj#12 "Fix the crash on ARM" (https://github.com/octo/proj/pull/12; the result of task 7, https://hub.test/t/7) is ready to merge at abcdef01abcd: checks, reviews and roles pass at its head. `
+    + `kinetic_pr_status {repo: "octo/proj", number: 12} shows it; merge it with kinetic_merge {repo: "octo/proj", number: 12, sha: "${sha}"} if the project's norms allow.`);
+  // A new blocker, with its detail.
+  hub.push('pr.status', 'octo/proj#12', { ...base, ready_to_merge: false, blockers: [{ kind: 'checks-failing', detail: 'test (ubuntu)' }], was: { ready_to_merge: true, blockers: [] }, added: ['checks-failing'], removed: [] });
+  await until(() => b.got.length === 2);
+  expect(b.got[1]!.text).toStartWith('Kinetic #2 pr.status: pull request octo/proj#12 "Fix the crash on ARM" (https://github.com/octo/proj/pull/12; the result of task 7, https://hub.test/t/7) is blocked at abcdef01abcd, no longer ready to merge: checks-failing (test (ubuntu)). kinetic_pr_status {repo: "octo/proj", number: 12} shows what blocks it');
+  // Not told: a blocker removed while still blocked, still ready, a PR Kinetic did not open, a first status neither ready nor blocked.
+  hub.push('pr.status', 'octo/proj#12', { ...base, ready_to_merge: false, blockers: [{ kind: 'running', detail: 'audit' }], was: { ready_to_merge: false, blockers: ['checks-failing', 'running'] }, added: [], removed: ['checks-failing'] });
+  hub.push('pr.status', 'octo/proj#12', { ...base, ready_to_merge: true, blockers: [], was: { ready_to_merge: true, blockers: [] }, added: [], removed: [] });
+  hub.push('pr.status', 'octo/proj#30', { ...base, number: 30, kinetic: false, task: undefined, ready_to_merge: true, blockers: [], was: { ready_to_merge: false, blockers: ['checks-pending'] }, added: [], removed: ['checks-pending'] });
+  hub.push('pr.status', 'octo/proj#31', { ...base, number: 31, kinetic: false, task: undefined, ready_to_merge: false, blockers: [{ kind: 'conflicts', detail: '' }], was: null, added: ['conflicts'], removed: [] });
+  hub.push('pr.status', 'octo/proj#32', { ...base, number: 32, task: undefined, ready_to_merge: false, blockers: [], was: null, added: [], removed: [] });
+  // A Kinetic PR seen first already ready (was null) is told, about the projects, without a task.
+  hub.push('pr.status', 'octo/proj#33', { ...base, number: 33, url: 'https://github.com/octo/proj/pull/33', task: undefined, head: { sha }, ready_to_merge: true, blockers: [], was: null, added: [], removed: [] });
+  await until(() => k.bus.status().seq === 8);
+  await k.bus.settled();
+  expect(texts(b)).toHaveLength(3);
+  expect(b.got[2]!.text).toStartWith('Kinetic #8 pr.status: pull request octo/proj#33 "Fix the crash on ARM" (https://github.com/octo/proj/pull/33) is ready to merge at abcdef01abcd');
+  expect(quiet().filter((q) => q.text.includes('pr.status'))).toHaveLength(0);
+  // Each about the projects: a brain that watches only the tasks is not woken.
+  const read = reader({ origin: HUB, self: () => 'brain', posted: new Set(), requests: new Set(), task: async () => null });
+  expect((await read({ seq: 9, ts: 0, type: 'pr.status', subject: 'octo/proj#12', data: { ...base, ready_to_merge: true, was: { ready_to_merge: false, blockers: [] }, added: [] } }))?.about).toBe('https://hub.test/projects');
+  expect(await read({ seq: 10, ts: 0, type: 'pr.status', subject: 'octo/proj#12', data: { ...base, ready_to_merge: false, was: { ready_to_merge: false, blockers: ['draft'] }, added: [], removed: ['draft'] } })).toBeNull();
+});

@@ -1,19 +1,32 @@
 import type { Server, ServerWebSocket } from 'bun';
 
 // A Kinetic hub for the kit's tests: the subset of the bus (hello, auth {token}, subscribe {topics,
-// since} with replay, `event` notifications, the topics `items`, `results`, `capacity` and `rules` among them) and of MCP
+// since} with replay, `event` notifications, the topics `items` (pr.status too), `results`, `capacity` and `rules` among them) and of MCP
 // over HTTP (tools/call, tools/list, resources/read with a bearer token) that the brain uses, over an
 // event log the test writes to and the projects' issues and pull requests it sets. Tasks keep their
 // private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does, and
-// what a task requires on a node (item_give's, task_instruct's, a role's default).
+// what a task requires on a node (item_give's, task_instruct's, a role's default). Pull requests' merge pictures
+// (pr_status, prs_status) are canned, or the test's own in `prs`; task_republish and metrics answer as the hub would.
 
 type Row = Record<string, unknown>;
 export interface Ev { seq: number; ts: number; type: string; subject: string; data: Row }
 interface Peer { authed: string | null; topics: Set<string> | null }
 
+/** A plausible merge picture of a pull request Kinetic opened, as pr_status gives it: open, reviewed and checked, one role missing. */
+export function prStatus(repo: string, number: number): Row {
+  const sha = 'abcdef01'.repeat(5);
+  return {
+    repo, number, url: `https://github.com/${repo}/pull/${number}`, title: 'Fix the crash on ARM', state: 'open', draft: false, author: 'kinetic-hub[bot]', kinetic: true,
+    result_of: { task: '7', number: 3, kind: 'issue', role: 'fix' }, head: { sha, ref: 'kinetic/task-7' }, base: { ref: 'main' }, labels: [], linked_issues: [3], depends_on: [],
+    mergeable: true, mergeable_state: 'clean', checks: { state: 'success', failing: [], pending: [] }, reviews: { state: 'none', reviews: [] },
+    roles: [{ role: 'review', task: '8', state: 'done', verdict: 'approve', by: 'alice', ref: sha, current: true, stale: false }], running: [], stale: [],
+    required_roles: ['review', 'audit'], missing_roles: ['audit'], blockers: [{ kind: 'missing-role', detail: 'no audit at the current head' }], ready_to_merge: false, computed_at: Date.now(),
+  };
+}
+
 const family = (type: string): string => {
   const f = type.split('.')[0]!;
-  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f;
+  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f === 'pr' ? 'items' : f;
 };
 
 /** older: a hub from before the topic capacity (and rules), which refuses both; 'rules': one from before pipeline rules only. */
@@ -40,6 +53,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   const pending = new Map<string, string>();
   /** What item_give said the task requires on a node, likewise. */
   const requires = new Map<string, string[]>();
+  /** Pull requests' merge pictures by `OWNER/REPO#N`, as pr_status answers them; one not set is a plausible canned one. */
+  const prs = new Map<string, Row>();
   let connections = 0;
 
   const send = (ws: ServerWebSocket<Peer>, m: Row): void => { ws.send(JSON.stringify({ jsonrpc: '2.0', ...m })); };
@@ -151,6 +166,30 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         push('rule.removed', String(a.name), { ...(a.project ? { project: a.project } : {}), by: { token: brain, scope: 'brain' } });
         return { removed: a.name, ...(a.project ? { project: a.project } : {}) };
       }
+      case 'pr_status': {
+        const set = prs.get(`${a.repo}#${a.number}`);
+        if (set !== undefined) return set;
+        if (typeof a.repo !== 'string' || typeof a.number !== 'number') throw new Refusal('repo is OWNER/NAME and number an integer');
+        return prStatus(a.repo, a.number);
+      }
+      case 'prs_status': {
+        const all = prs.size > 0 ? [...prs.values()] : [prStatus('octo/proj', 12)];
+        return { prs: all.filter((p) => (a.repo === undefined || p.repo === a.repo) && (a.state === 'all' || p.state === 'open')) };
+      }
+      case 'task_republish': {
+        const t = tasks.get(String(a.task));
+        if (!t) throw new Refusal('No such task');
+        if (t.state !== 'done') throw new Refusal(`Task ${a.task} is ${t.state}; only a done task's result is published again`);
+        if (t.parent !== undefined) throw new Refusal(`Task ${a.task} is a subtask; its parent publishes`);
+        return { task: String(a.task), pull_url: `https://github.com/${t.repo}/pull/${Number(t.number) + 100}`, comment_url: null, published: true };
+      }
+      case 'metrics': {
+        const since = typeof a.since === 'number' ? a.since : Date.now() - 7 * 86_400_000;
+        const lead = (median: number) => ({ count: 3, median_ms: median, p90_ms: median * 3 });
+        const per = { merged: { count: 3, prs: [{ repo: 'octo/proj', number: 12 }] }, lead_times: { issue_to_assigned: lead(60_000), assigned_to_pr: lead(1_800_000), pr_to_reviewed: lead(900_000), reviewed_to_merged: lead(7_200_000), issue_to_merged: lead(10_000_000) },
+          queue_wait: lead(120_000), rework: { revise_tasks: 2, per_merged: 0.67 }, wasted: { stale: 1, superseded: 0, cancelled: 1, abandoned: 0 }, tokens: { total: 900_000, per_merged: 300_000 }, cost_usd: { total: 9, per_merged: 3 } };
+        return { since, until: Date.now(), repo: a.repo ?? null, ...per, projects: a.repo === undefined ? [{ repo: 'octo/proj', ...per }] : [] };
+      }
       case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
       case 'waiting_list': return waiting;
       case 'capacity': return capacity;
@@ -200,7 +239,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'nodes_list', 'node_get', 'rule_define', 'rule_list', 'rule_remove'].map((n) => ({ name: n })) });
+      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'nodes_list', 'node_get', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n })) });
       if (m.method === 'resources/read') {
         calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
         const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;
@@ -252,7 +291,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules,
+    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */

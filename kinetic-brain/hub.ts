@@ -19,7 +19,8 @@
 //     until the hub says they are busy again (hub.busy, not told) and no sooner than a while after the last;
 //   - free agents short of work they can take (hub.low: the deficit and what would fill it): https://HUB/tasks,
 //     as often as the hub says (it spaces them);
-//   - a pipeline rule that opened tasks or found a role missing (rule.fired): https://HUB/tasks.
+//   - a pipeline rule that opened tasks or found a role missing (rule.fired): https://HUB/tasks;
+//   - a pull request Kinetic opened that turned ready to merge or gained a blocker (pr.status): https://HUB/projects.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
 // set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the brain's own
@@ -372,6 +373,38 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         return {
           text: `${head(e, 'rule.fired')}: rule ${str(d.rule, 32) || id}${typeof d.project === 'string' ? ` of ${str(d.project, 140)}` : ''} on ${str(d.on, 80) || '?'} for ${repo}#${n}${sha ? ` at ${sha}` : ''} (${url}): ${parts.join('; ')}.`,
           about: at.tasks,
+        };
+      }
+      // A pull request's merge picture changed (the hub computes it at the current head). Told only for Kinetic's own,
+      // when it turns ready to merge or gains a blocker; about the projects, which the standing intention watches.
+      case 'pr.status': {
+        if (d.kinetic !== true) return null;
+        const repo = str(d.repo, 140) || id.replace(/#\d+$/, '');
+        const n = typeof d.number === 'number' ? d.number : Number(/#(\d+)$/.exec(id)?.[1] ?? NaN);
+        if (repo === '' || !Number.isFinite(n)) return null;
+        const was = isRow(d.was) ? d.was : null;
+        const kinds = (v: unknown): string[] => (Array.isArray(v) ? v.map((k) => str(k, 40)).filter((k) => k !== '') : []);
+        const added = kinds(d.added);
+        const ready = d.ready_to_merge === true && was?.ready_to_merge !== true;
+        if (!ready && added.length === 0) return null;
+        const sha = str(isRow(d.head) ? d.head.sha : d.head, 40);
+        const task = typeof d.task === 'string' || typeof d.task === 'number' ? str(d.task, 20) : '';
+        const link = str(d.url, 300) || itemUrl(repo, 'pr', n);
+        const ref = `pull request ${repo}#${n} "${str(d.title, 200)}" (${link}${task === '' ? '' : `; the result of task ${task}, ${at.task(task)}`})`;
+        const look = `kinetic_pr_status {repo: "${repo}", number: ${n}}`;
+        if (ready) {
+          return {
+            text: `${head(e, 'pr.status')}: ${ref} is ready to merge${sha ? ` at ${sha.slice(0, 12)}` : ''}: checks, reviews and roles pass at its head. `
+              + `${look} shows it; merge it with kinetic_merge {repo: "${repo}", number: ${n}${sha ? `, sha: "${sha}"` : ''}} if the project's norms allow.`,
+            about: at.projects,
+          };
+        }
+        const blockers = Array.isArray(d.blockers) ? d.blockers.filter(isRow) : [];
+        const detail = (k: string): string => { const b = blockers.find((x) => x.kind === k); const t = b === undefined ? '' : str(b.detail, 200); return t === '' ? k : `${k} (${t})`; };
+        return {
+          text: `${head(e, 'pr.status')}: ${ref} is blocked${sha ? ` at ${sha.slice(0, 12)}` : ''}${was?.ready_to_merge === true ? ', no longer ready to merge' : ''}: ${added.map(detail).join('; ')}. `
+            + `${look} shows what blocks it and who works on it; clear it (kinetic_give a fix or revise, kinetic_update_branch, kinetic_republish).`,
+          about: at.projects,
         };
       }
       case 'task.stale': return { text: `${head(e, 'task.stale')}: task ${id} was done for ${str(d.ref, 12) || 'an older head'}; ${str(d.repo, 140)}#${str(d.number, 20)} has moved on to ${str(d.head, 12) || 'a new head'}: its result is stale (${at.task(id)}).`, about: at.task(id) };

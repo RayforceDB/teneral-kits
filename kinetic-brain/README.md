@@ -17,7 +17,7 @@ MCP all an operator may, tokens and mutes included.
 
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
 `tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, as GitHub tells the hub of
-them), `results` (what became of the pull requests tasks published) and `capacity` (`hub.idle` and
+them, and `pr.status`: a pull request's merge picture changed), `results` (what became of the pull requests tasks published) and `capacity` (`hub.idle` and
 `hub.busy`: agents free with nothing to take, and that ending; `hub.low`: free agents short of work
 they can take) and `rules` (what the hub's pipeline rules opened); a hub older than a topic is
 followed without it). Nothing polls. Where it read to is kept in the agent's journal
@@ -38,6 +38,7 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | Agents free with nothing in the queue they may take (`hub.idle`): how many, of which coding-agent CLIs, on nodes choosing which projects. Once until the hub says they are busy again (`hub.busy`, not told itself), and no sooner than ten minutes after the last | `https://HUB/tasks` | while it watches tasks |
 | Free agents short of work they may take (`hub.low`): the deficit (free slots no takeable task can fill) and what would fill it, by project (tasks wanted, with the tools those nodes have) and by node (tools it lacks). When the deficit appears or grows, or a slot frees while still short, as often as the hub says (at most every 30 s) | `https://HUB/tasks` | while it watches tasks |
 | A pipeline rule that opened tasks on an item, or found a role it names missing (`rule.fired`), with each task's address | `https://HUB/tasks` | while it watches tasks |
+| A pull request Kinetic opened that turned ready to merge (`pr.status` with `ready_to_merge` true where it was not), or gained a blocker (`added` not empty: failing or pending checks, changes requested, conflicts, draft, a missing role, a verdict asking for changes, a dependency, closed, work still running), with the blockers' details, its head and the task it is the result of. Other changes of a pull request's status, and pull requests Kinetic did not open, are not told | `https://HUB/projects` | while it watches projects |
 | A task's result gone stale: the pull request moved past the head it was done for (`task.stale`) | `https://HUB/t/ID` | while it watches that task |
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
@@ -88,6 +89,10 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
 | `kinetic_labels` | `item_labels` | Add and remove any labels |
 | `kinetic_update_branch` | `item_update_branch` | Bring a pull request up to date with its base |
+| `kinetic_pr_status` | `pr_status` | One pull request's merge picture at its current head: checks, GitHub reviews, Kinetic's roles on it (verdicts, current or stale), what runs, required and missing roles, dependencies, `blockers` and `ready_to_merge` |
+| `kinetic_prs_status` | `prs_status` | The same for every pull request Kinetic opened or has tasks on (open ones, or `state` all), of one project or all |
+| `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
+| `kinetic_metrics` | `metrics` | What the work came to since `since` (a week by default), by project: pull requests merged, lead times between stages (median, p90), queue wait, rework, wasted work, tokens and cost per merge |
 | `kinetic_prioritize`, `kinetic_cancel`, `kinetic_reopen` | `task_prioritize`, `task_cancel`, `task_reopen` | Steer tasks |
 | `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms |
 | `kinetic_post` | `room_post` | Say something as the brain, with mentions and `reply_to` |
@@ -114,6 +119,14 @@ once and without the brain, when something happens to an item: say a review and 
 head of a pull request Kinetic opened, or a test task when a fix is done. The hub opens one task per
 role at the item's current head and never the same item, role and head twice; on a new head the
 results for older heads are marked stale. Choosing work, exceptions and merges stay the brain's.
+
+The brain drives Kinetic's pull requests to merge rather than counting reviews. `kinetic_pr_status`
+says, at a pull request's current head, what is checked, which results are stale, what blocks the
+merge and who is on it; the hub tells it (`pr.status`) when one of Kinetic's turns ready to merge or
+gains a blocker. It merges only one that is `ready_to_merge` and meets the project's norms, with its
+head sha. A result whose publishing failed it publishes again with `kinetic_republish` instead of
+rebuilding the patch by hand. It judges its own work by the fixes merged and how long they waited
+between stages (`kinetic_metrics`), not by how many reviews ran.
 
 Before agents sit idle the hub says they are short (`hub.low`): free slots the queue cannot fill, and
 why (no tasks in the projects those nodes chose, tools they lack, projects nobody chose). The brain
