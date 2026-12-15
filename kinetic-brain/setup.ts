@@ -1,4 +1,4 @@
-// What `./one setup kinetic` tries before anything is kept: whether the hub knows the token, and
+// What `./one setup kinetic-brain` tries before anything is kept: whether the hub knows the token, and
 // that it is an operator's or a brain's and not an agent's. The token goes to that hub and nowhere
 // else, and nothing here says it back.
 

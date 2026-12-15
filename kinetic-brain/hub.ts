@@ -26,9 +26,9 @@ export interface Core {
 }
 
 /** How far the bus was read, for the hub it was read from: `{ hub, seq }`. */
-export const CURSOR_KIND = 'kinetic.cursor.v1';
+export const CURSOR_KIND = 'kinetic-brain.cursor.v1';
 /** A message the brain posted: `{ hub, seq }`, so that an answer to it is told as said to the brain. */
-export const POSTED_KIND = 'kinetic.posted.v1';
+export const POSTED_KIND = 'kinetic-brain.posted.v1';
 /** The beginning of every line the kit tells: the event's place in the hub's log. */
 export const MARK = /^Kinetic #(\d+) /;
 /** The bus topics the brain follows: tasks, rooms and projects. Not nodes, roles or the rest. */
@@ -203,7 +203,7 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
   let ids = 0;
   async function rpc(method: string, params: unknown, signal?: AbortSignal): Promise<Row> {
     const endpoint = o.endpoint(), token = o.token();
-    if (endpoint === null || token === null) throw new Error('no Kinetic hub is set up: the owner runs ./one setup kinetic');
+    if (endpoint === null || token === null) throw new Error('no Kinetic hub is set up: the owner runs ./one setup kinetic-brain');
     let r: Response;
     try {
       r = await (o.fetch ?? fetch)(`${endpoint}/mcp`, {
@@ -213,7 +213,7 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
       });
     } catch (err) { throw new Error(`the hub could not be reached: ${(err instanceof Error ? err.message : String(err)).replaceAll(token, '[token]').slice(0, 200)}`); }
-    if (r.status === 401) throw new Error('the hub does not know the brain\'s token: the owner makes one with `kinetic-hub token create brain` and gives it with ./one setup kinetic');
+    if (r.status === 401) throw new Error('the hub does not know the brain\'s token: the owner makes one with `kinetic-hub token create brain` and gives it with ./one setup kinetic-brain');
     if (r.status === 429) throw new Error('the hub asks to slow down (429): try again in a minute');
     let body: unknown;
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
@@ -335,7 +335,7 @@ export function connection(o: ConnectionOptions) {
     const origin = o.origin(), endpoint = o.endpoint(), token = o.token();
     if (origin === null || endpoint === null || token === null) {
       // Not set up yet: looked at again in a while, with nothing asked of anyone.
-      status.connected = false; status.trouble = 'not set up: ./one setup kinetic';
+      status.connected = false; status.trouble = 'not set up: ./one setup kinetic-brain';
       retry = setTimeout(connect, max);
       return;
     }

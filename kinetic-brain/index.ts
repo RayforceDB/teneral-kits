@@ -3,7 +3,7 @@ import { board, connection, mcp, originOf, type Core, type TaskView } from './hu
 // The brain of a Kinetic hub, as a teneral agent holds it: a sensor on the hub's bus that tells what
 // the brain should hear (hub.ts says what, and with which address), and tools over the hub's MCP for
 // what the brain reads and does. The hub's address and the brain's token are what the owner gave at
-// `./one setup kinetic`, read with core.setting; the token is never shown to the agent.
+// `./one setup kinetic-brain`, read with core.setting; the token is never shown to the agent.
 
 type Row = Record<string, unknown>;
 interface ToolSpec { name: string; description: string; parameters: Row }

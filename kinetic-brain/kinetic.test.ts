@@ -32,7 +32,7 @@ function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: st
   const hub = o.hub ?? fakeHub({ tokens: { [TOKEN]: 'brain' } });
   if (o.hub === undefined) cleanup.push(hub.stop);
   const watched = new Set(o.watched ?? []);
-  const b = bench('kinetic', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
+  const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
   const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20 });
   let stop = k.sensors[0]!();
   cleanup.push(() => { stop(); b.dispose(); });
@@ -67,7 +67,7 @@ test('the brain authenticates with its token, takes the log as the past at first
   b.got.splice(0);
   hub.push('room.message', '#octo/proj', { from: { kind: 'person', login: 'bob' }, kind: 'question', text: 'Which role for flaky CI? @brain', mentions: ['brain'] });
   await until(() => b.got.length === 1);
-  expect(b.got[0].source).toBe('agent:kinetic');
+  expect(b.got[0].source).toBe('agent:kinetic-brain');
   expect(b.got[0].text).toStartWith('Kinetic #2 room.message: @bob mentions @brain in #octo/proj (https://hub.test/r/octo/proj), a question, message 2:\n> Which role for flaky CI? @brain');
   expect(b.got[0].text).toContain('kinetic_post {room: "#octo/proj", reply_to: 2, kind: "answer"}');
   expect(JSON.stringify(b.events())).not.toContain(TOKEN);
@@ -136,7 +136,7 @@ test('after a restart it resumes from where it read, tells what it missed, and n
   expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects'], since: 1 });
   expect(second.b.got[0].text).toContain('@brain two, while it was away');
   // Told already, though the cursor had not moved past it: not told again.
-  const told = second.b.events().filter((e: { type: string; source?: string }) => e.type === 'stimulus' && e.source === 'agent:kinetic');
+  const told = second.b.events().filter((e: { type: string; source?: string }) => e.type === 'stimulus' && e.source === 'agent:kinetic-brain');
   expect(told.map((e: { text: string }) => e.text.split(':')[0])).toEqual(['Kinetic #0 hub.connected', 'Kinetic #1 room.message', 'Kinetic #2 room.message']);
 });
 
@@ -158,7 +158,7 @@ test('a token the hub does not know is said once as a trouble, and tried again l
   const { hub, b, k } = brain({ token: 'kht_not-the-brains-token-000000000' });
   await until(() => hub.connections() >= 3);
   expect(k.bus.status().connected).toBe(false);
-  expect(b.logs.filter((l: string) => l.includes('refused'))).toEqual(['[kinetic] kinetic: the hub\'s bus refused: Unknown token']);
+  expect(b.logs.filter((l: string) => l.includes('refused'))).toEqual(['[kinetic-brain] kinetic: the hub\'s bus refused: Unknown token']);
   expect(b.logs.join('\n')).not.toContain('kht_');
 });
 
@@ -208,7 +208,7 @@ test('reading of one event, and the addresses as the body takes them', async () 
 });
 
 test('the kit loads as the body loads it, and says the hub\'s addresses in its prompt within the cap', () => {
-  const b = bench('kinetic', MANIFEST, { settings: { hub: HUB, token: TOKEN } });
+  const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: TOKEN } });
   cleanup.push(() => { b.dispose(); rmSync(b.dir, { recursive: true, force: true }); });
   const made = kit({ core: b.core });
   expect(made.tools.map((t) => t.spec.name).every((n) => n.startsWith('kinetic_'))).toBe(true);

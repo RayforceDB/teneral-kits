@@ -1,4 +1,4 @@
-# kinetic
+# kinetic-brain
 
 Makes a teneral agent the brain of a [Kinetic](https://github.com/RayforceDB/kinetic) hub: the
 coordinator that remembers the hub's projects and decisions, answers `@brain` in its rooms, sets
@@ -12,7 +12,7 @@ MCP what an operator may: the kit gives it the tools below and leaves out tokens
 
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
 `tasks`, `rooms` and `projects`. Nothing polls. Where it read to is kept in the agent's journal
-(`kinetic.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
+(`kinetic-brain.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
 told what happened meanwhile, and nothing twice. The first time it reaches a hub, what lies in the
 hub's log is the past: it is told once that it is now the brain, and then only what follows.
 
@@ -69,7 +69,7 @@ kit's prompt puts to the owner first, through the agent's own `intend` (origin `
    ```
 
    `kinetic-hub token revoke brain` takes it back at any time.
-2. Give the agent the kit and the token: `./one setup kinetic`, which takes the kit first when the
+2. Give the agent the kit and the token: `./one setup kinetic-brain`, which takes the kit first when the
    agent has not, asks for the hub's address (`https://...`) and the token, and asks the hub whether
    it knows the token and that it is not an agent's. No restart.
 3. Ask the agent to watch the hub. It is told the addresses when it first connects; `kinetic_status`
