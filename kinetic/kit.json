@@ -1,0 +1,46 @@
+{
+  "name": "kinetic",
+  "version": "1.0.0",
+  "api": 2,
+  "family": "acct",
+  "description": "Be the brain of a Kinetic hub: hear its new tasks, approval requests, failing work and @brain questions, and steer it: set priorities, define roles, cancel or reopen tasks, answer and decide in its rooms.",
+  "keywords": [
+    "kinetic",
+    "hub",
+    "coordinator",
+    "brain",
+    "agents",
+    "tasks",
+    "roles",
+    "approvals",
+    "rooms",
+    "priorities"
+  ],
+  "entry": "index.ts",
+  "prompt": "prompt.md",
+  "setup": {
+    "title": "Kinetic",
+    "about": "The agent becomes the brain of your Kinetic hub: it is told what happens there and may steer it with an operator's powers, by a token of its own.",
+    "module": "setup.ts",
+    "steps": [
+      {
+        "note": "On the hub's server, make a token for the agent: kinetic-hub token create brain (with --config=/etc/kinetic-hub/hub.env, or docker compose exec hub kinetic-hub token create brain). It is printed once and begins with kht_. Whoever holds it may do whatever an operator may over MCP; kinetic-hub token revoke brain takes it back."
+      },
+      {
+        "ask": "hub",
+        "label": "The hub's address",
+        "hint": "for example https://hub.rayforcedb.com"
+      },
+      {
+        "secret": "token",
+        "label": "The brain's token",
+        "pattern": "^\\s*kht_[A-Za-z0-9_-]{16,200}\\s*$",
+        "mismatch": "That is not a hub token: it begins with kht_, as kinetic-hub token create printed it."
+      },
+      {
+        "check": "hub",
+        "says": "Asking the hub whether it knows the token"
+      }
+    ]
+  }
+}
