@@ -118,7 +118,7 @@ export function kinetic(o: KitOptions) {
     commented.splice(i, 1);
     return true;
   };
-  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
+  const bus = connection({ capacity: () => hub.call('capacity', {}, AbortSignal.timeout(1800)), core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
 
   /** A tool that is one of the hub's: the arguments it takes go to it as they are. */
   const passing = (name: string, hubTool: string, description: string, parameters: Row, o2: { reads?: boolean; shape?: (v: unknown) => unknown } = {}): Tool => ({

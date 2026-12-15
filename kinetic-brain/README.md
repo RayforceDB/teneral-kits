@@ -35,6 +35,7 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
 | Agents free with nothing in the queue they may take (`hub.idle`): how many, of which coding-agent CLIs, on nodes choosing which projects. Once until the hub says they are busy again (`hub.busy`, not told itself), and no sooner than ten minutes after the last | `https://HUB/tasks` | while it watches tasks |
+| After task completion: a separate capacity advisory if free slots exceed takeable tasks, the hub reports idle agents, or capacity is unknown. A burst shares a request with one trailing refresh. This is a best-effort snapshot, not an assignment or replay receipt. | `https://HUB/tasks` | while it watches tasks |
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
 | A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |

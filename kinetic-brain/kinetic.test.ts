@@ -28,12 +28,12 @@ async function until(what: () => boolean, ms = 3000): Promise<void> {
 }
 
 /** A hub and an agent on it: the bench, the kit with its sensor started, and the addresses the agent watches. */
-function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number; idleQuietMs?: number } = {}) {
+function brain(o: { fetch?: typeof fetch; hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number; idleQuietMs?: number } = {}) {
   const hub = o.hub ?? fakeHub({ tokens: { [TOKEN]: 'brain' } });
   if (o.hub === undefined) cleanup.push(hub.stop);
   const watched = new Set(o.watched ?? []);
   const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
-  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000, ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
+  const k = kinetic({ ...(o.fetch ? {fetch:o.fetch} : {}), core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000, ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
   let stop = k.sensors[0]!();
   cleanup.push(() => { stop(); b.dispose(); });
   if (o.dir === undefined) cleanup.push(() => rmSync(b.dir, { recursive: true, force: true }));
@@ -557,3 +557,65 @@ test('the brain says what a task needs on a node, and sees what the nodes can bu
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
   for (const words of ['`requires`', '`tools`', 'never send build or test work']) expect(said).toContain(words);
 });
+
+import { reserve } from './hub';
+test('continued idle without a second edge: completions carry current reserve and wake the board', async()=>{
+ const x=brain({watched:[HUB+'/tasks']}); await ready(x);
+ x.hub.push("hub.idle", "hub", {free:13, queue_open:4, takeable:0});
+ await until(()=>x.b.got.length===1);
+ Object.assign(x.hub.capacity,{free:13,queue:{open:4,takeable:0},nodes:[{login:'example',tools:null,free:13}]});
+ x.hub.push('task.done','251',{});
+ await until(()=>texts(x.b).some(t=>t.includes('short by at least 13')));
+ expect(texts(x.b)[1]).toContain('example:13 tools unknown');
+ Object.assign(x.hub.capacity,{free:3,nodes:[]});
+ x.hub.push('task.done','252',{});
+ await until(()=>texts(x.b).some(t=>t.includes('short by at least 3.')));
+ expect(texts(x.b)).toHaveLength(3);
+ expect(reserve(null).text).toContain('unknown');
+ expect(reserve({free:1,queue:{open:3,takeable:2}}).text).not.toContain('short');
+});
+
+test('capacity never replaces the task notification and does not block the bus', async()=>{
+ const x=brain({watched:[HUB+'/t/5',HUB+'/tasks']}); await ready(x);
+ Object.assign(x.hub.capacity,{free:1});
+ x.hub.push('task.done','5',{});
+ x.hub.push('task.done','6',{});
+ await until(()=>texts(x.b).some(t=>t.includes('short by at least 1')));
+ expect(texts(x.b)[0]).toContain('task 5 is done');
+ expect(texts(x.b).filter(t=>t.includes('task 5 is done'))).toHaveLength(1);
+ expect(x.quiet().some(q=>q.about===HUB+'/t/6')).toBe(true);
+});
+
+test('blocked capacity cannot delay task delivery and a stopped sensor drops late samples',async()=>{
+ let release!:()=>void, requests=0;
+ const block=new Promise<void>(r=>{release=r});
+ const x=brain({watched:[HUB+'/t/7',HUB+'/tasks'],fetch:(async(input,init)=>{
+   if(String(init?.body).includes('capacity')) {requests++; await block; throw new Error('offline');}
+   return fetch(input,init);
+ }) as typeof fetch});
+ await ready(x);
+ x.hub.push('task.done','7',{});x.hub.push('task.done','8',{});
+ await until(()=>requests===1 && x.quiet().some(q=>q.about===HUB+'/t/8'));
+ expect(texts(x.b)[0]).toContain('task 7 is done');
+ x.stop();release();await Bun.sleep(10);
+ expect(requests).toBe(1);expect(texts(x.b)).toHaveLength(1);
+});
+
+test('idle agents when all takeable tasks fit only one node', () => {
+  const snapshot = {free: 2, queue: {open: 2, takeable: 2}, idle: true};
+  expect(reserve(snapshot).alert).toBe(true);
+  expect(reserve({...snapshot, idle: false}).alert).toBe(false);
+  expect(reserve({...snapshot, queue: {open: 1, takeable: 2}}).text).toContain('unknown');
+});
+
+for (const watch of [[], ['/t/9'], ['/tasks'], ['/t/9', '/tasks']]) {
+  test(`bad capacity does not change task routing: ${watch.join(',')}`, async () => {
+    const x = brain({watched: watch.map(a => HUB + a)});
+    await ready(x);
+    Object.assign(x.hub.capacity, {free: -1});
+    x.hub.push('task.done', '9', {});
+    await until(() => texts(x.b).length + x.quiet().length === 2);
+    expect(texts(x.b).some(t => t.includes('task 9 is done'))).toBe(watch.includes('/t/9'));
+    expect(texts(x.b).some(t => t.includes('Capacity unknown'))).toBe(watch.includes('/tasks'));
+  });
+}

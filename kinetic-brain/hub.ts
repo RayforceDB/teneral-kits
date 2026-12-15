@@ -394,6 +394,7 @@ export function connectedLine(origin: string, seq: number, name: string | null):
 export interface Status { hub: string | null; connected: boolean; brain: string | null; seq: number; since: string | null; trouble: string | null }
 
 export interface ConnectionOptions {
+  capacity?: () => Promise<unknown>;
   core: Core;
   /** The hub's origin, for the board's addresses: https. */
   origin: () => string | null;
@@ -487,6 +488,24 @@ export function connection(o: ConnectionOptions) {
     // Said once until it changes: a hub that is away is not news every second.
     if (what !== failing) { failing = what; o.core.say(`kinetic: ${what}`); }
   }
+  let sampling = false, pendingSample = 0, epoch = 0;
+  function sampleReserve(seq: number): void {
+    if (!o.capacity || stopped) return;
+    if (sampling) { pendingSample = seq; return; }
+    sampling = true;
+    const generation = epoch, origin = hub;
+    const capacity = o.capacity;
+    void Promise.resolve().then(() => capacity()).then(reserve).catch(() => reserve(null)).then(sample => {
+      if (epoch !== generation || stopped || origin !== hub) return;
+      if (sample.alert)
+        line.emit(`Kinetic capacity after #${seq}: ${sample.text}`, {about: board(origin).tasks});
+    }).catch(() => {}).finally(() => {
+      if (generation !== epoch) return;
+      sampling = false;
+      const again = pendingSample; pendingSample = 0;
+      if (again) sampleReserve(again);
+    });
+  }
   async function deal(e: HubEvent): Promise<void> {
     if (e.seq <= done || read === null) return;
     const wasPosted = posted.size;
@@ -501,6 +520,7 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null) {
         line.emit(said.text, said.about === undefined ? undefined : { about: said.about });
+        if (e.type === "task.done") sampleReserve(e.seq);
         told.add(e.seq);
       }
     }
@@ -612,6 +632,7 @@ export function connection(o: ConnectionOptions) {
       connect();
       return () => {
         stopped = true;
+        epoch++; sampling = false; pendingSample = 0;
         if (retry !== undefined) clearTimeout(retry);
         if (digestTimer !== undefined) { clearTimeout(digestTimer); digestTimer = undefined; }
         ws?.close();
@@ -628,4 +649,24 @@ export function connection(o: ConnectionOptions) {
     /** Tells what was gathered now, without waiting: for tests. */
     digest: (): Promise<void> => (chain = chain.then(digest)),
   };
+}
+
+// hub.idle is edge triggered. A free node may remain idle across many completions.
+export function reserve(v: unknown): { alert: boolean; text: string } {
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (!isRow(v) || !count(v.free) || !isRow(v.queue) || !count(v.queue.takeable) || !count(v.queue.open) || v.queue.takeable > v.queue.open)
+    return { alert: true, text: 'Capacity unknown: check kinetic_capacity before triage.' };
+  const gap = Math.max(0, v.free - v.queue.takeable);
+  const nodes = Array.isArray(v.nodes) ? v.nodes.filter(isRow).filter(n => count(n.free) && n.free > 0) : [];
+  const shown = nodes.slice(0, 10).map(n => {
+    const login = typeof n.login === 'string' ? n.login.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 39) : '';
+    const tools = Array.isArray(n.provides) ? n.provides.filter((t): t is string => typeof t === 'string' && /^[a-z0-9:_.+-]{1,48}$/.test(t)) : [];
+    const summary = tools.slice(0, 6).join('/') + (tools.length > 6 ? ` +${tools.length - 6}` : '');
+    return `${login || 'node'}:${n.free} ${n.tools == null ? 'tools unknown' : summary || 'no tools listed'}`;
+  });
+  if (nodes.length > shown.length) shown.push(`+${nodes.length - shown.length} more nodes`);
+  // takeable counts jobs, not distinct available slots. Respect the hub's idle indicator too.
+  const alert = gap > 0 || (v.free > 0 && v.idle === true);
+  const reason = gap ? `Reserve short by at least ${gap}.` : 'Check project and tool fit.';
+  return { alert, text: `Capacity: ${v.free} free, ${v.queue.takeable}/${v.queue.open} takeable/open. ${shown.join('; ')} ${reason}` };
 }
