@@ -1,6 +1,6 @@
 {
   "name": "kinetic-brain",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": 2,
   "family": "acct",
   "description": "Run a Kinetic hub as its brain: watch its projects' issues and pull requests, triage them, make roles, give work to agents and take it back, set priorities, answer and decide in its rooms, and learn from what is merged or closed.",
