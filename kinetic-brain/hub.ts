@@ -5,17 +5,21 @@
 // What happens is told on the kit's plain line (teneral's body/kit-core.ts), each event with the board
 // address of the one thing it concerns, so that the body's gate decides whether it starts a turn:
 //
-//   - said to the brain (a message that mentions @brain, or answers one of the brain's): no address,
-//     so it is always told;
+//   - said to the brain (a message that mentions @brain, or answers one of the brain's), and a task's
+//     pull request merged or closed (what the brain learns from): no address, so it is always told;
 //   - an approval request waiting for a person: https://HUB/waiting;
 //   - a new task, a task that failed or was released again and again, a task abandoned: https://HUB/tasks;
 //   - a project that joined or left: https://HUB/projects;
-//   - anything else of one task (done, released once, handed on, its thread): https://HUB/t/ID;
+//   - a new issue or pull request of a project, and a digest of its smaller changes: https://HUB/p/OWNER/REPO;
+//   - anything else of one task (done, released once, handed on, its thread, comments, reviews and
+//     checks on its item or its pull request): https://HUB/t/ID;
+//   - a comment or review on an item no task works on: the item's own address on GitHub;
 //   - talk in another room that is not for the brain: https://HUB/r/ROOM.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
 // set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the brain's own
-// messages are not told at all.
+// messages and comments are not told at all. Updates of items, closings and checks no task waits on
+// are many: they are gathered for a while and told as one digest a project.
 
 /** The parts of the body's core this kit uses. */
 export interface Core {
@@ -29,14 +33,15 @@ export interface Core {
 export const CURSOR_KIND = 'kinetic-brain.cursor.v1';
 /** A message the brain posted: `{ hub, seq }`, so that an answer to it is told as said to the brain. */
 export const POSTED_KIND = 'kinetic-brain.posted.v1';
-/** The beginning of every line the kit tells: the event's place in the hub's log. */
-export const MARK = /^Kinetic #(\d+) /;
-/** The bus topics the brain follows: tasks, rooms and projects. Not nodes, roles or the rest. */
-export const TOPICS = ['tasks', 'rooms', 'projects'];
+/** The beginning of every line the kit tells: the event's place in the hub's log, or the stretch a digest covers. */
+export const MARK = /^Kinetic #(\d+)(?:-(\d+))? /;
+/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, and what became of tasks' pull requests. Not nodes, roles or the rest. */
+export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results'];
 
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
-export interface Told { text: string; about?: string }
+/** A line and its address; or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
+export interface Told { text: string; about?: string; digest?: string }
 
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').slice(0, max);
@@ -67,6 +72,7 @@ export function board(origin: string) {
     waiting: `${origin}/waiting`,
     tasks: `${origin}/tasks`,
     projects: `${origin}/projects`,
+    project: (repo: string) => `${origin}/p/${repo}`,
   };
 }
 
@@ -96,7 +102,14 @@ export interface ReaderOptions {
   requests: Set<number>;
   /** One task, without its journal; null when it cannot be read now. */
   task: (id: string) => Promise<TaskView | null>;
+  /** The live task working on an issue or pull request, if any; null when there is none or it cannot be read now. */
+  live?: (repo: string, number: number) => Promise<TaskView | null>;
+  /** Whether a comment on an item is one the brain wrote itself (kinetic_comment). */
+  mine?: (repo: string, number: number, text: string) => boolean;
 }
+
+const LIVE = new Set(['open', 'assigned', 'waiting']);
+const labelsOf = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((l) => (typeof l === 'string' ? [l.slice(0, 64)] : isRow(l) && typeof l.name === 'string' ? [l.name.slice(0, 64)] : [])) : []);
 
 /**
  * What one hub event is to the brain: a line and the address it concerns, or null for what is not
@@ -190,8 +203,80 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
       case 'task.reopened': return { text: `${head(e, 'task.reopened')}: task ${id} was reopened (it was ${str(d.from, 32)}).`, about: at.task(id) };
       case 'task.handoff': return { text: `${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, about: at.task(id) };
       case 'task.started': return { text: `${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, about: at.task(id) };
-      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Its labelled issues and pull requests become tasks.`, about: at.projects };
+      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Its labelled issues and pull requests become tasks; to hear its new ones, name ${at.project(id)} in your intention.`, about: at.projects };
       case 'project.removed': return { text: `${head(e, 'project.removed')}: ${id} left the hub; its live tasks were cancelled.`, about: at.projects };
+      case 'item.opened': case 'item.updated': case 'item.closed': case 'item.commented': case 'item.reviewed': case 'item.checks': {
+        const repo = str(d.repo, 140) || id.replace(/#\d+$/, '');
+        const n = typeof d.number === 'number' ? d.number : Number(/#(\d+)$/.exec(id)?.[1] ?? NaN);
+        if (repo === '' || !Number.isFinite(n)) return null;
+        const pr = d.kind === 'pr' || d.kind === 'pull_request';
+        const link = str(d.url, 300) || itemUrl(repo, pr ? 'pr' : 'issue', n);
+        const ref = `${pr ? 'pull request' : 'issue'} ${repo}#${n} "${str(d.title, 200)}" (${link})`;
+        const labels = labelsOf(d.labels);
+        const author = str(d.author, 39) || str(d.login, 39);
+        const by = author === '' ? 'someone' : `@${author}`;
+        const what = e.type.slice('item.'.length);
+        const text = typeof d.excerpt === 'string' ? d.excerpt : typeof d.text === 'string' ? d.text : typeof d.body === 'string' ? d.body : '';
+        if (what === 'opened' && (typeof d.task === 'number' || typeof d.task === 'string')) {
+          // A pull request a task published: its task tells of it, and the brain follows it there.
+          return { text: `${head(e, 'item.opened')}: ${ref} was opened for task ${str(d.task, 20)} (${at.task(str(d.task, 20))}).`, about: at.task(str(d.task, 20)) };
+        }
+        if (what === 'opened') {
+          const given = labels.some((l) => l === 'kinetic' || l.startsWith('kinetic:'));
+          return {
+            text: `${head(e, 'item.opened')}: ${by} opened ${ref}${labels.length > 0 ? `, labelled ${labels.join(', ')}` : ''}.${text === '' ? '' : `\n${quoted(text, 1500)}`}\n`
+              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `Triage it: kinetic_give {repo: "${repo}", number: ${n}, role, priority, note} gives it to agents; kinetic_item reads it whole; kinetic_comment answers on GitHub.`),
+            about: at.project(repo),
+          };
+        }
+        if (what === 'commented' && (d.brain === true || o.mine?.(repo, n, text) === true)) return null;
+        const t = typeof d.task === 'number' || typeof d.task === 'string' ? await o.task(String(d.task)) : await (o.live?.(repo, n) ?? Promise.resolve(null));
+        const live = t !== null && (t.state === undefined || LIVE.has(t.state)) ? t : null;
+        const on = live === null ? '' : `, which task ${live.id}${live.role ? ` (${live.role})` : ''} works on (${at.task(live.id)})`;
+        if (what === 'commented' || what === 'reviewed') {
+          const verdict = what === 'reviewed' ? ` (${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'})` : '';
+          return {
+            text: `${head(e, `item.${what}`)}: ${by} ${what === 'reviewed' ? 'reviewed' : 'commented on'} ${ref}${verdict}${on}:\n${quoted(text, 1500)}\n`
+              + `kinetic_comment {repo: "${repo}", number: ${n}, text} answers on GitHub${live === null ? '' : `; kinetic_post {room: "#task/${live.id}"} tells its agent`}.`,
+            about: live === null ? link : at.task(live.id),
+          };
+        }
+        if (what === 'checks') {
+          const result = str(d.conclusion, 40) || str(d.state, 40) || '?';
+          const failing = /fail|error|timed_out|cancel|action_required/i.test(result);
+          if (failing && live !== null) return { text: `${head(e, 'item.checks')}: the checks of ${ref}${on} ended ${result}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, about: at.task(live.id) };
+          return { text: `#${n} checks ${result}${live === null ? '' : ` (task ${live.id})`}`, digest: repo };
+        }
+        if (what === 'closed') {
+          const how = d.merged === true ? 'merged' : 'closed';
+          if (live !== null) return { text: `${head(e, 'item.closed')}: ${ref} was ${how}${author === '' ? '' : ` by ${by}`}${on}.`, about: at.task(live.id) };
+          return { text: `#${n} "${str(d.title, 80)}" ${how}${author === '' ? '' : ` by ${by}`}`, digest: repo };
+        }
+        // Updated: titles, labels, assignees, pushes. Many, and of little weight each.
+        const change = Array.isArray(d.changed) ? d.changed.map((c) => str(c, 40)).join(', ') : str(d.changed, 120) || str(d.action, 40);
+        return { text: `#${n} "${str(d.title, 80)}" updated${change === '' ? '' : ` (${change})`}${labels.length > 0 ? `, labels ${labels.join(', ')}` : ''}${str(d.state, 20) === 'closed' ? ', closed' : ''}${live === null ? '' : ` (task ${live.id})`}`, digest: repo };
+      }
+      case 'result.merged': case 'result.closed': case 'result.reviewed': case 'result.checks': {
+        const task = str(d.task, 20) || id;
+        const t = await o.task(task);
+        const repo = str(d.repo, 140) || t?.repo || '?';
+        const n = typeof d.number === 'number' ? d.number : '?';
+        const link = str(d.url, 300) || itemUrl(repo, 'pr', n);
+        const whose = `the pull request of task ${task}${t?.role ? `, role ${t.role}` : ''}${t?.title ? ` "${str(t.title, 200)}"` : ''} (${repo}#${n}, ${link}; ${at.task(task)})`;
+        const author = str(d.by, 39) || str(d.author, 39) || str(d.login, 39);
+        const text = typeof d.excerpt === 'string' ? d.excerpt : typeof d.text === 'string' ? d.text : '';
+        if (e.type === 'result.merged' || e.type === 'result.closed') {
+          const merged = e.type === 'result.merged';
+          return {
+            text: `${head(e, e.type)}: ${whose} was ${merged ? 'merged' : 'closed without merging'}${author === '' ? '' : ` by @${author}`}.${text === '' ? '' : `\n${quoted(text, 800)}`}\n`
+              + `Learn from it: kinetic_task ${task} shows how it went; \`know\` what made it ${merged ? 'land' : 'fail'} (the role, its prompt, the project), and refine the role if it ${merged ? 'needed help' : 'missed'}.`,
+          };
+        }
+        if (e.type === 'result.reviewed') {
+          return { text: `${head(e, 'result.reviewed')}: ${author === '' ? 'someone' : `@${author}`} reviewed ${whose}: ${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'}.${text === '' ? '' : `\n${quoted(text, 1500)}`}`, about: at.task(task) };
+        }
+        return { text: `${head(e, 'result.checks')}: the checks of ${whose} ended ${str(d.conclusion, 40) || str(d.state, 40) || '?'}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, about: at.task(task) };
+      }
       // Journal entries, checkpoints, usage, assignments to nodes, priorities and the rest: not told.
       default: return null;
     }
@@ -240,13 +325,21 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
   return { call, read, rpc };
 }
 
-/** What the brain is told the first time its kit reaches a hub. */
-export function connectedLine(origin: string, seq: number, name: string | null): string {
+/** The intention that has the brain watch the whole hub: its tasks, approvals, projects and each project's issues and pull requests. */
+export function watching(origin: string, projects: string[]): string {
   const at = board(origin);
-  return `Kinetic #${seq} hub.connected: you are now the brain of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}. `
-    + `What mentions @brain or answers your messages always reaches you. New and failing tasks are told about ${at.tasks}, approval requests about ${at.waiting} and projects about ${at.projects}: `
-    + `they wake you only while an open intention of yours names those addresses, for example "Coordinate the Kinetic hub: tasks ${at.tasks}, approvals ${at.waiting}, projects ${at.projects}". `
-    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks).`;
+  return `Coordinate the Kinetic hub: tasks ${at.tasks}, approvals ${at.waiting}, projects ${at.projects}`
+    + (projects.length === 0 ? '' : `; issues and pull requests of ${projects.map((p) => at.project(p)).join(', ')}`);
+}
+
+/** What the brain is told the first time its kit reaches a hub. */
+export function connectedLine(origin: string, seq: number, name: string | null, projects: string[] = []): string {
+  const at = board(origin);
+  return `Kinetic #${seq} hub.connected: you are now the brain of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
+    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks are told about ${at.tasks}, approval requests about ${at.waiting}, projects joining about ${at.projects}, `
+    + `a project's new issues and pull requests about ${at.project('OWNER/REPO')}, and what happens to one task about ${at.task('ID')}: `
+    + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin, projects)}", and add a project's address when one joins. `
+    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items).`;
 }
 
 export interface Status { hub: string | null; connected: boolean; brain: string | null; seq: number; since: string | null; trouble: string | null }
@@ -260,11 +353,20 @@ export interface ConnectionOptions {
   token: () => string | null;
   /** One task without its journal, for what the reader looks up. */
   task: (id: string) => Promise<TaskView | null>;
+  /** The live task on an issue or pull request, for what the reader looks up. */
+  live?: (repo: string, number: number) => Promise<TaskView | null>;
+  /** Whether a comment is the brain's own. */
+  mine?: (repo: string, number: number, text: string) => boolean;
+  /** The hub's projects (OWNER/REPO), for the intention suggested at a first look. */
+  projects?: () => Promise<string[]>;
   WebSocket?: typeof WebSocket;
   /** Waits before connecting again: the first, doubled each time to the last. */
   backoff?: { min: number; max: number };
   /** How long after the last event the cursor is set down, when nothing was told meanwhile. */
   settleMs?: number;
+  /** How long small changes of items are gathered before their digest is told, and how many at most. */
+  digestMs?: number;
+  digestMax?: number;
 }
 
 /**
@@ -275,6 +377,7 @@ export function connection(o: ConnectionOptions) {
   const line = o.core.line();
   const cursors = o.core.notes(CURSOR_KIND), postedNotes = o.core.notes(POSTED_KIND);
   const min = o.backoff?.min ?? 1000, max = o.backoff?.max ?? 60_000, settleMs = o.settleMs ?? 10_000;
+  const digestMs = o.digestMs ?? 120_000, digestMax = o.digestMax ?? 30;
   const status: Status = { hub: null, connected: false, brain: null, seq: 0, since: null, trouble: null };
   let stopped = true, ws: WebSocket | null = null, wait = min;
   let retry: ReturnType<typeof setTimeout> | undefined, settle: ReturnType<typeof setTimeout> | undefined;
@@ -285,6 +388,10 @@ export function connection(o: ConnectionOptions) {
   const posted = new Set<number>(), requests = new Set<number>();
   let read: ((e: HubEvent) => Promise<Told | null>) | null = null;
   let failing = '';
+  /** Small changes of items not told yet, by project, in the order they came; the cursor is held before the first. */
+  const gathered = new Map<string, { seq: number; text: string }[]>();
+  let gatheredFrom = 0, gatheredCount = 0;
+  let digestTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** Where this hub was read to, and what of it was told: from the journal, at each start and at a change of hub. */
   function recall(origin: string): void {
@@ -297,16 +404,34 @@ export function connection(o: ConnectionOptions) {
     for (const t of line.delivered()) {
       const m = MARK.exec(t.text);
       if (m === null) continue;
-      told.add(Number(m[1]));
+      // A digest covers a stretch of the log: what of it was gathered was told then, and the rest was told by itself.
+      for (let seq = Number(m[1]); seq <= Number(m[2] ?? m[1]); seq++) told.add(seq);
       if (t.text.startsWith(`Kinetic #${m[1]} approval.request`)) requests.add(Number(m[1]));
     }
-    read = reader({ origin, self: () => status.brain, posted, requests, task: o.task });
+    read = reader({ origin, self: () => status.brain, posted, requests, task: o.task, ...(o.live ? { live: o.live } : {}), ...(o.mine ? { mine: o.mine } : {}) });
     status.hub = origin; status.seq = done; status.since = noted > 0 ? String(noted) : null;
   }
   function note(): void {
     if (settle !== undefined) { clearTimeout(settle); settle = undefined; }
-    if (done <= noted || hub === '') return;
-    try { cursors.put({ hub, seq: done }); noted = done; } catch { /* set down at the next one */ }
+    // What is gathered and not told yet is read again after a restart: the cursor stays before it.
+    const safe = gatheredCount > 0 ? Math.min(done, gatheredFrom - 1) : done;
+    if (safe <= noted || hub === '') return;
+    try { cursors.put({ hub, seq: safe }); noted = safe; } catch { /* set down at the next one */ }
+  }
+  /** Tells what was gathered: one line a project, about its board, each marked with the stretch of the log it covers. */
+  function digest(): void {
+    if (digestTimer !== undefined) { clearTimeout(digestTimer); digestTimer = undefined; }
+    if (gatheredCount === 0) return;
+    const at = board(hub);
+    for (const [repo, entries] of gathered) {
+      const first = entries[0]!.seq, last = entries.at(-1)!.seq;
+      const shown = entries.slice(-12);
+      line.emit(`Kinetic #${first}${last === first ? '' : `-${last}`} items.digest: ${entries.length} change${entries.length === 1 ? '' : 's'} in ${repo} (${at.project(repo)}):\n`
+        + shown.map((x) => `- ${x.text}`).join('\n') + (entries.length > shown.length ? `\n- and ${entries.length - shown.length} more; kinetic_items {repo: "${repo}"} lists them` : ''), { about: at.project(repo) });
+      for (const x of entries) told.add(x.seq);
+    }
+    gathered.clear(); gatheredCount = 0; gatheredFrom = 0;
+    note();
   }
   function trouble(what: string): void {
     status.trouble = what;
@@ -319,7 +444,13 @@ export function connection(o: ConnectionOptions) {
     if (!told.has(e.seq)) {
       let said: Told | null = null;
       try { said = await read(e); } catch (err) { trouble(`event ${e.seq} could not be read: ${err instanceof Error ? err.message : String(err)}`); }
-      if (said !== null) {
+      if (said !== null && said.digest !== undefined) {
+        const entries = gathered.get(said.digest) ?? [];
+        if (entries.length === 0) gathered.set(said.digest, entries);
+        entries.push({ seq: e.seq, text: said.text });
+        if (gatheredCount++ === 0) { gatheredFrom = e.seq; digestTimer = setTimeout(() => { chain = chain.then(digest); }, digestMs); }
+        if (gatheredCount >= digestMax) digest();
+      } else if (said !== null) {
         line.emit(said.text, said.about === undefined ? undefined : { about: said.about });
         told.add(e.seq);
       }
@@ -356,10 +487,14 @@ export function connection(o: ConnectionOptions) {
         // A first look: what lies in the log is the past, and the brain is told of what comes after.
         if (since === undefined) {
           looked = true; queued = Math.max(queued, seq);
-          chain = chain.then(() => {
+          chain = chain.then(async () => {
             done = Math.max(done, seq); status.seq = done;
             // Said once for a hub, ever: what the brain is now, and what wakes it.
-            if (!told.has(seq)) { line.emit(connectedLine(hub, seq, status.brain)); told.add(seq); }
+            if (!told.has(seq)) {
+              let projects: string[] = [];
+              try { projects = (await o.projects?.()) ?? []; } catch { /* the line says how to find them */ }
+              line.emit(connectedLine(hub, seq, status.brain, projects)); told.add(seq);
+            }
             // Set down even for an empty log: from here on the bus is read from where it was.
             try { cursors.put({ hub, seq: done }); noted = done; } catch { /* set down with the next event */ }
           });
@@ -427,12 +562,19 @@ export function connection(o: ConnectionOptions) {
       return () => {
         stopped = true;
         if (retry !== undefined) clearTimeout(retry);
+        if (digestTimer !== undefined) { clearTimeout(digestTimer); digestTimer = undefined; }
         ws?.close();
         ws = null;
-        void chain.then(note);
+        void chain.then(() => {
+          note();
+          // What was gathered is not told now: the cursor stayed before it, and a start reads it again from there.
+          if (gatheredCount > 0) { gathered.clear(); gatheredCount = 0; gatheredFrom = 0; hub = ''; }
+        });
       };
     },
     /** Resolves when every event taken so far was dealt with: for tests. */
     settled: (): Promise<void> => chain,
+    /** Tells what was gathered now, without waiting: for tests. */
+    digest: (): Promise<void> => (chain = chain.then(digest)),
   };
 }

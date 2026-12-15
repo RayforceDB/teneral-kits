@@ -1,8 +1,9 @@
 import type { Server, ServerWebSocket } from 'bun';
 
 // A Kinetic hub for the kit's tests: the subset of the bus (hello, auth {token}, subscribe {topics,
-// since} with replay, `event` notifications) and of MCP over HTTP (tools/call, tools/list,
-// resources/read with a bearer token) that the brain uses, over an event log the test writes to.
+// since} with replay, `event` notifications, the topics `items` and `results` among them) and of MCP
+// over HTTP (tools/call, tools/list, resources/read with a bearer token) that the brain uses, over an
+// event log the test writes to and the projects' issues and pull requests it sets.
 
 type Row = Record<string, unknown>;
 export interface Ev { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -10,7 +11,7 @@ interface Peer { authed: string | null; topics: Set<string> | null }
 
 const family = (type: string): string => {
   const f = type.split('.')[0]!;
-  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f;
+  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f;
 };
 
 export function fakeHub(o: { tokens: Record<string, string> }) {
@@ -21,6 +22,10 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
   const subscribes: { topics: string[]; since?: number }[] = [];
   const tasks = new Map<string, Row>();
   const waiting: Row[] = [];
+  /** The projects, and their issues and pull requests by OWNER/REPO, as GitHub has them. */
+  const projects: Row[] = [];
+  const items = new Map<string, Row[]>();
+  const roles: Row[] = [{ name: 'review', prompt: 'Review it.', version: 1 }];
   /** What a tool answers, when the test says; otherwise what the hub would. */
   const answers = new Map<string, (args: Row, name: string) => unknown>();
   let connections = 0;
@@ -43,7 +48,41 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
     if (answer !== undefined) return answer(a, name);
     switch (name) {
       case 'task_get': { const t = tasks.get(String(a.id)); if (!t) throw new Refusal('No such task'); return a.journal === false ? { ...t, journal: undefined } : t; }
-      case 'tasks_list': return [...tasks.values()];
+      case 'tasks_list': return [...tasks.values()].filter((t) => a.repo === undefined || t.repo === a.repo);
+      case 'project_items': {
+        if (!projects.some((p) => p.repo === a.repo)) throw new Refusal(`No project ${a.repo}`);
+        return (items.get(String(a.repo)) ?? []).filter((i) => (a.state === undefined || a.state === 'all' || i.state === a.state) && (a.kind === undefined || i.kind === a.kind)
+          && (a.labelled === undefined || (Array.isArray(i.labels) && i.labels.some((l) => String(l).startsWith('kinetic'))) === a.labelled));
+      }
+      case 'item_get': {
+        const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
+        if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
+        return i;
+      }
+      case 'item_give': case 'item_withdraw': {
+        const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
+        if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
+        if (name === 'item_give' && !roles.some((r) => r.name === a.role && (r.project === undefined || r.project === a.repo))) throw new Refusal(`No role ${a.role} for ${a.repo}`);
+        const kept = (Array.isArray(i.labels) ? i.labels as string[] : []).filter((l) => (name === 'item_give' ? true : a.role === undefined ? !l.startsWith('kinetic') : l !== `kinetic:${a.role}`));
+        i.labels = name === 'item_give' ? [...kept, `kinetic:${a.role}`] : kept;
+        push('item.updated', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, labels: i.labels, state: i.state, changed: ['labels'] });
+        return { repo: a.repo, number: a.number, labels: i.labels };
+      }
+      case 'item_comment': {
+        const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
+        if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
+        // As GitHub tells it back: by the App, with the beginning of the text.
+        const text = String(a.text);
+        push('item.commented', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, author: 'kinetic-hub[bot]', excerpt: text.length > 40 ? `${text.slice(0, 40)}...` : text });
+        return { repo: a.repo, number: a.number, url: `https://github.com/${a.repo}/issues/${a.number}#issuecomment-1` };
+      }
+      case 'role_define': {
+        const at = roles.findIndex((r) => r.name === a.name && r.project === a.project);
+        const role = { name: a.name, prompt: a.prompt, version: at === -1 ? 1 : Number(roles[at]!.version) + 1, ...(a.project ? { project: a.project } : {}) };
+        if (at === -1) roles.push(role); else roles[at] = role;
+        return { name: a.name, version: role.version, ...(a.project ? { project: a.project } : {}) };
+      }
+      case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
       case 'waiting_list': return waiting;
       case 'events_since': return events.filter((e) => e.seq > Number(a.since ?? 0));
       case 'room_post': {
@@ -69,8 +108,13 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post'].map((n) => ({ name: n })) });
-      if (m.method === 'resources/read') { calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain }); return ok({ contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify([{ name: 'review', prompt: 'Review it.', version: 1 }]) }] }); }
+      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'token_create', 'token_revoke', 'mute', 'unmute'].map((n) => ({ name: n })) });
+      if (m.method === 'resources/read') {
+        calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
+        const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;
+        if (value === null) return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'Unknown resource' } });
+        return ok({ contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(value) }] });
+      }
       if (m.method !== 'tools/call') return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       const name = String(params.name), args = (params.arguments ?? {}) as Row;
       calls.push({ tool: name, args, auth: brain });
@@ -113,7 +157,7 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push,
+    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */

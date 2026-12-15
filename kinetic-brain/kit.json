@@ -1,9 +1,9 @@
 {
   "name": "kinetic-brain",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "family": "acct",
-  "description": "Be the brain of a Kinetic hub: hear its new tasks, approval requests, failing work and @brain questions, and steer it: set priorities, define roles, cancel or reopen tasks, answer and decide in its rooms.",
+  "description": "Run a Kinetic hub as its brain: watch its projects' issues and pull requests, triage them, make roles, give work to agents and take it back, set priorities, answer and decide in its rooms, and learn from what is merged or closed.",
   "keywords": [
     "kinetic",
     "hub",
@@ -13,6 +13,8 @@
     "tasks",
     "roles",
     "approvals",
+    "triage",
+    "issues",
     "rooms",
     "priorities"
   ],

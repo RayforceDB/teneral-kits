@@ -28,12 +28,12 @@ async function until(what: () => boolean, ms = 3000): Promise<void> {
 }
 
 /** A hub and an agent on it: the bench, the kit with its sensor started, and the addresses the agent watches. */
-function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string } = {}) {
+function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number } = {}) {
   const hub = o.hub ?? fakeHub({ tokens: { [TOKEN]: 'brain' } });
   if (o.hub === undefined) cleanup.push(hub.stop);
   const watched = new Set(o.watched ?? []);
   const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
-  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20 });
+  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000 });
   let stop = k.sensors[0]!();
   cleanup.push(() => { stop(); b.dispose(); });
   if (o.dir === undefined) cleanup.push(() => rmSync(b.dir, { recursive: true, force: true }));
@@ -52,18 +52,20 @@ test('the brain authenticates with its token, takes the log as the past at first
   const hub = fakeHub({ tokens: { [TOKEN]: 'brain' } });
   cleanup.push(hub.stop);
   hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'alice' }, kind: 'question', text: '@brain old question', mentions: ['brain'] });
+  hub.projects.push({ repo: 'octo/proj', open: 1, done: 0, assigned: 0 }, { repo: 'octo/lib', open: 0, done: 2, assigned: 0 });
   const { b, k } = brain({ hub });
   await until(() => k.bus.status().connected);
   expect(hub.auths).toEqual([TOKEN]);
-  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects'] }]);
+  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results'] }]);
   expect(k.bus.status()).toMatchObject({ hub: HUB, brain: 'brain', connected: true });
   // The first look set down where the log stood, and told nothing of what lay there.
   await until(() => b.notes(CURSOR_KIND).length > 0);
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 1 });
   // Told once, about nothing: what the brain now is, and the addresses that wake it.
   await until(() => b.got.length === 1);
-  expect(b.got[0].text).toStartWith('Kinetic #1 hub.connected: you are now the brain of the Kinetic hub https://hub.test, by its token "brain".');
-  expect(b.got[0].text).toContain('"Coordinate the Kinetic hub: tasks https://hub.test/tasks, approvals https://hub.test/waiting, projects https://hub.test/projects"');
+  expect(b.got[0].text).toStartWith('Kinetic #1 hub.connected: you are now the brain of the Kinetic hub https://hub.test, by its token "brain", and run it');
+  // The intention that watches it all, with each project's board, for the brain to hold.
+  expect(b.got[0].text).toContain('"Coordinate the Kinetic hub: tasks https://hub.test/tasks, approvals https://hub.test/waiting, projects https://hub.test/projects; issues and pull requests of https://hub.test/p/octo/proj, https://hub.test/p/octo/lib"');
   b.got.splice(0);
   hub.push('room.message', '#octo/proj', { from: { kind: 'person', login: 'bob' }, kind: 'question', text: 'Which role for flaky CI? @brain', mentions: ['brain'] });
   await until(() => b.got.length === 1);
@@ -133,7 +135,7 @@ test('after a restart it resumes from where it read, tells what it missed, and n
   const second = brain({ hub, dir: first.b.dir });
   cleanup.push(() => rmSync(first.b.dir, { recursive: true, force: true }));
   await until(() => second.b.got.length === 1);
-  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects'], since: 1 });
+  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects', 'items', 'results'], since: 1 });
   expect(second.b.got[0].text).toContain('@brain two, while it was away');
   // Told already, though the cursor had not moved past it: not told again.
   const told = second.b.events().filter((e: { type: string; source?: string }) => e.type === 'stimulus' && e.source === 'agent:kinetic-brain');
@@ -163,7 +165,8 @@ test('a token the hub does not know is said once as a trouble, and tried again l
 });
 
 test('the tools call the hub\'s MCP with the token, as the hub names its tools', async () => {
-  const { hub, tool } = brain();
+  const x = brain(), { hub, tool } = x;
+  await ready(x);
   hub.tasks.set('4', { id: 4, repo: 'octo/proj', role: 'fix', state: 'open', patch: 'diff --git a b', journal: [
     { type: 'assistant', message: { content: [{ type: 'text', text: 'Looking at the crash.' }, { type: 'tool_use', name: 'Bash', input: {} }] } },
     { type: 'room.message', seq: 12, from: { kind: 'person', login: 'alice' }, kind: 'question', text: 'Any news?' },
@@ -181,7 +184,7 @@ test('the tools call the hub\'s MCP with the token, as the hub names its tools',
   expect(hub.calls.at(-1)).toMatchObject({ tool: 'role_define', args: { name: 'triage', prompt: 'Label and route it.' } });
   await expect(tool('kinetic_role_remove').run({ name: 'ghost' })).rejects.toThrow('the hub refused: No role ghost');
   await expect(tool('kinetic_cancel').run({})).rejects.toThrow('missing argument: id');
-  expect(JSON.parse(await tool('kinetic_roles').run({}))).toEqual([{ name: 'review', prompt: 'Review it.', version: 1 }]);
+  expect(JSON.parse(await tool('kinetic_roles').run({}))).toEqual([{ name: 'review', prompt: 'Review it.', version: 1 }, { name: 'triage', prompt: 'Label and route it.', version: 1 }]);
 
   hub.waiting.push({ request: 30, room: '#task/4', task: 4, text: 'May I delete the branch?' });
   await tool('kinetic_decide').run({ request: 30, decision: 'deny', text: 'Keep it; open a new one.' });
@@ -205,6 +208,9 @@ test('reading of one event, and the addresses as the body takes them', async () 
   expect((await read({ seq: 11, ts: 0, type: 'task.abandoned', subject: '7', data: { failures: 3 } }))?.about).toBe('https://hub.test/tasks');
   for (const type of ['task.journal', 'task.checkpoint', 'task.usage', 'task.assigned', 'node.ready', 'hub.capacity', 'task.prioritized']) expect(await read({ seq: 12, ts: 0, type, subject: '7', data: {} })).toBeNull();
   expect(summary([]).journal).toEqual({ entries: 0, kinds: {}, last: [] });
+  // A pull request a task published is the task's; an item event without a project or number is not told.
+  expect((await read({ seq: 13, ts: 0, type: 'item.opened', subject: 'o/r#5', data: { repo: 'o/r', number: 5, kind: 'pr', title: 't', task: 7 } }))?.about).toBe('https://hub.test/t/7');
+  expect(await read({ seq: 14, ts: 0, type: 'item.opened', subject: '', data: { title: 't' } })).toBeNull();
 });
 
 test('the kit loads as the body loads it, and says the hub\'s addresses in its prompt within the cap', () => {
@@ -214,6 +220,165 @@ test('the kit loads as the body loads it, and says the hub\'s addresses in its p
   expect(made.tools.map((t) => t.spec.name).every((n) => n.startsWith('kinetic_'))).toBe(true);
   expect(made.sensors).toHaveLength(1);
   expect(made.prompt).toContain('https://hub.test/waiting');
+  expect(made.prompt).toContain('https://hub.test/p/OWNER/REPO');
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').trim();
   expect(`${said}\n\n${made.prompt}`.length).toBeLessThanOrEqual(2000);
+  // A hub of a long name still fits: the body refuses a kit whose prompt does not.
+  for (const long of [`https://${'k'.repeat(56)}.org`, `https://${'k'.repeat(240)}.org`]) {
+    const prompt = kinetic({ core: { ...b.core, setting: (n: string) => (n === 'hub' ? long : b.core.setting(n)) } }).prompt;
+    expect(`${said}\n\n${prompt}`.length).toBeLessThanOrEqual(2000);
+  }
+});
+
+/** The projects of the tests below: octo/proj with an issue a task works on and one nobody does. */
+function withItems(hub: ReturnType<typeof fakeHub>): void {
+  hub.projects.push({ repo: 'octo/proj', open: 1, done: 0, assigned: 1 });
+  hub.items.set('octo/proj', [
+    { number: 3, kind: 'issue', title: 'Crash on start', state: 'open', labels: ['bug', 'kinetic:fix'] },
+    { number: 4, kind: 'issue', title: 'Docs typo', state: 'open', labels: [] },
+    { number: 9, kind: 'pr', title: 'Speed up', state: 'open', labels: [] },
+  ]);
+  hub.tasks.set('7', { id: 7, repo: 'octo/proj', kind: 'issue', number: 3, role: 'fix', title: 'Crash on start', state: 'assigned', attempts: [] });
+  hub.tasks.set('6', { id: 6, repo: 'octo/proj', kind: 'issue', number: 4, role: 'fix', title: 'Docs typo', state: 'done', attempts: [] });
+}
+
+test('issues and pull requests are told about their project, or the task that works on them; results about the task, and merged or closed always', async () => {
+  const x = brain(), { hub, b, k, quiet, watched } = x;
+  withItems(hub);
+  await ready(x);
+  const at = k.bus.status().seq;
+  hub.push('item.opened', 'octo/proj#10', { repo: 'octo/proj', number: 10, kind: 'issue', title: 'Flaky test', author: 'alice', labels: ['bug'], state: 'open', url: 'https://github.com/octo/proj/issues/10', excerpt: 'It fails one run in five.' });
+  hub.push('item.opened', 'octo/proj#11', { repo: 'octo/proj', number: 11, kind: 'pr', title: 'Add retries', author: 'bob', labels: ['kinetic'], state: 'open' });
+  hub.push('item.commented', 'octo/proj#3', { repo: 'octo/proj', number: 3, kind: 'issue', title: 'Crash on start', author: 'carol', excerpt: 'Still crashes on ARM.' });
+  hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Who takes this?' });
+  hub.push('item.reviewed', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', author: 'erin', state: 'CHANGES_REQUESTED', excerpt: 'Needs a benchmark.', task: 7 });
+  hub.push('item.checks', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', conclusion: 'failure', name: 'ci', task: 7 });
+  hub.push('result.reviewed', '7', { task: 7, repo: 'octo/proj', number: 12, state: 'APPROVED', by: 'erin' });
+  hub.push('result.checks', '7', { task: 7, repo: 'octo/proj', number: 12, conclusion: 'success' });
+  hub.push('result.merged', '7', { task: 7, repo: 'octo/proj', number: 12, url: 'https://github.com/octo/proj/pull/12', by: 'erin' });
+  hub.push('result.closed', '6', { task: 6, repo: 'octo/proj', number: 13 });
+  await until(() => k.bus.status().seq === at + 10);
+  await k.bus.settled();
+  // Merged and closed results are what the brain learns from: told whatever it watches.
+  expect(texts(b).map((t) => t.split(':')[0])).toEqual([`Kinetic #${at + 9} result.merged`, `Kinetic #${at + 10} result.closed`]);
+  expect(texts(b)[0]).toContain('the pull request of task 7, role fix "Crash on start" (octo/proj#12, https://github.com/octo/proj/pull/12; https://hub.test/t/7) was merged by @erin');
+  expect(texts(b)[0]).toContain('`know` what made it land');
+  expect(texts(b)[1]).toContain('task 6, role fix "Docs typo"');
+  expect(texts(b)[1]).toContain('was closed without merging');
+  expect(quiet().map((q) => [q.text.split(':')[0], q.about])).toEqual([
+    [`Kinetic #${at + 1} item.opened`, 'https://hub.test/p/octo/proj'],
+    [`Kinetic #${at + 2} item.opened`, 'https://hub.test/p/octo/proj'],
+    [`Kinetic #${at + 3} item.commented`, 'https://hub.test/t/7'],
+    [`Kinetic #${at + 4} item.commented`, 'https://github.com/octo/proj/issues/4'],
+    [`Kinetic #${at + 5} item.reviewed`, 'https://hub.test/t/7'],
+    [`Kinetic #${at + 6} item.checks`, 'https://hub.test/t/7'],
+    [`Kinetic #${at + 7} result.reviewed`, 'https://hub.test/t/7'],
+    [`Kinetic #${at + 8} result.checks`, 'https://hub.test/t/7'],
+  ]);
+  const [opened, given, commented] = quiet().map((q) => q.text);
+  expect(opened).toContain('@alice opened issue octo/proj#10 "Flaky test" (https://github.com/octo/proj/issues/10), labelled bug.\n> It fails one run in five.');
+  expect(opened).toContain('kinetic_give {repo: "octo/proj", number: 10, role, priority, note}');
+  expect(given).toContain('labelled for agents already');
+  expect(commented).toContain('@carol commented on issue octo/proj#3 "Crash on start" (https://github.com/octo/proj/issues/3), which task 7 (fix) works on (https://hub.test/t/7):\n> Still crashes on ARM.');
+  expect(quiet()[4]?.text).toContain('(changes requested)');
+  // Watching the project, its new issues wake the brain.
+  watched.add('https://hub.test/p/octo/proj');
+  hub.push('item.opened', 'octo/proj#14', { repo: 'octo/proj', number: 14, kind: 'issue', title: 'Add a flag', author: 'alice', labels: [], state: 'open' });
+  await until(() => b.got.length === 3);
+  expect(texts(b)[2]).toStartWith(`Kinetic #${at + 11} item.opened: @alice opened issue octo/proj#14 "Add a flag"`);
+});
+
+test('what the brain does to items goes to the hub as its tools name it, and its own comments are not told back', async () => {
+  const x = brain({ watched: ['https://github.com/octo/proj/issues/4', 'https://hub.test/p/octo/proj'] }), { hub, b, k, tool } = x;
+  withItems(hub);
+  await ready(x);
+  // The sensor calls the hub too (for the item events the tools cause): each tool's own call is looked at.
+  const last = (name: string) => hub.calls.filter((c) => c.tool === name).at(-1);
+  expect(JSON.parse(await tool('kinetic_projects').run({}))).toEqual([{ repo: 'octo/proj', open: 1, done: 0, assigned: 1, board: 'https://hub.test/p/octo/proj' }]);
+  expect(JSON.parse(await tool('kinetic_items').run({ repo: 'octo/proj', labelled: false, kind: 'issue' })).map((i: { number: number }) => i.number)).toEqual([4]);
+  expect(last('project_items')).toEqual({ tool: 'project_items', args: { repo: 'octo/proj', labelled: false, kind: 'issue' }, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_item').run({ repo: 'octo/proj', number: '9' }))).toMatchObject({ number: 9, kind: 'pr' });
+  expect(last('item_get')?.args).toEqual({ repo: 'octo/proj', number: 9 });
+  // A role of the project's own, then the work given with it.
+  await tool('kinetic_role_define').run({ name: 'docs', prompt: 'Fix the docs; the site builds with make docs.', project: 'octo/proj' });
+  expect(last('role_define')?.args).toEqual({ name: 'docs', prompt: 'Fix the docs; the site builds with make docs.', project: 'octo/proj' });
+  await tool('kinetic_give').run({ repo: 'octo/proj', number: 4, role: 'docs', priority: 3, note: 'One word; keep it small.' });
+  expect(last('item_give')).toEqual({ tool: 'item_give', args: { repo: 'octo/proj', number: 4, role: 'docs', priority: 3, note: 'One word; keep it small.' }, auth: 'brain' });
+  await expect(tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'nope' })).rejects.toThrow('the hub refused: No role nope for octo/proj');
+  await expect(tool('kinetic_give').run({ repo: 'octo/proj', number: 9 })).rejects.toThrow('missing argument: role');
+  await tool('kinetic_withdraw').run({ repo: 'octo/proj', number: 4, role: 'docs' });
+  expect(last('item_withdraw')?.args).toEqual({ repo: 'octo/proj', number: 4, role: 'docs' });
+  await tool('kinetic_comment').run({ repo: 'octo/proj', number: 4, text: 'Given to agents with the docs role: a fix comes as a pull request.' });
+  expect(last('item_comment')?.args).toEqual({ repo: 'octo/proj', number: 4, text: 'Given to agents with the docs role: a fix comes as a pull request.' });
+  // Someone else's comment on the same issue is told; the brain's own, though GitHub tells only its beginning, is not.
+  hub.push('item.commented', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', author: 'dave', excerpt: 'Thanks!' });
+  await until(() => b.got.some((g: { text: string }) => g.text.includes('Thanks!')));
+  await k.bus.digest();
+  expect(texts(b).filter((t) => t.includes('item.commented')).length).toBe(1);
+  expect(texts(b).some((t) => t.includes('Given to agents'))).toBe(false);
+
+  await tool('kinetic_mute').run({ who: 'spammer' });
+  expect(last('mute')).toMatchObject({ tool: 'mute', args: { who: 'spammer' } });
+  await tool('kinetic_unmute').run({ who: '@spammer' });
+  expect(last('unmute')).toMatchObject({ tool: 'unmute', args: { who: '@spammer' } });
+  expect(JSON.parse(await tool('kinetic_token_create').run({ name: 'ops', scope: 'operator' }))).toMatchObject({ name: 'ops', token: expect.stringMatching(/^kht_/) });
+  await tool('kinetic_token_revoke').run({ name: 'ops' });
+  expect(last('token_revoke')).toMatchObject({ tool: 'token_revoke', args: { name: 'ops' } });
+  const status = JSON.parse(await tool('kinetic_status').run({}));
+  expect(status.addresses.project).toBe('https://hub.test/p/OWNER/REPO');
+  expect(status.watch).toBe('Coordinate the Kinetic hub: tasks https://hub.test/tasks, approvals https://hub.test/waiting, projects https://hub.test/projects; issues and pull requests of https://hub.test/p/octo/proj');
+});
+
+test('updates, closings and passing checks are gathered into one digest a project, and the cursor waits before them', async () => {
+  const x = brain({ watched: ['https://hub.test/p/octo/proj'] }), { hub, b, k } = x;
+  withItems(hub);
+  hub.projects.push({ repo: 'octo/lib' });
+  await ready(x);
+  const at = k.bus.status().seq;
+  hub.push('item.updated', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', labels: ['docs'], state: 'open', changed: ['labels'] });
+  hub.push('item.updated', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', labels: [], state: 'open', changed: 'synchronize' });
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'a' }, kind: 'message', text: '@brain in between', mentions: ['brain'] });
+  hub.push('item.checks', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', conclusion: 'success' });
+  hub.push('item.closed', 'octo/lib#2', { repo: 'octo/lib', number: 2, kind: 'pr', title: 'Old idea', state: 'closed', merged: false, author: 'bob' });
+  hub.push('item.closed', 'octo/proj#3', { repo: 'octo/proj', number: 3, kind: 'issue', title: 'Crash on start', state: 'closed', author: 'carol' });
+  await until(() => k.bus.status().seq === at + 6);
+  await k.bus.settled();
+  // Told at once: what is said to the brain, and the closing of an item a task works on.
+  expect(texts(b).map((t) => t.split(':')[0])).toEqual([`Kinetic #${at + 3} room.message`]);
+  expect(x.quiet().map((q) => [q.text.split(':')[0], q.about])).toEqual([[`Kinetic #${at + 6} item.closed`, 'https://hub.test/t/7']]);
+  // Until the digest, the cursor stays before what was gathered.
+  await Bun.sleep(60);
+  expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at });
+  await k.bus.digest();
+  expect(texts(b).slice(1)).toEqual([
+    `Kinetic #${at + 1}-${at + 4} items.digest: 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks success`,
+  ]);
+  expect(x.quiet().at(-1)).toMatchObject({ about: 'https://hub.test/p/octo/lib', text: `Kinetic #${at + 5} items.digest: 1 change in octo/lib (https://hub.test/p/octo/lib):\n- #2 "Old idea" closed by @bob` });
+  expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at + 6 });
+});
+
+test('what was gathered and not yet told is read again after a restart, and told once', async () => {
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' } });
+  cleanup.push(hub.stop);
+  withItems(hub);
+  const first = brain({ hub, watched: ['https://hub.test/p/octo/proj'] });
+  await ready(first);
+  const at = first.k.bus.status().seq;
+  hub.push('item.updated', 'octo/proj#4', { repo: 'octo/proj', number: 4, title: 'Docs typo', changed: ['title'] });
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'a' }, kind: 'message', text: '@brain told before the stop', mentions: ['brain'] });
+  await until(() => first.b.got.length === 1);
+  first.stop();
+  await first.k.bus.settled();
+  await Bun.sleep(30);
+  expect(first.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at });
+  hub.push('item.updated', 'octo/proj#9', { repo: 'octo/proj', number: 9, title: 'Speed up', changed: ['title'] });
+  const second = brain({ hub, dir: first.b.dir, watched: ['https://hub.test/p/octo/proj'], digestMs: 30 });
+  cleanup.push(() => rmSync(first.b.dir, { recursive: true, force: true }));
+  await until(() => second.b.got.length === 1);
+  expect(hub.subscribes.at(-1)?.since).toBe(at);
+  expect(second.b.got[0].text).toBe(`Kinetic #${at + 1}-${at + 3} items.digest: 2 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (title)\n- #9 "Speed up" updated (title)`);
+  await Bun.sleep(80);
+  // The message told before the stop is not told again.
+  expect(second.b.got).toHaveLength(1);
+  await until(() => second.b.notes(CURSOR_KIND).at(-1)?.seq === at + 3);
 });

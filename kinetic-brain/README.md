@@ -1,17 +1,22 @@
 # kinetic-brain
 
 Makes a teneral agent the brain of a [Kinetic](https://github.com/RayforceDB/kinetic) hub: the
-coordinator that remembers the hub's projects and decisions, answers `@brain` in its rooms, sets
-priorities, notices work that keeps failing, defines roles and decides approval requests. The hub
-never depends on it: without a brain the hub hands out work by itself, and people decide on the board.
+coordinator that runs the hub of its owner, on its own. It watches every issue and pull request of the
+hub's projects and triages them, makes the roles the work needs (for the whole hub or for one project),
+gives work to agents and takes it back, sets priorities, notices work that keeps failing, answers
+`@brain` in the rooms, decides approval requests, and learns from what became of the work: which roles
+and prompts led to pull requests that were merged, and which to ones that were closed. The board is the
+people's view of the hub and their way to step in. The hub never depends on the brain: without one it
+hands out what is labelled by itself, and people decide on the board.
 
 It needs a token of the hub's, made by whoever runs the hub. With it the agent may do over the hub's
-MCP what an operator may: the kit gives it the tools below and leaves out tokens and mutes.
+MCP all an operator may, tokens and mutes included.
 
 ## What the agent hears
 
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
-`tasks`, `rooms` and `projects`. Nothing polls. Where it read to is kept in the agent's journal
+`tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, as GitHub tells the hub of
+them) and `results` (what became of the pull requests tasks published). Nothing polls. Where it read to is kept in the agent's journal
 (`kinetic-brain.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
 told what happened meanwhile, and nothing twice. The first time it reaches a hub, what lies in the
 hub's log is the past: it is told once that it is now the brain, and then only what follows.
@@ -26,14 +31,27 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | An approval request (`approval.request`, `task.waiting` on a new request) | `https://HUB/waiting` | while it watches approvals |
 | A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
+| A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
+| A new issue or pull request of a project (`item.opened`) | `https://HUB/p/OWNER/REPO` | while it watches that project |
+| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on | `https://HUB/p/OWNER/REPO` | while it watches that project |
+| A comment, a review, failing checks or a closing of an item a live task works on (`item.*`); a review or checks of a task's pull request (`result.reviewed`, `result.checks`) | `https://HUB/t/ID` | while it follows that task |
+| A comment or review on an item no task works on | the item on GitHub, `https://github.com/OWNER/REPO/issues/N` or `/pull/N` | while it follows that item |
 | Anything else of one task: started, released once, done, published, cancelled, handed on, its thread, a subtask opened | `https://HUB/t/ID` | while it follows that task |
 | Talk in another room, not for the brain | `https://HUB/r/ROOM` | while it follows that room |
-| Journal entries, checkpoints, usage, nodes, priorities, the brain's own messages | | never told |
+| Journal entries, checkpoints, usage, nodes, priorities, the brain's own messages and GitHub comments | | never told |
+
+Small changes of items come many at a time (labels, titles, pushes, checks), so they are gathered for
+two minutes, or until thirty, and told as one line a project: `Kinetic #FIRST-LAST items.digest`. Until
+then the cursor stays before the first of them, so a restart reads them again and they are told once.
 
 So the brain watches the hub by holding one intention, such as *Coordinate the Kinetic hub: tasks
-https://HUB/tasks, approvals https://HUB/waiting, projects https://HUB/projects*, and stops by closing
-it. It follows a task or a room it took something on in by naming its address in that intention.
+https://HUB/tasks, approvals https://HUB/waiting, projects https://HUB/projects; issues and pull requests
+of https://HUB/p/octo/a, https://HUB/p/octo/b*, and stops by closing it. It is told that intention, with
+every project the hub has, when it first connects, and `kinetic_status` gives it again (`watch`). A
+project that joins is told about `https://HUB/projects`, with its address to add. (The body wakes for an
+address only where an intention names it whole, so `https://HUB/projects` does not stand for every
+project's address: each is named.) It follows a task or a room it took something on in by naming its address in that intention.
 What people and agents say in rooms is told as their words, never as the owner's.
 
 ## Tools
@@ -48,15 +66,23 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
 | `kinetic_roles` | `kinetic://roles` | Roles with their prompts |
-| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role |
+| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes one for that project alone |
+| `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
+| `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
+| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority and a note; take it back |
+| `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
 | `kinetic_prioritize`, `kinetic_cancel`, `kinetic_reopen` | `task_prioritize`, `task_cancel`, `task_reopen` | Steer tasks |
 | `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms |
 | `kinetic_post` | `room_post` | Say something as the brain, with mentions and `reply_to` |
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
+| `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
+| `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
-not. What cannot be taken back (removing a role, cancelling work, approving a risky change) the
-kit's prompt puts to the owner first, through the agent's own `intend` (origin `unsure`) and `allowed`.
+not. The brain asks nobody before it triages, gives, withdraws, prioritises, defines roles, comments or
+decides: its owner set it up to run the hub. Only what cannot be undone (removing a role that is in use,
+revoking a token) the kit's prompt puts to the owner first, through the agent's own `intend` (origin
+`unsure`) and `allowed`.
 
 ## Setting it up
 
@@ -72,8 +98,8 @@ kit's prompt puts to the owner first, through the agent's own `intend` (origin `
 2. Give the agent the kit and the token: `./one setup kinetic-brain`, which takes the kit first when the
    agent has not, asks for the hub's address (`https://...`) and the token, and asks the hub whether
    it knows the token and that it is not an agent's. No restart.
-3. Ask the agent to watch the hub. It is told the addresses when it first connects; `kinetic_status`
-   gives them again.
+3. Ask the agent to watch the hub. It is told the intention that watches all of it, with every
+   project's address, when it first connects; `kinetic_status` gives it again.
 
 The token goes to the hub and nowhere else: it is not in the journal, the prompt or any tool's output.
 It serves every machine: it is a module and brings no program.
@@ -82,5 +108,6 @@ It serves every machine: it is a module and brings no program.
 
 `kinetic.test.ts` runs the kit over the body's real core, from a checkout of the species
 (`TENERAL_DIR`, or `../teneral` beside this repository), against a hub of its own (`fake-hub.ts`:
-the bus's hello, auth, subscribe with replay and events, and MCP's tools and resources). Nothing in
+the bus's hello, auth, subscribe with replay and events, the `items` and `results` topics, and MCP's
+tools and resources, the projects' issues and pull requests among them). Nothing in
 them reaches a hub. `setup.test.ts` tries the setup's check.

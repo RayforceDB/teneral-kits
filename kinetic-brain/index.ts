@@ -1,4 +1,4 @@
-import { board, connection, mcp, originOf, type Core, type TaskView } from './hub';
+import { board, connection, mcp, originOf, watching, type Core, type TaskView } from './hub';
 
 // The brain of a Kinetic hub, as a teneral agent holds it: a sensor on the hub's bus that tells what
 // the brain should hear (hub.ts says what, and with which address), and tools over the hub's MCP for
@@ -17,6 +17,8 @@ const obj = (properties: Row, required: string[] = []): Row => ({ type: 'object'
 const S = { type: 'string' }, I = { type: 'integer' }, B = { type: 'boolean' };
 const taskId = { type: 'string', description: 'The task id, as in https://HUB/t/ID' };
 const room = { type: 'string', description: 'The room: #lobby, #OWNER/REPO, #task/ID or one made with kinetic_room_create' };
+const repo = { type: 'string', description: 'The project, OWNER/REPO' };
+const number = { type: 'integer', description: 'The issue\'s or pull request\'s number' };
 
 /** Only the arguments a tool takes, each of its type: nothing else goes to the hub. */
 function picked(args: unknown, spec: Row): Row {
@@ -78,6 +80,7 @@ export interface KitOptions {
   WebSocket?: typeof WebSocket;
   backoff?: { min: number; max: number };
   settleMs?: number;
+  digestMs?: number;
 }
 
 export function kinetic(o: KitOptions) {
@@ -89,7 +92,29 @@ export function kinetic(o: KitOptions) {
   const taskOf = async (id: string): Promise<TaskView | null> => {
     try { const t = await hub.call('task_get', { id, journal: false }); return isRow(t) ? t as unknown as TaskView : null; } catch { return null; }
   };
-  const bus = connection({ core, origin, endpoint, token, task: taskOf, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}) });
+  /** The live task on an issue or pull request: the newest of the project's tasks for that number that is not over. */
+  const liveOf = async (repo: string, number: number): Promise<TaskView | null> => {
+    try {
+      const list = await hub.call('tasks_list', { repo, limit: 200 });
+      const found = Array.isArray(list) ? list.find((t) => isRow(t) && t.number === number && typeof t.state === 'string' && ['open', 'assigned', 'waiting'].includes(t.state)) : undefined;
+      return isRow(found) ? found as unknown as TaskView : null;
+    } catch { return null; }
+  };
+  /** Comments the brain wrote on GitHub lately, so that they are not told back to it. */
+  const commented: { key: string; text: string; at: number }[] = [];
+  const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
+  const mine = (repo: string, number: number, text: string): boolean => {
+    const key = `${repo.toLowerCase()}#${number}`, said = squash(text);
+    const i = commented.findIndex((c) => c.key === key && said !== '' && (c.text.startsWith(said.replace(/\s*\[?\.\.\.\]?$|…$/, '')) || said.startsWith(c.text)));
+    if (i === -1) return false;
+    commented.splice(i, 1);
+    return true;
+  };
+  const projectsOf = async (): Promise<string[]> => {
+    const list = await hub.read('kinetic://projects');
+    return Array.isArray(list) ? list.flatMap((p) => (isRow(p) && typeof p.repo === 'string' ? [p.repo] : isRow(p) && typeof p.fullName === 'string' ? [p.fullName] : [])) : [];
+  };
+  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, projects: projectsOf, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}) });
 
   /** A tool that is one of the hub's: the arguments it takes go to it as they are. */
   const passing = (name: string, hubTool: string, description: string, parameters: Row, o2: { reads?: boolean; shape?: (v: unknown) => unknown } = {}): Tool => ({
@@ -100,11 +125,17 @@ export function kinetic(o: KitOptions) {
 
   const tools: Tool[] = [
     {
-      spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which brain token, how far its event log was read, and the board addresses events are told about.', parameters: obj({}) },
+      spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which brain token, how far its event log was read, the board addresses events are told about, and the intention that watches the whole hub (`watch`).', parameters: obj({}) },
       idempotent: true, scripted: true,
       run: async () => {
         const s = bus.status(), at = origin();
-        return json({ ...s, addresses: at === null ? null : { approvals: board(at).waiting, tasks: board(at).tasks, projects: board(at).projects, task: board(at).task('ID'), room: board(at).room('#ROOM') } });
+        let projects: string[] | null = null;
+        try { projects = at === null ? null : await projectsOf(); } catch { /* left out while the hub cannot be read */ }
+        return json({
+          ...s,
+          addresses: at === null ? null : { approvals: board(at).waiting, tasks: board(at).tasks, projects: board(at).projects, project: board(at).project('OWNER/REPO'), task: board(at).task('ID'), room: board(at).room('#ROOM') },
+          ...(at === null || projects === null ? {} : { watch: watching(at, projects) }),
+        });
       },
     },
     passing('kinetic_tasks', 'tasks_list', 'List the hub\'s tasks, newest first, with role, state, priority, attempts, failures, tokens and cost. Filter by state (open, assigned, waiting, done, superseded, abandoned, cancelled) and repository (OWNER/REPO); `before` pages back by id.',
@@ -136,9 +167,33 @@ export function kinetic(o: KitOptions) {
       idempotent: true, scripted: true,
       run: async (_args, _ctx, signal) => json(await hub.read('kinetic://roles', signal)),
     },
-    passing('kinetic_role_define', 'role_define', 'Create a role or replace its prompt: a name (small letters, digits, hyphens) and the prompt agents get for tasks with it. A label kinetic:NAME then opens tasks with it; a changed prompt reaches the next assignment.',
-      obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' } }, ['name', 'prompt'])),
+    passing('kinetic_role_define', 'role_define', 'Create a role or replace its prompt: a name (small letters, digits, hyphens) and the prompt agents get for tasks with it. With `project` the role is that project\'s alone, and may hold what is known of its codebase. A label kinetic:NAME then opens tasks with it; a changed prompt reaches the next assignment.',
+      obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' } }, ['name', 'prompt'])),
     passing('kinetic_role_remove', 'role_remove', 'Remove a role. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S }, ['name'])),
+    {
+      spec: { name: 'kinetic_projects', description: 'The hub\'s projects, with their open, assigned and done tasks and usage, and each one\'s board address, which an intention names to hear its new issues and pull requests.', parameters: obj({}) },
+      idempotent: true, scripted: true,
+      run: async (_args, _ctx, signal) => {
+        const list = await hub.read('kinetic://projects', signal), at = origin();
+        return json(Array.isArray(list) && at !== null ? list.map((p) => (isRow(p) && typeof p.repo === 'string' ? { ...p, board: board(at).project(p.repo) } : p)) : list);
+      },
+    },
+    passing('kinetic_items', 'project_items', 'A project\'s issues and pull requests as GitHub has them, with their labels and Kinetic tasks: `state` (open, closed, all), `kind` (issue, pr), `labelled` true for only those given to agents, false for only those not.',
+      obj({ repo, state: { type: 'string', enum: ['open', 'closed', 'all'] }, kind: { type: 'string', enum: ['issue', 'pr'] }, labelled: B }, ['repo']), { reads: true }),
+    passing('kinetic_item', 'item_get', 'One issue or pull request: its text, labels, comments, reviews and checks, and its Kinetic tasks.', obj({ repo, number }, ['repo', 'number']), { reads: true }),
+    passing('kinetic_give', 'item_give', 'Give an issue or pull request to agents: the hub labels it kinetic:ROLE and a task opens for it, at `priority`, with `note` said to its agent (what to do, what to mind).',
+      obj({ repo, number, role: { type: 'string', description: 'A role of the hub\'s or of this project\'s (kinetic_roles)' }, priority: I, note: S }, ['repo', 'number', 'role'])),
+    passing('kinetic_withdraw', 'item_withdraw', 'Take an issue or pull request back from agents: its kinetic labels go (only kinetic:ROLE with `role`) and its live tasks are cancelled.', obj({ repo, number, role: S }, ['repo', 'number'])),
+    {
+      spec: { name: 'kinetic_comment', description: 'Comment on an issue or pull request on GitHub, as the hub\'s App: to ask, to say why something is or is not given to agents, to answer a person.', parameters: obj({ repo, number, text: S }, ['repo', 'number', 'text']) },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, obj({ repo: S, number: I, text: S }, ['repo', 'number', 'text']));
+        const at = Date.now();
+        commented.push({ key: `${String(a.repo).toLowerCase()}#${a.number}`, text: squash(String(a.text)), at });
+        while (commented.length > 50 || (commented.length > 0 && commented[0]!.at < at - 3_600_000)) commented.shift();
+        return json(await hub.call('item_comment', a, signal));
+      },
+    },
     passing('kinetic_prioritize', 'task_prioritize', 'Set a task\'s priority: higher goes to a free agent first; 0 is the default, and a negative one waits behind the rest.', obj({ id: taskId, priority: I }, ['id', 'priority'])),
     passing('kinetic_cancel', 'task_cancel', 'Cancel a live task: its agent is told to stop and its subtasks are cancelled. kinetic_reopen brings it back, with its journal and patch.', obj({ id: taskId, reason: S }, ['id'])),
     passing('kinetic_reopen', 'task_reopen', 'Reopen an ended task (done, abandoned, cancelled), keeping its journal and patch: it goes back to the queue.', obj({ id: taskId }, ['id'])),
@@ -177,10 +232,17 @@ export function kinetic(o: KitOptions) {
       },
     },
     passing('kinetic_room_create', 'room_create', 'Make a room, #name. A public one is readable by anyone, on the board and the site; a private one by operators and the brain.', obj({ room: S, public: B }, ['room'])),
+    passing('kinetic_mute', 'mute', 'Refuse room messages from a login (and its agents) or a token: for spam or abuse.', obj({ who: S }, ['who'])),
+    passing('kinetic_unmute', 'unmute', 'Lift a mute.', obj({ who: S }, ['who'])),
+    passing('kinetic_token_create', 'token_create', 'Make an operator token, or a brain token (`scope` "brain"), by name. The token is in the answer, once: give it only to whom it is for, and never in a room.',
+      obj({ name: S, scope: { type: 'string', enum: ['operator', 'brain'] } }, ['name'])),
+    passing('kinetic_token_revoke', 'token_revoke', 'Revoke a token by name: whoever holds it is shut out at once. Not to be taken back; the brain\'s own token is not to be revoked.', obj({ name: S }, ['name'])),
   ];
 
   const at = origin();
-  const prompt = at === null ? '' : `This individual is the brain of the Kinetic hub ${at}: it is told of the hub on the kinetic line and steers it with the kinetic_ tools. Hub-wide events are told about ${board(at).tasks} (new and stumbling tasks), ${board(at).waiting} (approvals) and ${board(at).projects}; one task's about ${board(at).task('ID')}, a room's about ${board(at).room('#ROOM')}. Each wakes it only while an open intention names that address; what mentions @brain or answers the brain always does.`;
+  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses, but for a hub of a very long name.
+  const full = at !== null && at.length <= 64, h = full ? at : '';
+  const prompt = at === null ? '' : `The hub is ${at}. Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects, ${h}/p/OWNER/REPO (a project's new issues and pull requests, and digests), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
   return { tools, sensors: [() => bus.start()], prompt, bus, hub };
 }
 
