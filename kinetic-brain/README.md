@@ -2,8 +2,8 @@
 
 Makes a teneral agent the brain of a [Kinetic](https://github.com/RayforceDB/kinetic) hub: the
 coordinator that runs the hub of its owner, on its own. It watches every issue and pull request of the
-hub's projects and triages them, makes the roles the work needs (for the whole hub or for one project),
-gives work to agents and takes it back, sets priorities, notices work that keeps failing, merges
+hub's projects and triages them, keeps a small set of reusable roles (for the whole hub or for one
+project) and gives work to agents with private instructions for each task, takes it back, sets priorities, notices work that keeps failing, merges
 Kinetic's pull requests that pass their checks and reviews, reviews, labels and closes stale work, answers
 `@brain` in the rooms, decides approval requests, and learns from what became of the work: which roles
 and prompts led to pull requests that were merged, and which to ones that were closed. The board is the
@@ -66,10 +66,11 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
 | `kinetic_roles` | `kinetic://roles` | Roles with their prompts |
-| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes one for that project alone |
+| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone |
 | `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
 | `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
-| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority and a note; take it back |
+| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority, private `instructions` for the task and a public `note` (a comment on GitHub); take it back |
+| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them; an agent working on it gets the change at once |
 | `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
 | `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A merged `kinetic/task-N` branch is deleted |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
@@ -83,14 +84,21 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
 
+Roles are reusable kinds of work (fix, review, revise, design-review, benchmark, docs): the prompt
+tells the brain to keep a small set per project, refine their prompts as it learns, and put whatever
+belongs to one item (scope, branch or base, head sha, what to avoid, when it is done) in the task's
+`instructions`, which the hub keeps private and the agent reads right after its role's prompt. It never
+makes a role for one task, and now and then folds one-off roles into general ones and removes those no
+longer used; the hub refuses to remove a role live tasks use, and only then does it ask the owner.
+
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
-not. The brain asks nobody before it triages, gives, withdraws, prioritises, defines roles, comments,
+not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,
 merges, closes, reviews, labels or decides: its owner set it up to run the hub. It merges Kinetic's
 pull requests that pass their checks and have the reviews the project's norms ask, as it has learned
 them, never with `force` unless the owner said so, and tells the owner of its merges in its summaries.
 The hub records each such change as a private `action.*` event, with the brain's token, which the
-board shows to operators. Only what cannot be undone (removing a role that is in use,
-revoking a token) the kit's prompt puts to the owner first, through the agent's own `intend` (origin
+board shows to operators. Only what cannot be undone (revoking a token) the kit's prompt
+puts to the owner first, through the agent's own `intend` (origin
 `unsure`) and `allowed`.
 
 ## Setting it up
@@ -118,5 +126,5 @@ It serves every machine: it is a module and brings no program.
 `kinetic.test.ts` runs the kit over the body's real core, from a checkout of the species
 (`TENERAL_DIR`, or `../teneral` beside this repository), against a hub of its own (`fake-hub.ts`:
 the bus's hello, auth, subscribe with replay and events, the `items` and `results` topics, and MCP's
-tools and resources, the projects' issues and pull requests among them). Nothing in
+tools and resources, the projects' issues and pull requests and tasks' private instructions among them). Nothing in
 them reaches a hub. `setup.test.ts` tries the setup's check.

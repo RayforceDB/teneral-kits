@@ -168,7 +168,7 @@ export function kinetic(o: KitOptions) {
     },
     passing('kinetic_role_define', 'role_define', 'Create a role or replace its prompt: a name (small letters, digits, hyphens) and the prompt agents get for tasks with it. With `project` the role is that project\'s alone, and may hold what is known of its codebase. A label kinetic:NAME then opens tasks with it; a changed prompt reaches the next assignment.',
       obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' } }, ['name', 'prompt'])),
-    passing('kinetic_role_remove', 'role_remove', 'Remove a role. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S }, ['name'])),
+    passing('kinetic_role_remove', 'role_remove', 'Remove a role (with `project`, that project\'s own): to fold a one-off role into a general one, or drop one no longer used. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S, project: { type: 'string', description: 'OWNER/REPO, for that project\'s role' } }, ['name'])),
     {
       spec: { name: 'kinetic_projects', description: 'The hub\'s projects, with their open, assigned and done tasks and usage, and each one\'s board address.', parameters: obj({}) },
       idempotent: true, scripted: true,
@@ -180,8 +180,11 @@ export function kinetic(o: KitOptions) {
     passing('kinetic_items', 'project_items', 'A project\'s issues and pull requests as GitHub has them, with their labels and Kinetic tasks: `state` (open, closed, all), `kind` (issue, pr), `labelled` true for only those given to agents, false for only those not.',
       obj({ repo, state: { type: 'string', enum: ['open', 'closed', 'all'] }, kind: { type: 'string', enum: ['issue', 'pr'] }, labelled: B }, ['repo']), { reads: true }),
     passing('kinetic_item', 'item_get', 'One issue or pull request: its text, labels, comments, reviews and checks, and its Kinetic tasks.', obj({ repo, number }, ['repo', 'number']), { reads: true }),
-    passing('kinetic_give', 'item_give', 'Give an issue or pull request to agents: the hub labels it kinetic:ROLE and a task opens for it, at `priority`, with `note` said to its agent (what to do, what to mind).',
-      obj({ repo, number, role: { type: 'string', description: 'A role of the hub\'s or of this project\'s (kinetic_roles)' }, priority: I, note: S }, ['repo', 'number', 'role'])),
+    passing('kinetic_give', 'item_give', 'Give an issue or pull request to agents: the hub labels it kinetic:ROLE and a task opens for it, at `priority`. The role is a reusable kind of work; `instructions` are what this one task needs past it (scope, branch or base, head sha, what to avoid, when it is done): private, the agent reads them right after the role\'s prompt, and a live task of that role gets them at once. `note` is public: a short comment on the item on GitHub saying why.',
+      obj({ repo, number, role: { type: 'string', description: 'A role of the hub\'s or of this project\'s (kinetic_roles): a kind of work, never one made for this item' }, priority: I,
+        instructions: { type: 'string', description: 'Private, for the agent: this task\'s scope, base, head, limits and acceptance (up to 16 KiB)' }, note: { type: 'string', description: 'Public: posted on the item on GitHub' } }, ['repo', 'number', 'role'])),
+    passing('kinetic_instruct', 'task_instruct', 'Set what one live task (open, assigned or waiting) needs past its role: scope, branch or base, head sha, what to avoid, when it is done. Private, never on GitHub. Replaces its instructions (empty clears them), or with `append` adds to them; an agent working on it gets the change at once, and every later attempt gets them after the role\'s prompt.',
+      obj({ task: taskId, instructions: S, append: { type: 'boolean', description: 'Add to the instructions instead of replacing them' } }, ['task', 'instructions'])),
     passing('kinetic_withdraw', 'item_withdraw', 'Take an issue or pull request back from agents: its kinetic labels go (only kinetic:ROLE with `role`) and its live tasks are cancelled.', obj({ repo, number, role: S }, ['repo', 'number'])),
     {
       spec: { name: 'kinetic_comment', description: 'Comment on an issue or pull request on GitHub, as the hub\'s App: to ask, to say why something is or is not given to agents, to answer a person.', parameters: obj({ repo, number, text: S }, ['repo', 'number', 'text']) },
@@ -255,9 +258,10 @@ export function kinetic(o: KitOptions) {
   ];
 
   const at = origin();
-  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses, but for a hub of a very long name.
-  const full = at !== null && at.length <= 64, h = full ? at : '';
-  const prompt = at === null ? '' : `The hub is ${at}. Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects (every project: new issues and pull requests, digests, talk on them), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
+  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses for a hub of a name up to 44 characters; past
+  // that the name once (up to 96; kinetic_status gives a longer one) and the paths.
+  const full = at !== null && at.length <= 44, h = full ? at : '';
+  const prompt = at === null ? '' : `${full ? '' : `The hub is ${at.length <= 96 ? at : 'the one kinetic_status names'}. `}Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects (every project's issues, pull requests and talk), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
   return { tools, sensors: [() => bus.start()], prompt, bus, hub };
 }
 

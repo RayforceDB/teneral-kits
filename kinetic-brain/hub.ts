@@ -190,7 +190,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const count = t === null ? '' : ` (${failed} failed, ${released} released of ${upTo.length} attempts so far)`;
         return {
           text: `${head(e, 'task.released')}: ${taskLine(t, id)}, attempt ${str(d.attempt, 10)} ${reason === 'failed' ? 'failed' : `was released: ${reason}`}${count}.${detail}`
-            + (repeated ? '\nIt keeps stumbling: kinetic_task shows its journal and thread; a clearer role or prompt, a note in its thread, or cancelling it may serve.' : ''),
+            + (repeated ? '\nIt keeps stumbling: kinetic_task shows its journal and thread; clearer instructions (kinetic_instruct), a better prompt for its role, a note in its thread, or cancelling it may serve.' : ''),
           about: repeated ? at.tasks : at.task(id),
         };
       }
@@ -238,7 +238,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           const given = labels.some((l) => l === 'kinetic' || l.startsWith('kinetic:'));
           return {
             text: `${head(e, 'item.opened')}: ${by} opened ${ref}${labels.length > 0 ? `, labelled ${labels.join(', ')}` : ''}.${text === '' ? '' : `\n${quoted(text, 1500)}`}\n`
-              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `Triage it: kinetic_give {repo: "${repo}", number: ${n}, role, priority, note} gives it to agents; kinetic_item reads it whole; kinetic_comment answers on GitHub.`),
+              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `Triage it: kinetic_give {repo: "${repo}", number: ${n}, role, priority, instructions, note} gives it to agents; kinetic_item reads it whole; kinetic_comment answers on GitHub.`),
             about: at.projects,
           };
         }

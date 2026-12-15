@@ -224,7 +224,7 @@ test('the kit loads as the body loads it, and says the hub\'s addresses in its p
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').trim();
   expect(`${said}\n\n${made.prompt}`.length).toBeLessThanOrEqual(2000);
   // A hub of a long name still fits: the body refuses a kit whose prompt does not.
-  for (const long of [`https://${'k'.repeat(56)}.org`, `https://${'k'.repeat(240)}.org`]) {
+  for (const long of [`https://${'k'.repeat(32)}.org`, `https://${'k'.repeat(33)}.org`, `https://${'k'.repeat(84)}.org`, `https://${'k'.repeat(240)}.org`]) {
     const prompt = kinetic({ core: { ...b.core, setting: (n: string) => (n === 'hub' ? long : b.core.setting(n)) } }).prompt;
     expect(`${said}\n\n${prompt}`.length).toBeLessThanOrEqual(2000);
   }
@@ -265,6 +265,34 @@ test('the brain merges, closes, reopens, reviews, labels and updates items throu
   await until(() => hub.events.length === k.bus.status().seq);
   await k.bus.digest();
   expect(texts(b).some((t) => t.includes('Duplicate of #3'))).toBe(false);
+});
+
+test('a task\'s private instructions go apart from the public note, and roles stay reusable', async () => {
+  const x = brain({ watched: ['https://hub.test/projects'] }), { hub, tool } = x;
+  withItems(hub);
+  hub.roles.push({ name: 'fix', prompt: 'Fix it.', version: 1 }, { name: 'parted-append', prompt: 'One-off.', version: 1, project: 'octo/proj' });
+  await ready(x);
+  const last = (name: string) => hub.calls.filter((c) => c.tool === name).at(-1);
+  for (const n of ['kinetic_give', 'kinetic_instruct', 'kinetic_role_remove']) expect([tool(n).scripted, tool(n).idempotent]).toEqual([undefined, undefined]);
+  // Given with instructions: they go to the hub, kept until the task opens; only the note is a comment on GitHub.
+  const given = JSON.parse(await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', instructions: 'Review only src/io at head abc123; base dev.', note: 'Asked for a review.' }));
+  expect(given.instructions).toEqual({ pending: true });
+  expect(last('item_give')?.args).toEqual({ repo: 'octo/proj', number: 9, role: 'review', instructions: 'Review only src/io at head abc123; base dev.', note: 'Asked for a review.' });
+  expect(hub.pending.get('octo/proj#9 review')).toBe('Review only src/io at head abc123; base dev.');
+  // On a live task: replaced, then added to; an ended task refuses.
+  expect(JSON.parse(await tool('kinetic_instruct').run({ task: '7', instructions: 'Only the ARM crash; leave storage/ alone.' }))).toMatchObject({ task: '7', delivered: true });
+  expect(last('task_instruct')).toEqual({ tool: 'task_instruct', args: { task: '7', instructions: 'Only the ARM crash; leave storage/ alone.' }, auth: 'brain' });
+  await tool('kinetic_instruct').run({ task: 7, instructions: 'Done when test/arm passes.', append: true, extra: 'dropped' });
+  expect(last('task_instruct')?.args).toEqual({ task: '7', instructions: 'Done when test/arm passes.', append: true });
+  expect(hub.tasks.get('7')!.instructions).toBe('Only the ARM crash; leave storage/ alone.\n\nDone when test/arm passes.');
+  await expect(tool('kinetic_instruct').run({ task: '6', instructions: 'x' })).rejects.toThrow('the hub refused: Task 6 is done; instructions are for live tasks');
+  await expect(tool('kinetic_instruct').run({ task: '7' })).rejects.toThrow('missing argument: instructions');
+  // Consolidating: a one-off role of the project goes; one live tasks use is refused.
+  expect(JSON.parse(await tool('kinetic_role_remove').run({ name: 'parted-append', project: 'octo/proj' }))).toEqual({ removed: 'parted-append', project: 'octo/proj' });
+  await expect(tool('kinetic_role_remove').run({ name: 'fix' })).rejects.toThrow('the hub refused: Role fix has open tasks');
+  // The prompt says so.
+  const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
+  for (const words of ['reusable kinds of work', '`instructions`', 'kinetic_instruct', 'never a new role', 'public `note`']) expect(said).toContain(words);
 });
 
 function withItems(hub: ReturnType<typeof fakeHub>): void {
@@ -313,7 +341,7 @@ test('issues and pull requests are told about their project, or the task that wo
   ]);
   const [opened, given, commented] = quiet().map((q) => q.text);
   expect(opened).toContain('@alice opened issue octo/proj#10 "Flaky test" (https://github.com/octo/proj/issues/10), labelled bug.\n> It fails one run in five.');
-  expect(opened).toContain('kinetic_give {repo: "octo/proj", number: 10, role, priority, note}');
+  expect(opened).toContain('kinetic_give {repo: "octo/proj", number: 10, role, priority, instructions, note}');
   expect(given).toContain('labelled for agents already');
   expect(commented).toContain('@carol commented on issue octo/proj#3 "Crash on start" (https://github.com/octo/proj/issues/3), which task 7 (fix) works on (https://hub.test/t/7):\n> Still crashes on ARM.');
   expect(quiet()[4]?.text).toContain('(changes requested)');
