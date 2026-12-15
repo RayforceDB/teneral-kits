@@ -186,7 +186,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       case 'metrics': {
         const since = typeof a.since === 'number' ? a.since : Date.now() - 7 * 86_400_000;
         const lead = (median: number) => ({ count: 3, median_ms: median, p90_ms: median * 3 });
-        const per = { merged: { count: 3, prs: [{ repo: 'octo/proj', number: 12 }] }, lead_times: { issue_to_assigned: lead(60_000), assigned_to_pr: lead(1_800_000), pr_to_reviewed: lead(900_000), reviewed_to_merged: lead(7_200_000), issue_to_merged: lead(10_000_000) },
+        const per = { merged_to_default: { count: 3, prs: [{ repo: 'octo/proj', number: 12 }] }, merged_intermediate: { count: 1, prs: [] }, issues_closed_by_merge: 2, lead_times: { issue_to_assigned: lead(60_000), assigned_to_pr: lead(1_800_000), pr_to_reviewed: lead(900_000), reviewed_to_merged: lead(7_200_000), issue_to_merged: lead(10_000_000) },
           queue_wait: lead(120_000), rework: { revise_tasks: 2, per_merged: 0.67 }, wasted: { stale: 1, superseded: 0, cancelled: 1, abandoned: 0 }, tokens: { total: 900_000, per_merged: 300_000 }, cost_usd: { total: 9, per_merged: 3 } };
         return { since, until: Date.now(), repo: a.repo ?? null, ...per, projects: a.repo === undefined ? [{ repo: 'octo/proj', ...per }] : [] };
       }

@@ -637,7 +637,7 @@ test('the brain reads pull requests\' merge pictures and the hub\'s metrics, and
   // What the work came to.
   const m = JSON.parse(await tool('kinetic_metrics').run({ repo: 'octo/proj', since: '1700000000000' }));
   expect(hub.calls.at(-1)).toEqual({ tool: 'metrics', args: { repo: 'octo/proj', since: 1700000000000 }, auth: 'brain' });
-  expect(m).toMatchObject({ since: 1700000000000, repo: 'octo/proj', merged: { count: 3 }, lead_times: { reviewed_to_merged: { median_ms: 7_200_000 } } });
+  expect(m).toMatchObject({ since: 1700000000000, repo: 'octo/proj', merged_to_default: { count: 3 }, merged_intermediate: { count: 1 }, lead_times: { reviewed_to_merged: { median_ms: 7_200_000 } } });
   await tool('kinetic_metrics').run({});
   expect(hub.calls.at(-1)).toEqual({ tool: 'metrics', args: {}, auth: 'brain' });
   // Reading is scriptable; republishing changes GitHub, so it is not.
