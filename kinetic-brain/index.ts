@@ -183,6 +183,27 @@ export function kinetic(o: KitOptions) {
       obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' },
         requires: { ...REQUIRES, description: 'What its tasks need on a node by default, from the project\'s language and build (a task\'s own `requires` wins); left out keeps it, [] clears it. ' + REQUIRES.description } }, ['name', 'prompt'])),
     passing('kinetic_role_remove', 'role_remove', 'Remove a role (with `project`, that project\'s own): to fold a one-off role into a general one, or drop one no longer used. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S, project: { type: 'string', description: 'OWNER/REPO, for that project\'s role' } }, ['name'])),
+    // Pipeline rules: routine follow-ups the hub opens itself, deterministically, instead of assignments by hand.
+    passing('kinetic_rules', 'rule_list', 'The hub\'s pipeline rules (with `project`, those that apply there): each with what it fires `on`, the roles it opens with their requires, instructions and priority, its `when` filters, its version, how many tasks it opened (`fired`) and when last.',
+      obj({ project: { type: 'string', description: 'OWNER/REPO: only the rules that apply there' } }), { reads: true }),
+    passing('kinetic_rule_define', 'rule_define', 'Create or replace a pipeline rule: when something happens to an item, the hub opens one task per listed role on it at its current head, at once, with no label and no turn of yours. Use it for routine follow-ups instead of assigning them by hand each time (say a review and audits on every head of a pull request Kinetic opened); keep exceptions, choosing work and merges as your own decisions. '
+      + '`on`: pull_request.opened (opened, reopened or marked ready), pull_request.kinetic (a pull request Kinetic opened: on opening and every new head), pull_request.synchronize (any new head), pull_request.labeled:LABEL, issue.labeled:LABEL, task.done:ROLE (chain: when a task of ROLE finishes, on the same item and head). '
+      + 'The same item, role and head is never opened twice; on a new head, results for older heads are marked stale. With `project` the rule is that project\'s, and wins over a hub-wide one of the same name there.',
+      obj({
+        name: { type: 'string', description: 'Small letters, digits and hyphens, such as pr-audits' },
+        project: { type: 'string', description: 'OWNER/REPO, for a rule of that project only; left out for the whole hub' },
+        on: { type: 'array', items: S, description: 'One trigger or several, as above' },
+        roles: { type: 'array', items: obj({ role: S, requires: REQUIRES, instructions: { type: 'string', description: 'Private, for the agent: what this rule\'s task of that role needs past the role\'s prompt' }, priority: I }, ['role']), description: 'The roles to open, 1 to 16, each a task' },
+        when: obj({
+          draft: { type: 'boolean', description: 'true: draft pull requests too (by default they are skipped)' },
+          bots: { type: 'boolean', description: 'false: skip items by bots and apps (Kinetic\'s own pull requests are the App\'s)' },
+          labels: { type: 'array', items: S, description: 'Labels the item must all have' },
+          not_labels: { type: 'array', items: S, description: 'Labels it must have none of' },
+          paths: { type: 'array', items: S, description: 'Globs; a pull request matches when a changed file matches one (no / : the file name anywhere)' },
+          base: { type: 'array', items: S, description: 'Base branch globs' },
+        }),
+      }, ['name', 'on', 'roles'])),
+    passing('kinetic_rule_remove', 'rule_remove', 'Remove a pipeline rule (with `project`, that project\'s own). Tasks it opened go on; nothing new opens by it.', obj({ name: S, project: { type: 'string', description: 'OWNER/REPO, for that project\'s rule' } }, ['name'])),
     {
       spec: { name: 'kinetic_projects', description: 'The hub\'s projects, with their open, assigned and done tasks and usage, and each one\'s board address.', parameters: obj({}) },
       idempotent: true, scripted: true,

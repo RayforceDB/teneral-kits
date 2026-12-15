@@ -56,7 +56,7 @@ test('the brain authenticates with its token, takes the log as the past at first
   const { b, k } = brain({ hub });
   await until(() => k.bus.status().connected);
   expect(hub.auths).toEqual([TOKEN]);
-  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'] }]);
+  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity', 'rules'] }]);
   expect(k.bus.status()).toMatchObject({ hub: HUB, brain: 'brain', connected: true });
   // The first look set down where the log stood, and told nothing of what lay there.
   await until(() => b.notes(CURSOR_KIND).length > 0);
@@ -135,7 +135,7 @@ test('after a restart it resumes from where it read, tells what it missed, and n
   const second = brain({ hub, dir: first.b.dir });
   cleanup.push(() => rmSync(first.b.dir, { recursive: true, force: true }));
   await until(() => second.b.got.length === 1);
-  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'], since: 1 });
+  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity', 'rules'], since: 1 });
   expect(second.b.got[0].text).toContain('@brain two, while it was away');
   // Told already, though the cursor had not moved past it: not told again.
   const told = second.b.events().filter((e: { type: string; source?: string }) => e.type === 'stimulus' && e.source === 'agent:kinetic-brain');
@@ -556,4 +556,59 @@ test('the brain says what a task needs on a node, and sees what the nodes can bu
   // The prompt says so.
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
   for (const words of ['`requires`', '`tools`', 'never send build or test work']) expect(said).toContain(words);
+});
+
+test('the brain defines, lists and removes pipeline rules through the hub, and hears them fire', async () => {
+  const x = brain({ watched: ['https://hub.test/tasks'] }), { hub, b, k, tool } = x;
+  await ready(x);
+  expect(hub.subscribes.at(-1)?.topics).toContain('rules');
+  const roles = [{ role: 'review' }, { role: 'audit', requires: ['cc', 'make'], instructions: 'Audit memory safety.', priority: 5 }];
+  const made = JSON.parse(await tool('kinetic_rule_define').run({ name: 'pr-audits', project: 'octo/proj', on: 'pull_request.kinetic', roles, when: { draft: false }, extra: 'dropped' }));
+  expect(made).toMatchObject({ name: 'pr-audits', version: 1 });
+  expect(hub.calls.at(-1)).toEqual({ tool: 'rule_define', args: { name: 'pr-audits', project: 'octo/proj', on: ['pull_request.kinetic'], roles, when: { draft: false } }, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_rules').run({ project: 'octo/proj' })).rules).toEqual([expect.objectContaining({ name: 'pr-audits', on: ['pull_request.kinetic'] })]);
+  expect(hub.calls.at(-1)).toEqual({ tool: 'rule_list', args: { project: 'octo/proj' }, auth: 'brain' });
+  expect(tool('kinetic_rules')).toMatchObject({ idempotent: true, scripted: true });
+  // The rule fires on the hub: told about the tasks, with each task's address and the item.
+  hub.push('rule.fired', 'pr-audits', { rule: 'pr-audits', project: 'octo/proj', on: 'pull_request.kinetic', repo: 'octo/proj', number: 12, kind: 'pr', head: 'abcdef0123456789'.repeat(2) + 'abcdef01', url: 'https://github.com/octo/proj/pull/12', opened: ['41', '42'], skipped: [{ role: 'fuzz', reason: 'no-role' }, { role: 'review', reason: 'exists' }] });
+  await until(() => texts(b).some((t) => t.includes('rule.fired')));
+  const fired = b.got.find((s) => s.text.includes('rule.fired'))!;
+  expect(fired.text).toBe('Kinetic #2 rule.fired: rule pr-audits of octo/proj on pull_request.kinetic for octo/proj#12 at abcdef012345 (https://github.com/octo/proj/pull/12): opened task 41 (https://hub.test/t/41), task 42 (https://hub.test/t/42); no role fuzz for octo/proj: kinetic_role_define it, or fix the rule.');
+  // Defining and removing are the brain's own doing: not told back.
+  expect(texts(b).some((t) => t.includes('rule.defined'))).toBe(false);
+  expect(JSON.parse(await tool('kinetic_rule_remove').run({ name: 'pr-audits', project: 'octo/proj' }))).toEqual({ removed: 'pr-audits', project: 'octo/proj' });
+  await expect(tool('kinetic_rule_remove').run({ name: 'pr-audits' })).rejects.toThrow('No rule pr-audits');
+  await until(() => k.bus.status().seq === 3);
+  await k.bus.settled();
+  expect(texts(b).filter((t) => t.includes('rule.'))).toHaveLength(1);
+  // The prompt says to make routine follow-ups rules, and to replenish at hub.low.
+  const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
+  for (const words of ['kinetic_rule_define', 'hub.low', 'merges stay yours']) expect(said).toContain(words);
+});
+
+test('agents short of work they can take wake the brain about the tasks, with what would fill the deficit', async () => {
+  const x = brain({ watched: ['https://hub.test/tasks'], idleQuietMs: 0 }), { hub, b } = x;
+  await ready(x);
+  hub.push('hub.low', 'hub', { deficit: 8, free: 10, takeable: 2, open: 10, reason: 'deficit', by_node: [], by_project: [],
+    replenish: ['RayforceDB/rayforce: 6 more tasks wanted for 6 free slots on nodes with cc, make', 'ihrfv: 3 open tasks in its projects need rust, which it lacks'] });
+  await until(() => b.got.length === 1);
+  expect(b.got[0]!.text).toBe('Kinetic #1 hub.low: deficit 8 of 10 free slots (agents run short of work): RayforceDB/rayforce: 6 more tasks wanted for 6 free slots on nodes with cc, make; ihrfv: 3 open tasks in its projects need rust, which it lacks. '
+    + 'Replenish with compatible work before they idle: kinetic_give items that fit those nodes\' projects and tools, or kinetic_rule_define for routine follow-ups; kinetic_capacity shows the deficit by node and project (https://hub.test/tasks).');
+  // Without hints, from the deficit's parts; a slot freed while still short is told again.
+  hub.push('hub.low', 'hub', { deficit: 3, free: 4, reason: 'slot-freed', by_node: [{ pin: 'p1', name: 'ihrfv', free: 3, takeable: 0, reasons: { missing_tools: { rust: 3 } } }],
+    by_project: [{ repo: 'RayforceDB/rayforce', free_slots_choosing_it: 4, open: 1, takeable_tasks: 1, missing: 3, tools: ['cc', 'make'] }] });
+  await until(() => b.got.length === 2);
+  expect(b.got[1]!.text).toStartWith('Kinetic #2 hub.low: deficit 3 of 4 free slots (a slot freed, still short): RayforceDB/rayforce needs 3 tasks with cc,make; ihrfv node lacks rust. Replenish');
+  // No deficit: nothing to tell.
+  const read = reader({ origin: HUB, self: () => 'brain', posted: new Set(), requests: new Set(), task: async () => null });
+  expect(await read({ seq: 9, ts: 0, type: 'hub.low', subject: 'hub', data: { deficit: 0, free: 2 } })).toBeNull();
+  expect((await read({ seq: 10, ts: 0, type: 'task.stale', subject: '7', data: { repo: 'o/r', number: 3, ref: 'a'.repeat(40), head: 'b'.repeat(40) } }))?.about).toBe('https://hub.test/t/7');
+});
+
+test('a hub from before pipeline rules is followed without the topic', async () => {
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, older: 'rules' });
+  cleanup.push(hub.stop);
+  const x = brain({ hub });
+  await ready(x);
+  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'] }]);
 });

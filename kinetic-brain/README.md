@@ -18,8 +18,9 @@ MCP all an operator may, tokens and mutes included.
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
 `tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, as GitHub tells the hub of
 them), `results` (what became of the pull requests tasks published) and `capacity` (`hub.idle` and
-`hub.busy`: agents free with nothing to take, and that ending; a hub older than them is followed
-without it). Nothing polls. Where it read to is kept in the agent's journal
+`hub.busy`: agents free with nothing to take, and that ending; `hub.low`: free agents short of work
+they can take) and `rules` (what the hub's pipeline rules opened); a hub older than a topic is
+followed without it). Nothing polls. Where it read to is kept in the agent's journal
 (`kinetic-brain.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
 told what happened meanwhile, and nothing twice. The first time it reaches a hub, what lies in the
 hub's log is the past: it is told once that it is now the brain, and then only what follows.
@@ -35,6 +36,9 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
 | Agents free with nothing in the queue they may take (`hub.idle`): how many, of which coding-agent CLIs, on nodes choosing which projects. Once until the hub says they are busy again (`hub.busy`, not told itself), and no sooner than ten minutes after the last | `https://HUB/tasks` | while it watches tasks |
+| Free agents short of work they may take (`hub.low`): the deficit (free slots no takeable task can fill) and what would fill it, by project (tasks wanted, with the tools those nodes have) and by node (tools it lacks). When the deficit appears or grows, or a slot frees while still short, as often as the hub says (at most every 30 s) | `https://HUB/tasks` | while it watches tasks |
+| A pipeline rule that opened tasks on an item, or found a role it names missing (`rule.fired`), with each task's address | `https://HUB/tasks` | while it watches tasks |
+| A task's result gone stale: the pull request moved past the head it was done for (`task.stale`) | `https://HUB/t/ID` | while it watches that task |
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
 | A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |
@@ -72,6 +76,8 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
 | `kinetic_roles` | `kinetic://roles` | Roles with their prompts |
 | `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone; `requires` is what its tasks need on a node by default |
+| `kinetic_rules` | `rule_list` | The pipeline rules (with `project`, those that apply there), each with how many tasks it opened and when last |
+| `kinetic_rule_define`, `kinetic_rule_remove` | `rule_define`, `rule_remove` | Create, change or remove a pipeline rule: `on` (`pull_request.opened`, `pull_request.kinetic`, `pull_request.synchronize`, `pull_request.labeled:LABEL`, `issue.labeled:LABEL`, `task.done:ROLE`), the `roles` to open (each with `requires`, `instructions`, `priority`) and `when` filters (`draft`, `bots`, `labels`, `not_labels`, `paths`, `base`); `project` for one project's |
 | `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
 | `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
 | `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority, what it `requires` on a node, private `instructions` for the task and a public `note` (a comment on GitHub); take it back |
@@ -103,6 +109,17 @@ takes the next at once instead of waiting for the brain. Capacity also says whic
 runs on (the one its contributor chose, and the one it last actually ran on): hard work, such as
 design and review, goes where strong models are free.
 
+Routine follow-ups are pipeline rules, not assignments by hand. A rule says what the hub opens, at
+once and without the brain, when something happens to an item: say a review and four audits on every
+head of a pull request Kinetic opened, or a test task when a fix is done. The hub opens one task per
+role at the item's current head and never the same item, role and head twice; on a new head the
+results for older heads are marked stale. Choosing work, exceptions and merges stay the brain's.
+
+Before agents sit idle the hub says they are short (`hub.low`): free slots the queue cannot fill, and
+why (no tasks in the projects those nodes chose, tools they lack, projects nobody chose). The brain
+replenishes with work those nodes can take, in their projects and within their tools, or makes the
+missing follow-ups a rule.
+
 Nodes say what their agents can build and test with (`tools`: python3, gcc, make, cargo, go, node,
 java, ... with versions, and Debian packages their agents added as `pkg:NAME`). The brain sets a
 task's `requires` (python, cc, cxx, make, cmake, rust, go, node, java, zig, uv, ... or `pkg:NAME`)
@@ -111,7 +128,7 @@ whose tasks all need it; the hub then gives the task only to a node that has the
 wait because no free node has what they require, capacity and the idle line say so.
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
-not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,
+not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles and rules, comments,
 merges, closes, reviews, labels or decides: its owner set it up to run the hub. It merges Kinetic's
 pull requests that pass their checks and have the reviews the project's norms ask, as it has learned
 them, never with `force` unless the owner said so, and tells the owner of its merges in its summaries.
@@ -144,6 +161,6 @@ It serves every machine: it is a module and brings no program.
 
 `kinetic.test.ts` runs the kit over the body's real core, from a checkout of the species
 (`TENERAL_DIR`, or `../teneral` beside this repository), against a hub of its own (`fake-hub.ts`:
-the bus's hello, auth, subscribe with replay and events, the `items`, `results` and `capacity` topics (or, as an older hub, refusing `capacity`), and MCP's
+the bus's hello, auth, subscribe with replay and events, the `items`, `results`, `capacity` and `rules` topics (or, as an older hub, refusing `capacity` and `rules`, or `rules` only), and MCP's
 tools and resources, the projects' issues and pull requests and tasks' private instructions among them). Nothing in
 them reaches a hub. `setup.test.ts` tries the setup's check.

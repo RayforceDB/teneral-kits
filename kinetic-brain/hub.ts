@@ -16,7 +16,10 @@
 //     checks on its item or its pull request): https://HUB/t/ID;
 //   - talk in another room that is not for the brain: https://HUB/r/ROOM;
 //   - agents free with nothing in the queue they may take (hub.idle): https://HUB/tasks, at most once
-//     until the hub says they are busy again (hub.busy, not told) and no sooner than a while after the last.
+//     until the hub says they are busy again (hub.busy, not told) and no sooner than a while after the last;
+//   - free agents short of work they can take (hub.low: the deficit and what would fill it): https://HUB/tasks,
+//     as often as the hub says (it spaces them);
+//   - a pipeline rule that opened tasks or found a role missing (rule.fired): https://HUB/tasks.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
 // set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the brain's own
@@ -37,10 +40,10 @@ export const CURSOR_KIND = 'kinetic-brain.cursor.v1';
 export const POSTED_KIND = 'kinetic-brain.posted.v1';
 /** The beginning of every line the kit tells: the event's place in the hub's log, or the stretch a digest covers. */
 export const MARK = /^Kinetic #(\d+)(?:-(\d+))? /;
-/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, and what agents are free for. Not nodes, roles or the rest. */
-export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'];
-/** A hub older than hub.idle refuses the topic capacity: the rest is followed without it. */
-const OLDER_TOPICS = TOPICS.filter((t) => t !== 'capacity');
+/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, what agents are free for, and what its pipeline rules opened. Not nodes, roles or the rest. */
+export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity', 'rules'];
+/** Topics an older hub refuses (capacity before hub.idle, rules before pipeline rules): the rest is followed without them. */
+const OPTIONAL_TOPICS = ['capacity', 'rules'];
 /** How long after an idle line the next is held back, by the events' time. */
 export const IDLE_QUIET_MS = 10 * 60_000;
 
@@ -327,7 +330,52 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           about: at.tasks,
         };
       }
-      // Journal entries, checkpoints, usage, assignments to nodes, priorities and the rest: not told.
+      // Free agents short of work they may take, before they sit idle: what is missing, and where.
+      case 'hub.low': {
+        const deficit = typeof d.deficit === 'number' ? d.deficit : isRow(d.deficit) && typeof d.deficit.total === 'number' ? d.deficit.total : 0;
+        if (deficit <= 0) return null;
+        const free = typeof d.free === 'number' ? d.free : 0;
+        let wants = Array.isArray(d.replenish) ? d.replenish.filter((r): r is string => typeof r === 'string').slice(0, 6).map((r) => str(r, 160)) : [];
+        if (wants.length === 0) {
+          // Without hints: what each project's free slots miss, and the tools nodes lack.
+          const projects = Array.isArray(d.by_project) ? d.by_project.filter(isRow) : [];
+          for (const p of projects) if (typeof p.missing === 'number' && p.missing > 0) {
+            const tools = Array.isArray(p.tools) ? p.tools.filter((t): t is string => typeof t === 'string') : [];
+            wants.push(`${str(p.repo, 140)} needs ${p.missing} task${p.missing === 1 ? '' : 's'}${tools.length ? ` with ${tools.join(',')}` : ''}`);
+          }
+          const nodes = Array.isArray(d.by_node) ? d.by_node.filter(isRow) : [];
+          for (const n of nodes) {
+            const missing = isRow(n.reasons) && isRow(n.reasons.missing_tools) ? Object.keys(n.reasons.missing_tools) : [];
+            if (missing.length) wants.push(`${str(n.name, 64) || str(n.pin, 64)} node lacks ${missing.slice(0, 4).join(',')}`);
+          }
+          wants = wants.slice(0, 6);
+        }
+        const why = d.reason === 'slot-freed' ? 'a slot freed, still short' : d.reason === 'grew' ? 'the shortfall grew' : 'agents run short of work';
+        return {
+          text: `${head(e, 'hub.low')}: deficit ${deficit} of ${free} free slot${free === 1 ? '' : 's'} (${why})${wants.length ? `: ${wants.join('; ')}` : ''}. `
+            + `Replenish with compatible work before they idle: kinetic_give items that fit those nodes' projects and tools, or kinetic_rule_define for routine follow-ups; kinetic_capacity shows the deficit by node and project (${at.tasks}).`,
+          about: at.tasks,
+        };
+      }
+      // What a pipeline rule opened on an item, or could not: the brain follows the tasks, and fixes a missing role.
+      case 'rule.fired': {
+        const repo = str(d.repo, 140), n = typeof d.number === 'number' ? d.number : '?';
+        const url = str(d.url, 300) || itemUrl(repo, d.kind, d.number);
+        const opened = Array.isArray(d.opened) ? d.opened.map((t) => str(t, 20)).filter((t) => t !== '').slice(0, 16) : [];
+        const missing = Array.isArray(d.skipped) ? d.skipped.filter((x) => isRow(x) && x.reason === 'no-role').map((x) => str((x as Row).role, 32)) : [];
+        const sha = str(d.head, 12);
+        const parts = [
+          opened.length ? `opened ${opened.map((t) => `task ${t} (${at.task(t)})`).join(', ')}` : '',
+          missing.length ? `no role ${missing.join(', ')} for ${repo || 'the project'}: kinetic_role_define it, or fix the rule` : '',
+        ].filter((x) => x !== '');
+        if (parts.length === 0) return null;
+        return {
+          text: `${head(e, 'rule.fired')}: rule ${str(d.rule, 32) || id}${typeof d.project === 'string' ? ` of ${str(d.project, 140)}` : ''} on ${str(d.on, 80) || '?'} for ${repo}#${n}${sha ? ` at ${sha}` : ''} (${url}): ${parts.join('; ')}.`,
+          about: at.tasks,
+        };
+      }
+      case 'task.stale': return { text: `${head(e, 'task.stale')}: task ${id} was done for ${str(d.ref, 12) || 'an older head'}; ${str(d.repo, 140)}#${str(d.number, 20)} has moved on to ${str(d.head, 12) || 'a new head'}: its result is stale (${at.task(id)}).`, about: at.task(id) };
+      // Journal entries, checkpoints, usage, assignments to nodes, priorities, rule.defined and the rest: not told.
       default: return null;
     }
   };
@@ -534,8 +582,9 @@ export function connection(o: ConnectionOptions) {
       for (;;) {
         let r: unknown;
         try { r = await ask('subscribe', since === undefined ? { topics } : { topics, since }); } catch (err) {
-          // A hub older than the topic capacity: followed without it.
-          if (topics === TOPICS && err instanceof Error && err.message.includes('capacity')) { topics = OLDER_TOPICS; continue; }
+          // A hub older than a topic (capacity, rules) names it in its refusal: followed without it.
+          const refused = err instanceof Error ? OPTIONAL_TOPICS.filter((t) => topics.includes(t) && new RegExp(`\\b${t}\\b`).test(err.message)) : [];
+          if (refused.length > 0) { topics = topics.filter((t) => !refused.includes(t)); continue; }
           throw err;
         }
         const seq = isRow(r) && typeof r.seq === 'number' ? r.seq : 0;
