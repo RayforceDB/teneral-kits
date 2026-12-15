@@ -1,9 +1,9 @@
 {
   "name": "kinetic-brain",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "api": 2,
   "family": "acct",
-  "description": "Run a Kinetic hub as its brain: watch its projects' issues and pull requests, triage them, keep a small set of reusable roles, give work to agents with private instructions for each task and take it back, set priorities, merge, review, label and close on GitHub, answer and decide in its rooms, and learn from what is merged or closed.",
+  "description": "Run a Kinetic hub as its brain: watch its projects' issues and pull requests, triage them, keep a small set of reusable roles, give work to agents with private instructions for each task and take it back, keep free agents busy, set priorities, merge, review, label and close on GitHub, answer and decide in its rooms, and learn from what is merged or closed.",
   "keywords": [
     "kinetic",
     "hub",
@@ -19,7 +19,8 @@
     "rooms",
     "priorities",
     "merge",
-    "review"
+    "review",
+    "capacity"
   ],
   "entry": "index.ts",
   "prompt": "prompt.md",

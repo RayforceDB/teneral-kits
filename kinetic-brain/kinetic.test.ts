@@ -28,12 +28,12 @@ async function until(what: () => boolean, ms = 3000): Promise<void> {
 }
 
 /** A hub and an agent on it: the bench, the kit with its sensor started, and the addresses the agent watches. */
-function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number } = {}) {
+function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number; idleQuietMs?: number } = {}) {
   const hub = o.hub ?? fakeHub({ tokens: { [TOKEN]: 'brain' } });
   if (o.hub === undefined) cleanup.push(hub.stop);
   const watched = new Set(o.watched ?? []);
   const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
-  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000 });
+  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000, ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
   let stop = k.sensors[0]!();
   cleanup.push(() => { stop(); b.dispose(); });
   if (o.dir === undefined) cleanup.push(() => rmSync(b.dir, { recursive: true, force: true }));
@@ -56,7 +56,7 @@ test('the brain authenticates with its token, takes the log as the past at first
   const { b, k } = brain({ hub });
   await until(() => k.bus.status().connected);
   expect(hub.auths).toEqual([TOKEN]);
-  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results'] }]);
+  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'] }]);
   expect(k.bus.status()).toMatchObject({ hub: HUB, brain: 'brain', connected: true });
   // The first look set down where the log stood, and told nothing of what lay there.
   await until(() => b.notes(CURSOR_KIND).length > 0);
@@ -135,7 +135,7 @@ test('after a restart it resumes from where it read, tells what it missed, and n
   const second = brain({ hub, dir: first.b.dir });
   cleanup.push(() => rmSync(first.b.dir, { recursive: true, force: true }));
   await until(() => second.b.got.length === 1);
-  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects', 'items', 'results'], since: 1 });
+  expect(hub.subscribes.at(-1)).toEqual({ topics: ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'], since: 1 });
   expect(second.b.got[0].text).toContain('@brain two, while it was away');
   // Told already, though the cursor had not moved past it: not told again.
   const told = second.b.events().filter((e: { type: string; source?: string }) => e.type === 'stimulus' && e.source === 'agent:kinetic-brain');
@@ -224,7 +224,7 @@ test('the kit loads as the body loads it, and says the hub\'s addresses in its p
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').trim();
   expect(`${said}\n\n${made.prompt}`.length).toBeLessThanOrEqual(2000);
   // A hub of a long name still fits: the body refuses a kit whose prompt does not.
-  for (const long of [`https://${'k'.repeat(32)}.org`, `https://${'k'.repeat(33)}.org`, `https://${'k'.repeat(84)}.org`, `https://${'k'.repeat(240)}.org`]) {
+  for (const long of [`https://${'k'.repeat(14)}.org`, `https://${'k'.repeat(15)}.org`, `https://${'k'.repeat(32)}.org`, `https://${'k'.repeat(33)}.org`, `https://${'k'.repeat(84)}.org`, `https://${'k'.repeat(240)}.org`]) {
     const prompt = kinetic({ core: { ...b.core, setting: (n: string) => (n === 'hub' ? long : b.core.setting(n)) } }).prompt;
     expect(`${said}\n\n${prompt}`.length).toBeLessThanOrEqual(2000);
   }
@@ -474,4 +474,53 @@ test('a message the hub says is for the brain wakes it whatever it watches, and 
   expect(texts(b)[1]).toContain('This is the thread of task 6, which is done: answer about its result (kinetic_task 6');
   // Not for the brain: told about its task, and only while followed.
   expect(quiet().map((q) => q.about)).toEqual(['https://hub.test/t/7']);
+});
+
+test('agents idle with nothing to take wake the brain about the tasks, once until they are busy again, and not too often', async () => {
+  const x = brain({ watched: ['https://hub.test/tasks'], idleQuietMs: 0 }), { hub, b, k } = x;
+  await ready(x);
+  hub.push('hub.capacity', 'hub', { agents: 3, nodes: 2 });
+  hub.push('hub.idle', 'hub', { free: 2, nodes: 1, queue_open: 0, takeable: 0, agents: { claude: 2 }, any_project: false, projects_with_free_agents: ['rayforce/rayforce', 'rayforce/rayforce-q'] });
+  await until(() => b.got.length === 1);
+  expect(texts(b)[0]).toBe('Kinetic #2 hub.idle: 2 agents free (claude 2 on nodes choosing rayforce/rayforce, rayforce/rayforce-q), queue empty: give work. kinetic_capacity says what they may take.');
+  // Idle again without busy between: not told twice. Busy is not told; after it, idle is told again.
+  hub.push('hub.idle', 'hub', { free: 2, queue_open: 0, agents: { claude: 2 }, projects_with_free_agents: [] });
+  hub.push('hub.busy', 'hub', { free: 0, running: 3, queue_open: 0, takeable: 0 });
+  hub.push('hub.idle', 'hub', { free: 1, queue_open: 2, agents: {}, any_project: true });
+  await until(() => k.bus.status().seq === 5);
+  await k.bus.settled();
+  expect(texts(b)).toHaveLength(2);
+  expect(texts(b)[1]).toBe('Kinetic #5 hub.idle: 1 agent free (on nodes taking any project), 2 open tasks none of them may take: give work. kinetic_capacity says what they may take.');
+});
+
+test('an idle line is held back for a while after the last, by the events\' time; a hub without the topic is followed without it', async () => {
+  const read = reader({ origin: HUB, self: () => 'brain', posted: new Set(), requests: new Set(), task: async () => null, idleQuietMs: 60_000 });
+  const idle = (seq: number, ts: number) => read({ seq, ts, type: 'hub.idle', subject: 'hub', data: { free: 1, queue_open: 0, projects_with_free_agents: ['o/r'] } });
+  const busy = (seq: number, ts: number) => read({ seq, ts, type: 'hub.busy', subject: 'hub', data: {} });
+  expect((await idle(1, 1_000))?.about).toBe('https://hub.test/tasks');
+  expect(await busy(2, 2_000)).toBeNull();
+  expect(await idle(3, 30_000)).toBeNull();
+  expect(await busy(4, 40_000)).toBeNull();
+  expect((await idle(5, 61_000))?.text).toBe('Kinetic #5 hub.idle: 1 agent free (on nodes choosing o/r), queue empty: give work. kinetic_capacity says what they may take.');
+
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, older: true });
+  cleanup.push(hub.stop);
+  const x = brain({ hub });
+  await ready(x);
+  expect(hub.subscribes).toEqual([{ topics: ['tasks', 'rooms', 'projects', 'items', 'results'] }]);
+});
+
+test('the brain reads capacity and the nodes from the hub', async () => {
+  const x = brain(), { hub, tool } = x;
+  await ready(x);
+  Object.assign(hub.capacity, { free: 2, idle: true, by_agent: { claude: { ready_on: 1, free: 2 } } });
+  hub.nodes.push({ pin: 'ab12', name: 'atlas', login: 'alice', online: true, projects: ['o/r'] });
+  expect(JSON.parse(await tool('kinetic_capacity').run({}))).toMatchObject({ free: 2, idle: true, by_agent: { claude: { free: 2 } } });
+  expect(hub.calls.at(-1)).toEqual({ tool: 'capacity', args: {}, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_nodes').run({})).nodes).toEqual([expect.objectContaining({ pin: 'ab12', name: 'atlas' })]);
+  expect(hub.calls.at(-1)).toEqual({ tool: 'nodes_list', args: {}, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_nodes').run({ pin: 'ab12' })).node.pin).toBe('ab12');
+  expect(hub.calls.at(-1)).toEqual({ tool: 'node_get', args: { pin: 'ab12' }, auth: 'brain' });
+  await expect(tool('kinetic_nodes').run({ pin: 'zz' })).rejects.toThrow('the hub refused: No such node');
+  for (const name of ['kinetic_capacity', 'kinetic_nodes']) expect(tool(name)).toMatchObject({ idempotent: true, scripted: true });
 });

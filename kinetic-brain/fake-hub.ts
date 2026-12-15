@@ -1,7 +1,7 @@
 import type { Server, ServerWebSocket } from 'bun';
 
 // A Kinetic hub for the kit's tests: the subset of the bus (hello, auth {token}, subscribe {topics,
-// since} with replay, `event` notifications, the topics `items` and `results` among them) and of MCP
+// since} with replay, `event` notifications, the topics `items`, `results` and `capacity` among them) and of MCP
 // over HTTP (tools/call, tools/list, resources/read with a bearer token) that the brain uses, over an
 // event log the test writes to and the projects' issues and pull requests it sets. Tasks keep their
 // private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does.
@@ -12,10 +12,11 @@ interface Peer { authed: string | null; topics: Set<string> | null }
 
 const family = (type: string): string => {
   const f = type.split('.')[0]!;
-  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f;
+  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f;
 };
 
-export function fakeHub(o: { tokens: Record<string, string> }) {
+/** older: a hub from before the topic capacity, which refuses it. */
+export function fakeHub(o: { tokens: Record<string, string>; older?: boolean }) {
   const events: Ev[] = [];
   const sockets = new Set<ServerWebSocket<Peer>>();
   const calls: { tool: string; args: Row; auth: string | null }[] = [];
@@ -29,6 +30,9 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
   const roles: Row[] = [{ name: 'review', prompt: 'Review it.', version: 1 }];
   /** What a tool answers, when the test says; otherwise what the hub would. */
   const answers = new Map<string, (args: Row, name: string) => unknown>();
+  /** What capacity answers, and the nodes. */
+  const capacity: Row = { free: 0, running: 0, queue: { open: 0, takeable: 0 }, idle: false };
+  const nodes: Row[] = [];
   /** Instructions item_give asked for, by `OWNER/REPO#N ROLE`, until the task opens. */
   const pending = new Map<string, string>();
   let connections = 0;
@@ -122,6 +126,9 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
       }
       case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
       case 'waiting_list': return waiting;
+      case 'capacity': return capacity;
+      case 'nodes_list': return { nodes };
+      case 'node_get': { const n = nodes.find((x) => x.pin === a.pin); if (!n) throw new Refusal('No such node'); return { node: n, attempts: [], history: [] }; }
       case 'events_since': return events.filter((e) => e.seq > Number(a.since ?? 0));
       case 'room_post': {
         const e = push('room.message', String(a.room), {
@@ -164,7 +171,7 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute'].map((n) => ({ name: n })) });
+      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'nodes_list', 'node_get'].map((n) => ({ name: n })) });
       if (m.method === 'resources/read') {
         calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
         const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;
@@ -200,6 +207,7 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
         if (m.method === 'subscribe') {
           if (ws.data.authed === null) { send(ws, { id: m.id, error: { code: 4003, message: 'Topics not open to this client' } }); return; }
           const topics = (p.topics as string[]) ?? [];
+          if (o.older === true && topics.includes('capacity')) { send(ws, { id: m.id, error: { code: 4003, message: 'Topics not open to this client: capacity' } }); return; }
           subscribes.push({ topics, ...(typeof p.since === 'number' ? { since: p.since } : {}) });
           const peer: Peer = { ...ws.data, topics: new Set(topics) };
           let last = typeof p.since === 'number' ? p.since : events.length;
@@ -213,7 +221,7 @@ export function fakeHub(o: { tokens: Record<string, string> }) {
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending,
+    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, capacity, nodes,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */

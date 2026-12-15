@@ -81,6 +81,7 @@ export interface KitOptions {
   backoff?: { min: number; max: number };
   settleMs?: number;
   digestMs?: number;
+  idleQuietMs?: number;
 }
 
 export function kinetic(o: KitOptions) {
@@ -115,7 +116,7 @@ export function kinetic(o: KitOptions) {
     commented.splice(i, 1);
     return true;
   };
-  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}) });
+  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
 
   /** A tool that is one of the hub's: the arguments it takes go to it as they are. */
   const passing = (name: string, hubTool: string, description: string, parameters: Row, o2: { reads?: boolean; shape?: (v: unknown) => unknown } = {}): Tool => ({
@@ -158,6 +159,16 @@ export function kinetic(o: KitOptions) {
     passing('kinetic_events', 'events_since', 'The hub\'s event log after a sequence number, oldest first (at most 1000). Name `types` (task.opened, task.released, room.message, role.defined, ...) to read only those; the journal entries of agents are left out of what is shown unless asked for by type.',
       obj({ since: { ...I, minimum: 0 }, limit: { ...I, minimum: 1, maximum: 1000 }, types: { type: 'array', items: S } }),
       { reads: true, shape: (v) => (Array.isArray(v) ? v.map((e) => (isRow(e) && e.type === 'task.journal' && isRow(e.data) ? { ...e, data: { attempt: e.data.attempt, n: e.data.n, entries: Array.isArray(e.data.entries) ? e.data.entries.length : 0 } } : e)) : v) }),
+    passing('kinetic_capacity', 'capacity', 'What the agents online can take now: `free` and `running` agents, nodes online and held, tasks waiting on a person, the queue (`open`, `takeable` by a free agent now, by project and role), each coding-agent CLI (`by_agent`: nodes it is ready on, free agents there, the earliest end of a quota), each project (nodes choosing it, their `free` agents, its open and takeable tasks), each node, and `idle`: agents free with nothing theirs to take. Look before giving work.',
+      obj({}), { reads: true }),
+    {
+      spec: { name: 'kinetic_nodes', description: 'The hub\'s nodes, as the board\'s Nodes view shows them: owner, name, online, held, agents offered and the limit, paused and why, chosen projects, each coding-agent CLI with its state, running tasks and usage. With `pin`, one node with its last attempts and its history.', parameters: obj({ pin: { type: 'string', description: 'One node\'s pin, as kinetic_nodes or kinetic_capacity gives it' } }) },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, obj({ pin: S }));
+        return json(typeof a.pin === 'string' ? await hub.call('node_get', { pin: a.pin }, signal) : await hub.call('nodes_list', {}, signal));
+      },
+    },
     passing('kinetic_contributors', 'contributors_list', 'The hub\'s contributors: what each did, their credits and usage.', obj({}), { reads: true }),
     passing('kinetic_usage', 'usage_summary', 'Tokens and cost summed by task, contributor, project or role.', obj({ by: { type: 'string', enum: ['task', 'contributor', 'project', 'role'] } }, ['by']), { reads: true }),
     passing('kinetic_waiting', 'waiting_list', 'The approval requests that wait on a person: what the agent asked, on which task and in which room, with the request\'s number for kinetic_decide.', obj({}), { reads: true }),
@@ -258,10 +269,10 @@ export function kinetic(o: KitOptions) {
   ];
 
   const at = origin();
-  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses for a hub of a name up to 44 characters; past
+  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses for a hub of a name up to 26 characters; past
   // that the name once (up to 96; kinetic_status gives a longer one) and the paths.
-  const full = at !== null && at.length <= 44, h = full ? at : '';
-  const prompt = at === null ? '' : `${full ? '' : `The hub is ${at.length <= 96 ? at : 'the one kinetic_status names'}. `}Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks), ${h}/waiting (approvals), ${h}/projects (every project's issues, pull requests and talk), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
+  const full = at !== null && at.length <= 26, h = full ? at : '';
+  const prompt = at === null ? '' : `${full ? '' : `The hub is ${at.length <= 96 ? at : 'the one kinetic_status names'}. `}Its events wake this individual only for an address an open intention names: ${h}/tasks (new and stumbling tasks, idle agents), ${h}/waiting (approvals), ${h}/projects (every project's issues, pull requests and talk), ${h}/t/ID (one task); what mentions @brain, and merged or closed results, always.`;
   return { tools, sensors: [() => bus.start()], prompt, bus, hub };
 }
 

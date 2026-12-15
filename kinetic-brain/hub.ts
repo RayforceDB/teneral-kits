@@ -14,7 +14,9 @@
 //     watches every project, those that join later too;
 //   - anything else of one task (done, released once, handed on, its thread, comments, reviews and
 //     checks on its item or its pull request): https://HUB/t/ID;
-//   - talk in another room that is not for the brain: https://HUB/r/ROOM.
+//   - talk in another room that is not for the brain: https://HUB/r/ROOM;
+//   - agents free with nothing in the queue they may take (hub.idle): https://HUB/tasks, at most once
+//     until the hub says they are busy again (hub.busy, not told) and no sooner than a while after the last.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
 // set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the brain's own
@@ -35,8 +37,12 @@ export const CURSOR_KIND = 'kinetic-brain.cursor.v1';
 export const POSTED_KIND = 'kinetic-brain.posted.v1';
 /** The beginning of every line the kit tells: the event's place in the hub's log, or the stretch a digest covers. */
 export const MARK = /^Kinetic #(\d+)(?:-(\d+))? /;
-/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, and what became of tasks' pull requests. Not nodes, roles or the rest. */
-export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results'];
+/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, and what agents are free for. Not nodes, roles or the rest. */
+export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity'];
+/** A hub older than hub.idle refuses the topic capacity: the rest is followed without it. */
+const OLDER_TOPICS = TOPICS.filter((t) => t !== 'capacity');
+/** How long after an idle line the next is held back, by the events' time. */
+export const IDLE_QUIET_MS = 10 * 60_000;
 
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -106,6 +112,8 @@ export interface ReaderOptions {
   live?: (repo: string, number: number) => Promise<TaskView | null>;
   /** Whether a comment on an item is one the brain wrote itself (kinetic_comment). */
   mine?: (repo: string, number: number, text: string) => boolean;
+  /** How long after an idle line the next is held back (IDLE_QUIET_MS). */
+  idleQuietMs?: number;
 }
 
 const LIVE = new Set(['open', 'assigned', 'waiting']);
@@ -121,6 +129,9 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
   /** When items were opened, as their events told it: talk on a fresh one is told at once, for its triage. */
   const opened = new Map<string, number>();
   const FRESH_MS = 3_600_000;
+  /** Whether agents sit idle as last told (until hub.busy), and when that was last told. */
+  let idle = false, idleTold = -Infinity;
+  const idleQuietMs = o.idleQuietMs ?? IDLE_QUIET_MS;
   const taskLine = (t: TaskView | null, id: string): string => {
     if (t === null) return `task ${id} (${at.task(id)})`;
     const item = itemUrl(t.repo, t.kind, t.number);
@@ -297,6 +308,23 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         return { text: `${head(e, 'result.checks')}: the checks of ${whose} ended ${str(d.conclusion, 40) || str(d.state, 40) || '?'}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, about: at.task(task) };
       }
+      // Agents free with nothing to take: the brain's cue to give work. Once until they are busy again, and not too often.
+      case 'hub.busy': idle = false; return null;
+      case 'hub.idle': {
+        if (idle) return null;
+        idle = true;
+        if (e.ts - idleTold < idleQuietMs) return null;
+        idleTold = e.ts;
+        const free = typeof d.free === 'number' ? d.free : 0, open = typeof d.queue_open === 'number' ? d.queue_open : 0;
+        const kinds = isRow(d.agents) ? Object.entries(d.agents).filter(([, n]) => typeof n === 'number' && n > 0).map(([k, n]) => `${str(k, 32)} ${n}`) : [];
+        const projects = Array.isArray(d.projects_with_free_agents) ? d.projects_with_free_agents.filter((p): p is string => typeof p === 'string').slice(0, 12).map((p) => str(p, 140)) : [];
+        const where = d.any_project === true ? 'on nodes taking any project' : projects.length > 0 ? `on nodes choosing ${projects.join(', ')}` : 'on nodes choosing no project of the hub';
+        const who = `${kinds.length > 0 ? `${kinds.join(', ')} ` : ''}${where}`;
+        return {
+          text: `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${who}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}: give work. kinetic_capacity says what they may take.`,
+          about: at.tasks,
+        };
+      }
       // Journal entries, checkpoints, usage, assignments to nodes, priorities and the rest: not told.
       default: return null;
     }
@@ -355,7 +383,7 @@ export function watching(origin: string): string {
 export function connectedLine(origin: string, seq: number, name: string | null): string {
   const at = board(origin);
   return `Kinetic #${seq} hub.connected: you are now the brain of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
-    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks are told about ${at.tasks}, approval requests about ${at.waiting}, `
+    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks, and agents free with nothing to take, are told about ${at.tasks}, approval requests about ${at.waiting}, `
     + `every project's new issues and pull requests, their digests and the talk on them about ${at.projects}, and what happens to one task about ${at.task('ID')}: `
     + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin)}". `
     + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items).`;
@@ -376,6 +404,8 @@ export interface ConnectionOptions {
   live?: (repo: string, number: number) => Promise<TaskView | null>;
   /** Whether a comment is the brain's own. */
   mine?: (repo: string, number: number, text: string) => boolean;
+  /** How long after an idle line the next is held back (IDLE_QUIET_MS). */
+  idleQuietMs?: number;
   WebSocket?: typeof WebSocket;
   /** Waits before connecting again: the first, doubled each time to the last. */
   backoff?: { min: number; max: number };
@@ -425,7 +455,7 @@ export function connection(o: ConnectionOptions) {
       for (let seq = Number(m[1]); seq <= Number(m[2] ?? m[1]); seq++) told.add(seq);
       if (t.text.startsWith(`Kinetic #${m[1]} approval.request`)) requests.add(Number(m[1]));
     }
-    read = reader({ origin, self: () => status.brain, posted, requests, task: o.task, ...(o.live ? { live: o.live } : {}), ...(o.mine ? { mine: o.mine } : {}) });
+    read = reader({ origin, self: () => status.brain, posted, requests, task: o.task, ...(o.live ? { live: o.live } : {}), ...(o.mine ? { mine: o.mine } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
     status.hub = origin; status.seq = done; status.since = noted > 0 ? String(noted) : null;
   }
   function note(): void {
@@ -498,8 +528,14 @@ export function connection(o: ConnectionOptions) {
       socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
     });
     const subscribe = async (since: number | undefined): Promise<void> => {
+      let topics = TOPICS;
       for (;;) {
-        const r = await ask('subscribe', since === undefined ? { topics: TOPICS } : { topics: TOPICS, since });
+        let r: unknown;
+        try { r = await ask('subscribe', since === undefined ? { topics } : { topics, since }); } catch (err) {
+          // A hub older than the topic capacity: followed without it.
+          if (topics === TOPICS && err instanceof Error && err.message.includes('capacity')) { topics = OLDER_TOPICS; continue; }
+          throw err;
+        }
         const seq = isRow(r) && typeof r.seq === 'number' ? r.seq : 0;
         // A first look: what lies in the log is the past, and the brain is told of what comes after.
         if (since === undefined) {

@@ -5,7 +5,7 @@ coordinator that runs the hub of its owner, on its own. It watches every issue a
 hub's projects and triages them, keeps a small set of reusable roles (for the whole hub or for one
 project) and gives work to agents with private instructions for each task, takes it back, sets priorities, notices work that keeps failing, merges
 Kinetic's pull requests that pass their checks and reviews, reviews, labels and closes stale work, answers
-`@brain` in the rooms, decides approval requests, and learns from what became of the work: which roles
+`@brain` in the rooms, decides approval requests, keeps the agents that are free busy with work they may take, and learns from what became of the work: which roles
 and prompts led to pull requests that were merged, and which to ones that were closed. The board is the
 people's view of the hub and their way to step in. The hub never depends on the brain: without one it
 hands out what is labelled by itself, and people decide on the board.
@@ -17,7 +17,9 @@ MCP all an operator may, tokens and mutes included.
 
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
 `tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, as GitHub tells the hub of
-them) and `results` (what became of the pull requests tasks published). Nothing polls. Where it read to is kept in the agent's journal
+them), `results` (what became of the pull requests tasks published) and `capacity` (`hub.idle` and
+`hub.busy`: agents free with nothing to take, and that ending; a hub older than them is followed
+without it). Nothing polls. Where it read to is kept in the agent's journal
 (`kinetic-brain.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
 told what happened meanwhile, and nothing twice. The first time it reaches a hub, what lies in the
 hub's log is the past: it is told once that it is now the brain, and then only what follows.
@@ -32,6 +34,7 @@ quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
 | An approval request (`approval.request`, `task.waiting` on a new request) | `https://HUB/waiting` | while it watches approvals |
 | A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
 | A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
+| Agents free with nothing in the queue they may take (`hub.idle`): how many, of which coding-agent CLIs, on nodes choosing which projects. Once until the hub says they are busy again (`hub.busy`, not told itself), and no sooner than ten minutes after the last | `https://HUB/tasks` | while it watches tasks |
 | A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
 | A project joined or left | `https://HUB/projects` | while it watches projects |
 | A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |
@@ -62,6 +65,8 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository |
 | `kinetic_task` | `task_get` | One task, with its thread and a summary of its journal (`full` for all of it) |
 | `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
+| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI and each project with the free agents that may take its work |
+| `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them; with `pin`, one with its attempts and history |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
@@ -90,6 +95,11 @@ belongs to one item (scope, branch or base, head sha, what to avoid, when it is 
 `instructions`, which the hub keeps private and the agent reads right after its role's prompt. It never
 makes a role for one task, and now and then folds one-off roles into general ones and removes those no
 longer used; the hub refuses to remove a role live tasks use, and only then does it ask the owner.
+
+The brain gives work for the agents there are. It looks at `kinetic_capacity` before giving work and
+when told agents sit idle, and keeps a small reserve of ready, independent tasks, about one a free
+agent, in the projects free agents chose and of the kinds they run, so that an agent that finishes
+takes the next at once instead of waiting for the brain.
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
 not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,
@@ -125,6 +135,6 @@ It serves every machine: it is a module and brings no program.
 
 `kinetic.test.ts` runs the kit over the body's real core, from a checkout of the species
 (`TENERAL_DIR`, or `../teneral` beside this repository), against a hub of its own (`fake-hub.ts`:
-the bus's hello, auth, subscribe with replay and events, the `items` and `results` topics, and MCP's
+the bus's hello, auth, subscribe with replay and events, the `items`, `results` and `capacity` topics (or, as an older hub, refusing `capacity`), and MCP's
 tools and resources, the projects' issues and pull requests and tasks' private instructions among them). Nothing in
 them reaches a hub. `setup.test.ts` tries the setup's check.
