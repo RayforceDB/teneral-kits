@@ -65,7 +65,7 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository |
 | `kinetic_task` | `task_get` | One task, with its thread and a summary of its journal (`full` for all of it) |
 | `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
-| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI and each project with the free agents that may take its work |
+| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run) and each project with the free agents that may take its work |
 | `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them; with `pin`, one with its attempts and history |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
@@ -99,7 +99,9 @@ longer used; the hub refuses to remove a role live tasks use, and only then does
 The brain gives work for the agents there are. It looks at `kinetic_capacity` before giving work and
 when told agents sit idle, and keeps a small reserve of ready, independent tasks, about one a free
 agent, in the projects free agents chose and of the kinds they run, so that an agent that finishes
-takes the next at once instead of waiting for the brain.
+takes the next at once instead of waiting for the brain. Capacity also says which models each agent
+runs on (the one its contributor chose, and the one it last actually ran on): hard work, such as
+design and review, goes where strong models are free.
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
 not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,
