@@ -72,6 +72,9 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
 | `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run), each project with the free agents that may take its work, each node's toolchains (`tools`) and what open tasks require that no free node has (`notes`) |
 | `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them, with their toolchains; with `pin`, one with its attempts and history |
+| `kinetic_node_hold` | `node_hold` | Set `hold` to `true` to hold a node, `false` to resume it (not `node.release`) |
+| `kinetic_node_resources` | `node_resources` | Read one node's resource usage |
+| `kinetic_node_cleanup` | `node_cleanup` | Omit `preview` for a dry run; supply the exact preview id to apply |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
@@ -99,6 +102,12 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
+
+These three `kinetic_node_*` tools require the full `pin` from `kinetic_nodes` (64 lowercase
+hex digits). They reject extra fields and do not coerce types. For cleanup, review the dry run
+before sending its opaque, nonblank `preview` string unchanged with the same pin. The hub validates
+the id. Never guess one or automatically apply a new plan. If a reply is lost or ambiguous, do
+not retry: check `kinetic_nodes` and `kinetic_node_resources` and reconcile the outcome first.
 
 Roles are reusable kinds of work (fix, review, revise, design-review, benchmark, docs): the prompt
 tells the brain to keep a small set per project, refine their prompts as it learns, and put whatever

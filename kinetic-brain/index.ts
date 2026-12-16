@@ -127,6 +127,24 @@ export function kinetic(o: KitOptions) {
     run: async (args, _ctx, signal) => json((o2.shape ?? ((v) => v))(await hub.call(hubTool, picked(args, parameters), signal))),
   });
 
+  // Unlike picked(), never coerce or silently drop a node argument, especially preview.
+  const pin = { ...S, pattern: '^[0-9a-f]{64}$', description: 'Full node pin from kinetic_nodes (64 lowercase hex digits)' };
+  const nodeTool = (name: 'node_hold' | 'node_resources' | 'node_cleanup', description: string, fields: Row = {}): Tool => {
+    const properties = { pin, ...fields };
+    return {
+      spec: { name: `kinetic_${name}`, description, parameters: obj(properties, name === 'node_hold' ? ['pin', 'hold'] : ['pin']) },
+      ...(name === 'node_resources' ? { idempotent: true, scripted: true } : {}),
+      run: async (args, _ctx, signal) => {
+        if (!isRow(args) || Object.keys(args).some((k) => !Object.hasOwn(properties, k))) throw new Error(`unexpected arguments for ${name}`);
+        const a = { ...args };
+        if (typeof a.pin !== 'string' || !/^[0-9a-f]{64}$/.test(a.pin)) throw new Error('pin must be 64 lowercase hex digits');
+        if (name === 'node_hold' && typeof a.hold !== 'boolean') throw new Error('hold must be a boolean');
+        if ('preview' in a && (typeof a.preview !== 'string' || !a.preview.trim())) throw new Error('preview must be a nonblank string or omitted');
+        return json(await hub.call(name, a, signal));
+      },
+    };
+  };
+
   const tools: Tool[] = [
     {
       spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which brain token, how far its event log was read, the board addresses events are told about, and the intention that watches the whole hub (`watch`).', parameters: obj({}) },
@@ -171,6 +189,10 @@ export function kinetic(o: KitOptions) {
         return json(typeof a.pin === 'string' ? await hub.call('node_get', { pin: a.pin }, signal) : await hub.call('nodes_list', {}, signal));
       },
     },
+    nodeTool('node_hold', 'Hold a node (true) or resume it (false, not node.release). If the outcome is unclear, inspect kinetic_nodes; do not retry.', { hold: B }),
+    nodeTool('node_resources', 'Read resource usage for one node.'),
+    nodeTool('node_cleanup', 'Omit preview for a dry run. Review the plan before applying it with the exact opaque preview id for this pin. Never retry an uncertain outcome.',
+      { preview: { ...S, pattern: '\\S', description: 'Exact preview id returned by the dry run; supplying it applies cleanup' } }),
     passing('kinetic_contributors', 'contributors_list', 'The hub\'s contributors: what each did, their credits and usage.', obj({}), { reads: true }),
     passing('kinetic_usage', 'usage_summary', 'Tokens and cost summed by task, contributor, project or role.', obj({ by: { type: 'string', enum: ['task', 'contributor', 'project', 'role'] } }, ['by']), { reads: true }),
     passing('kinetic_waiting', 'waiting_list', 'The approval requests that wait on a person: what the agent asked, on which task and in which room, with the request\'s number for kinetic_decide.', obj({}), { reads: true }),
