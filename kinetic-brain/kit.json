@@ -1,13 +1,14 @@
 {
   "name": "kinetic-brain",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "api": 2,
   "family": "acct",
-  "description": "Run a Kinetic hub as its brain: watch its projects' issues and pull requests, triage them, keep a small set of reusable roles, give work to agents with private instructions for each task and take it back, open routine follow-ups by pipeline rules, keep free agents busy before they run short, set priorities, drive Kinetic's pull requests to merge by what blocks each at its head, merge, review, label and close on GitHub, publish failed results again, measure merged fixes and lead times, answer and decide in its rooms, and learn from what is merged or closed.",
+  "description": "Lead a Kinetic hub (its brain before 1.2): read its playbook, triage its projects' issues first, give real backlog work to agents with a reason and private instructions, keep each issue's work as a draft reviewed inside Kinetic and publish it once ready, ask people explicitly for their decisions, propose roles for the operators, open routine reviews by pipeline rules, merge Kinetic's pull requests that are ready, answer @lead and decide approvals in its rooms, judge itself by outcomes, and learn from what is merged or closed.",
   "keywords": [
     "kinetic",
     "hub",
     "coordinator",
+    "lead",
     "brain",
     "agents",
     "tasks",
@@ -23,17 +24,22 @@
     "capacity",
     "rules",
     "pipeline",
-    "metrics"
+    "metrics",
+    "outcomes",
+    "drafts",
+    "playbook",
+    "ask",
+    "escalation"
   ],
   "entry": "index.ts",
   "prompt": "prompt.md",
   "setup": {
     "title": "Kinetic",
-    "about": "The agent becomes the brain of your Kinetic hub: it is told what happens there and may steer it with an operator's powers, by a token of its own.",
+    "about": "The agent becomes the lead of your Kinetic hub: it is told what happens there and may steer it with a lead's powers (an operator's, but it says why it gives work and proposes roles for the operators), by a token of its own.",
     "module": "setup.ts",
     "steps": [
       {
-        "note": "On the hub's server, make a token for the agent: kinetic-hub token create brain (with --config=/etc/kinetic-hub/hub.env, or docker compose exec hub kinetic-hub token create brain). It is printed once and begins with kht_. Whoever holds it may do whatever an operator may over MCP; kinetic-hub token revoke brain takes it back."
+        "note": "On the hub's server, make a lead token for the agent: kinetic-hub token create lead --lead (with --config=/etc/kinetic-hub/hub.env, or docker compose exec hub kinetic-hub token create lead --lead; on a hub before 1.2, --brain). It is printed once and begins with kht_. Whoever holds it may do over MCP what the lead may; kinetic-hub token revoke lead takes it back."
       },
       {
         "ask": "hub",
@@ -42,7 +48,7 @@
       },
       {
         "secret": "token",
-        "label": "The brain's token",
+        "label": "The lead's token",
         "pattern": "^\\s*kht_[A-Za-z0-9_-]{16,200}\\s*$",
         "mismatch": "That is not a hub token: it begins with kht_, as kinetic-hub token create printed it."
       },

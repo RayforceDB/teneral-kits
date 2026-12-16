@@ -1,9 +1,10 @@
-import { board, connection, mcp, originOf, watching, type Core, type TaskView } from './hub';
+import { board, connection, isLead, mcp, originOf, roomOfItem, watching, type Core, type TaskView } from './hub';
 
-// The brain of a Kinetic hub, as a teneral agent holds it: a sensor on the hub's bus that tells what
-// the brain should hear (hub.ts says what, and with which address), and tools over the hub's MCP for
-// what the brain reads and does. The hub's address and the brain's token are what the owner gave at
-// `./one setup kinetic-brain`, read with core.setting; the token is never shown to the agent.
+// The lead of a Kinetic hub (its brain before Kinetic 1.2), as a teneral agent holds it: a sensor on the
+// hub's bus that tells what the lead should hear (hub.ts says what, and with which address), and tools
+// over the hub's MCP for what the lead reads and does. The hub's address and the lead's token are what
+// the owner gave at `./one setup kinetic-brain`, read with core.setting; the token is never shown to the
+// agent. Tools of Kinetic 1.2 (guide, drafts, ask) say so plainly on an older hub instead of failing dark.
 
 type Row = Record<string, unknown>;
 interface ToolSpec { name: string; description: string; parameters: Row }
@@ -11,15 +12,56 @@ interface Tool { spec: ToolSpec; idempotent?: boolean; scripted?: boolean; run: 
 
 const OUTPUT_CAP = 20_000;
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : JSON.stringify(v) ?? '').slice(0, 200);
 const clip = (s: string, max = OUTPUT_CAP): string => (s.length > max ? `${s.slice(0, max)}\n[... ${s.length - max} more characters]` : s);
 const json = (v: unknown): string => clip(typeof v === 'string' ? v : JSON.stringify(v, null, 1));
 const obj = (properties: Row, required: string[] = []): Row => ({ type: 'object', properties, required, additionalProperties: false });
 const S = { type: 'string' }, I = { type: 'integer' }, B = { type: 'boolean' };
 const taskId = { type: 'string', description: 'The task id, as in https://HUB/t/ID' };
 const REQUIRES = { type: 'array', items: S, description: 'What the task needs on a node: python, cc, cxx, make, cmake, ninja, meson, gdb, valgrind, rust, go, node, npm, bun, java, zig, uv, sqlite, mise, or pkg:NAME (a Debian package agents added there). Only a node with all of them takes it.' };
-const room = { type: 'string', description: 'The room: #lobby, #OWNER/REPO, #task/ID or one made with kinetic_room_create' };
+const room = { type: 'string', description: 'The room: #lobby, #OWNER/REPO, an item\'s #OWNER/REPO/N, #task/ID or one made with kinetic_room_create' };
 const repo = { type: 'string', description: 'The project, OWNER/REPO' };
 const number = { type: 'integer', description: 'The issue\'s or pull request\'s number' };
+const why = { type: 'string', description: 'Why, in up to 500 characters: the person\'s request, the event or the draft revision this answers. Free agents are not a reason.' };
+
+/** What a tool of Kinetic 1.2 says on an older hub: that it is missing there, and what serves instead. */
+const older = (err: unknown, tool: string, instead: string): Error =>
+  err instanceof Error && /Unknown tool|Method not found/i.test(err.message)
+    ? new Error(`this hub has no ${tool}: it is older than Kinetic 1.2, which brought the lead's playbook, drafts and ask. ${instead}`)
+    : err instanceof Error ? err : new Error(String(err));
+
+const GIVE = obj({ repo, number, role: { type: 'string', description: 'A role of the catalog\'s or of this project\'s (kinetic_roles): a kind of work, never one made for this item' }, why,
+  trivial: { type: 'boolean', description: 'A writer on an issue without triage: the issue is trivial, and why says why' }, priority: I, requires: REQUIRES,
+  instructions: { type: 'string', description: 'Private, for the agent: this task\'s scope, base, head, limits, findings to address and acceptance (up to 16 KiB)' }, note: { type: 'string', description: 'Public: posted on the item on GitHub' } }, ['repo', 'number', 'role']);
+const ROLE_DEFINE = obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' },
+  requires: { ...REQUIRES, description: 'What its tasks need on a node by default, from the project\'s language and build (a task\'s own `requires` wins); left out keeps it, [] clears it. ' + REQUIRES.description },
+  why: { type: 'string', description: 'The lasting need the role serves, for the operators who decide the proposal' } }, ['name', 'prompt']);
+
+/** item_give's answer with what it means said first: nothing opened (already), its paths touch other work (overlaps). */
+export function given(v: unknown): string {
+  if (!isRow(v)) return json(v);
+  const said: string[] = [];
+  if (isRow(v.already)) {
+    const a = v.already, t = a.task === undefined ? '' : str(a.task);
+    said.push(`Nothing opened: a result of this role already stands for the current revision${t ? ` (task ${t}${a.verdict === undefined ? '' : `, verdict ${str(a.verdict)}`})` : ''}. Read it${t ? ` (kinetic_task ${t})` : ''} rather than give it again; one result per role per revision.`);
+  }
+  if (isRow(v.overlaps)) {
+    const w = Array.isArray(v.overlaps.with) ? v.overlaps.with.map((x) => (isRow(x) ? `#${str(x.number)}${x.task === undefined ? '' : ` (task ${str(x.task)})`}` : str(x))).join(', ') : '';
+    said.push(`Opened, but its paths touch other live work in the project${w ? `: ${w}` : ''}. Merge the items or order them (kinetic_draft_status); the hub does not block it.`);
+  }
+  return said.length === 0 ? json(v) : `${said.join('\n')}\n${json(v)}`;
+}
+
+/** The metrics with outcomes first and activity last: what the work came to before how much ran. */
+export function outcomesFirst(v: unknown): unknown {
+  if (!isRow(v)) return v;
+  const { outcomes, activity, projects, ...rest } = v;
+  return {
+    ...(outcomes === undefined ? {} : { outcomes }), ...rest,
+    ...(Array.isArray(projects) ? { projects: projects.map(outcomesFirst) } : projects === undefined ? {} : { projects }),
+    ...(activity === undefined ? {} : { activity }),
+  };
+}
 
 /** Only the arguments a tool takes, each of its type: nothing else goes to the hub. */
 function picked(args: unknown, spec: Row): Row {
@@ -52,7 +94,7 @@ function said(entry: unknown, depth = 0): string[] {
 }
 
 /**
- * A task's journal and thread, as the brain reads it: the whole thread (people, agents and the brain),
+ * A task's journal and thread, as the lead reads it: the whole thread (people, agents and the lead),
  * how many journal entries each kind, and the last of what its agents said and did.
  */
 export function summary(journal: unknown[], last = 30): Row {
@@ -61,7 +103,7 @@ export function summary(journal: unknown[], last = 30): Row {
     if (!isRow(e)) continue;
     if (e.type === 'room.message') {
       const from = isRow(e.from) ? e.from : {};
-      const who = from.kind === 'person' ? `@${from.login}` : from.kind === 'agent' ? `agent of @${from.login ?? '?'} (task ${from.task})` : `brain ${from.name ?? ''}`;
+      const who = from.kind === 'person' ? `@${from.login}` : from.kind === 'agent' ? `agent of @${from.login ?? '?'} (task ${from.task})` : isLead(from.kind) && from.name === 'hub' ? 'the hub' : `lead ${from.name ?? ''}`;
       const text = typeof e.text === 'string' ? e.text : '';
       thread.push(`#${e.seq} ${who} ${e.kind}${typeof e.reply_to === 'number' ? ` to #${e.reply_to}` : ''}${typeof e.decision === 'string' ? ` (${e.decision})` : ''}: ${text.length > 800 ? `${text.slice(0, 800)} [...]` : text}`);
       continue;
@@ -103,7 +145,7 @@ export function kinetic(o: KitOptions) {
       return isRow(found) ? found as unknown as TaskView : null;
     } catch { return null; }
   };
-  /** Comments the brain wrote on GitHub lately, so that they are not told back to it. */
+  /** Comments the lead wrote on GitHub lately, so that they are not told back to it. */
   const commented: { key: string; text: string; at: number }[] = [];
   const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
   const remember = (repo: unknown, number: unknown, text: unknown): void => {
@@ -127,9 +169,14 @@ export function kinetic(o: KitOptions) {
     run: async (args, _ctx, signal) => json((o2.shape ?? ((v) => v))(await hub.call(hubTool, picked(args, parameters), signal))),
   });
 
+  /** A tool of Kinetic 1.2: on an older hub, a plain word that it is missing and what serves instead. */
+  const newer = async (hubTool: string, args: Row, instead: string, signal?: AbortSignal): Promise<unknown> => {
+    try { return await hub.call(hubTool, args, signal); } catch (err) { throw older(err, hubTool, instead); }
+  };
+
   const tools: Tool[] = [
     {
-      spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which brain token, how far its event log was read, the board addresses events are told about, and the intention that watches the whole hub (`watch`).', parameters: obj({}) },
+      spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which lead token, how far its event log was read, the board addresses events are told about, and the intention that watches the whole hub (`watch`).', parameters: obj({}) },
       idempotent: true, scripted: true,
       run: async () => {
         const s = bus.status(), at = origin();
@@ -138,6 +185,16 @@ export function kinetic(o: KitOptions) {
           addresses: at === null ? null : { approvals: board(at).waiting, tasks: board(at).tasks, projects: board(at).projects, project: board(at).project('OWNER/REPO'), task: board(at).task('ID'), room: board(at).room('#ROOM') },
           ...(at === null ? {} : { watch: watching(at) }),
         });
+      },
+    },
+    {
+      spec: { name: 'kinetic_guide', description: 'The hub\'s playbook for its lead: the role catalog and when to use each role, roles versus instructions, drafts and the ready gate (triage first, one writer per item, one result per role per revision, rounds, evidence in reviews, overlaps), why for every task, filling free agents only from the real backlog, asking people. Read it when unsure.', parameters: obj({}) },
+      idempotent: true, scripted: true,
+      run: async (_args, _ctx, signal) => {
+        const g = await newer('guide', {}, 'kinetic_roles lists its roles; the kit\'s prompt says how to lead.', signal);
+        if (!isRow(g) || typeof g.guide !== 'string') return json(g);
+        const roles = Array.isArray(g.roles) ? g.roles.filter(isRow).map((r) => `- ${str(r.name)}${r.kind === undefined ? '' : ` (${str(r.kind)})`}: ${typeof r.use === 'string' ? r.use : ''}`) : [];
+        return clip(`${g.guide}${roles.length ? `\n\nThe catalog:\n${roles.join('\n')}` : ''}`);
       },
     },
     passing('kinetic_tasks', 'tasks_list', 'List the hub\'s tasks, newest first, with role, state, priority, attempts, failures, tokens and cost. Filter by state (open, assigned, waiting, done, superseded, abandoned, cancelled) and repository (OWNER/REPO); `before` pages back by id.',
@@ -161,7 +218,7 @@ export function kinetic(o: KitOptions) {
     passing('kinetic_events', 'events_since', 'The hub\'s event log after a sequence number, oldest first (at most 1000). Name `types` (task.opened, task.released, room.message, role.defined, ...) to read only those; the journal entries of agents are left out of what is shown unless asked for by type.',
       obj({ since: { ...I, minimum: 0 }, limit: { ...I, minimum: 1, maximum: 1000 }, types: { type: 'array', items: S } }),
       { reads: true, shape: (v) => (Array.isArray(v) ? v.map((e) => (isRow(e) && e.type === 'task.journal' && isRow(e.data) ? { ...e, data: { attempt: e.data.attempt, n: e.data.n, entries: Array.isArray(e.data.entries) ? e.data.entries.length : 0 } } : e)) : v) }),
-    passing('kinetic_capacity', 'capacity', 'What the agents online can take now: `free` and `running` agents, nodes online and held, tasks waiting on a person, the queue (`open`, `takeable` by a free agent now, by project and role, `requirements` open tasks have with the nodes and free nodes that meet each, and `notes` such as "2 open tasks need python; no free node has it"), each coding-agent CLI (`by_agent`: nodes it is ready on, free agents there, the earliest end of a quota, `models` chosen for it and actually run), each project (nodes choosing it, their `free` agents, its open and takeable tasks), each node, each node with its `tools` (toolchains and versions; null: too old to say, takes no task that requires any) and what they `provide`, and `idle`: agents free with nothing theirs to take. Look before giving work.',
+    passing('kinetic_capacity', 'capacity', 'What the agents online can take now: `free` and `running` agents, nodes online and held, tasks waiting on a person, the queue (`open`, `takeable` by a free agent now, by project and role, `requirements` open tasks have with the nodes and free nodes that meet each, and `notes` such as "2 open tasks need python; no free node has it"), each coding-agent CLI (`by_agent`: nodes it is ready on, free agents there, the earliest end of a quota, `models` chosen for it and actually run), each project (nodes choosing it, their `free` agents, its open and takeable tasks), each node, each node with its `tools` (toolchains and versions; null: too old to say, takes no task that requires any) and what they `provide`, and `idle`: agents free with nothing theirs to take. Look before giving work. Also `overlaps`: live drafts or writers in one project whose paths touch, to merge or order. Free agents with nothing open are not a reason to give work: work answers a person or a change in a project.',
       obj({}), { reads: true }),
     {
       spec: { name: 'kinetic_nodes', description: 'The hub\'s nodes, as the board\'s Nodes view shows them: owner, name, online, held, agents offered and the limit, paused and why, chosen projects, each coding-agent CLI with its state and model (chosen, and `last_model` actually run), running tasks with their models, its `tools` and what they `provide`, and usage. With `pin`, one node with its last attempts and its history.', parameters: obj({ pin: { type: 'string', description: 'One node\'s pin, as kinetic_nodes or kinetic_capacity gives it' } }) },
@@ -179,15 +236,28 @@ export function kinetic(o: KitOptions) {
       idempotent: true, scripted: true,
       run: async (_args, _ctx, signal) => json(await hub.read('kinetic://roles', signal)),
     },
-    passing('kinetic_role_define', 'role_define', 'Create a role or replace its prompt: a name (small letters, digits, hyphens) and the prompt agents get for tasks with it. With `project` the role is that project\'s alone, and may hold what is known of its codebase. A label kinetic:NAME then opens tasks with it; a changed prompt reaches the next assignment.',
-      obj({ name: { type: 'string', description: 'The role, such as triage' }, prompt: { type: 'string', description: 'What an agent working a task of this role is told' }, project: { type: 'string', description: 'OWNER/REPO, for a role of that project only; left out for the whole hub' },
-        requires: { ...REQUIRES, description: 'What its tasks need on a node by default, from the project\'s language and build (a task\'s own `requires` wins); left out keeps it, [] clears it. ' + REQUIRES.description } }, ['name', 'prompt'])),
+    {
+      spec: {
+        name: 'kinetic_role_define',
+        description: 'Create a role or replace its prompt: a name (small letters, digits, hyphens) and the prompt agents get for tasks with it. A role is a lasting way of working, never one task: the catalog (triage, design, fix, docs, review, verify, benchmark; kinetic_guide) covers most work, and what one task needs goes in its `instructions`. With `project` the role is that project\'s alone, and may hold what is known of its codebase. From the lead on a hub of Kinetic 1.2 it is a proposal: the operators decide it (their Needs you), and `why` says what lasting need it serves.',
+        parameters: ROLE_DEFINE,
+      },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, ROLE_DEFINE);
+        // A hub before 1.2 ignores why and defines the role at once.
+        const r = await hub.call('role_define', a, signal);
+        if (isRow(r) && r.proposed === true) {
+          return `Proposed, not defined: the operators decide it${r.request === undefined ? '' : ` (request ${str(r.request)}${r.room === undefined ? '' : ` in ${str(r.room)}`})`}${r.already === true ? '; the same proposal was already open' : ''}. The role exists once one approves; until then give work with a catalog role and \`instructions\`.\n${json(r)}`;
+        }
+        return json(r);
+      },
+    },
     passing('kinetic_role_remove', 'role_remove', 'Remove a role (with `project`, that project\'s own): to fold a one-off role into a general one, or drop one no longer used. The hub refuses while it has live tasks. It cannot be taken back except by defining it again.', obj({ name: S, project: { type: 'string', description: 'OWNER/REPO, for that project\'s role' } }, ['name'])),
     // Pipeline rules: routine follow-ups the hub opens itself, deterministically, instead of assignments by hand.
     passing('kinetic_rules', 'rule_list', 'The hub\'s pipeline rules (with `project`, those that apply there): each with what it fires `on`, the roles it opens with their requires, instructions and priority, its `when` filters, its version, how many tasks it opened (`fired`) and when last.',
       obj({ project: { type: 'string', description: 'OWNER/REPO: only the rules that apply there' } }), { reads: true }),
     passing('kinetic_rule_define', 'rule_define', 'Create or replace a pipeline rule: when something happens to an item, the hub opens one task per listed role on it at its current head, at once, with no label and no turn of yours. Use it for routine follow-ups instead of assigning them by hand each time (say a review and audits on every head of a pull request Kinetic opened); keep exceptions, choosing work and merges as your own decisions. '
-      + '`on`: pull_request.opened (opened, reopened or marked ready), pull_request.kinetic (a pull request Kinetic opened: on opening and every new head), pull_request.synchronize (any new head), pull_request.labeled:LABEL, issue.labeled:LABEL, task.done:ROLE (chain: when a task of ROLE finishes, on the same item and head). '
+      + '`on`: draft.revised (an issue\'s draft got a revision, Kinetic 1.2: its reviews run there, and the roles of these rules are what kinetic_draft_publish waits for), pull_request.opened (opened, reopened or marked ready), pull_request.kinetic (a pull request Kinetic opened: on opening and every new head), pull_request.synchronize (any new head), pull_request.labeled:LABEL, issue.labeled:LABEL, task.done:ROLE (chain: when a task of ROLE finishes, on the same item and head). '
       + 'The same item, role and head is never opened twice; on a new head, results for older heads are marked stale. With `project` the rule is that project\'s, and wins over a hub-wide one of the same name there.',
       obj({
         name: { type: 'string', description: 'Small letters, digits and hyphens, such as pr-audits' },
@@ -215,9 +285,19 @@ export function kinetic(o: KitOptions) {
     passing('kinetic_items', 'project_items', 'A project\'s issues and pull requests as GitHub has them, with their labels and Kinetic tasks: `state` (open, closed, all), `kind` (issue, pr), `labelled` true for only those given to agents, false for only those not.',
       obj({ repo, state: { type: 'string', enum: ['open', 'closed', 'all'] }, kind: { type: 'string', enum: ['issue', 'pr'] }, labelled: B }, ['repo']), { reads: true }),
     passing('kinetic_item', 'item_get', 'One issue or pull request: its text, labels, comments, reviews and checks, and its Kinetic tasks.', obj({ repo, number }, ['repo', 'number']), { reads: true }),
-    passing('kinetic_give', 'item_give', 'Give an issue or pull request to agents: the hub labels it kinetic:ROLE and a task opens for it, at `priority`, only on a node with what `requires` names (else the role\'s). The role is a reusable kind of work; `instructions` are what this one task needs past it (scope, branch or base, head sha, what to avoid, when it is done): private, the agent reads them right after the role\'s prompt, and a live task of that role gets them at once. `note` is public: a short comment on the item on GitHub saying why.',
-      obj({ repo, number, role: { type: 'string', description: 'A role of the hub\'s or of this project\'s (kinetic_roles): a kind of work, never one made for this item' }, priority: I, requires: REQUIRES,
-        instructions: { type: 'string', description: 'Private, for the agent: this task\'s scope, base, head, limits and acceptance (up to 16 KiB)' }, note: { type: 'string', description: 'Public: posted on the item on GitHub' } }, ['repo', 'number', 'role'])),
+    {
+      spec: {
+        name: 'kinetic_give',
+        description: 'Give an issue or pull request to agents: the hub labels it kinetic:ROLE and a task opens for it, at `priority`, only on a node with what `requires` names (else the role\'s). `why` (required from the lead) is what the work answers: a person\'s request, an event, a draft revision; free agents are not a reason. Triage first: the first writer (fix) on an issue needs a finished triage, unless `trivial` (a typo, a one-line change all agree on) with why saying so. On an issue a writer continues its draft, published later with kinetic_draft_publish; one writer per item. A role given again where its result stands for the current revision opens nothing: the answer is `already` {task, verdict}. When the writer\'s paths touch other live work the answer lists them in `overlaps`: merge or order the items. `instructions` are what this one task needs past the role (scope, findings to address, what to avoid, acceptance): private, the agent reads them right after the role\'s prompt. `note` is public: a short comment on the item on GitHub.',
+        parameters: GIVE,
+      },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, GIVE);
+        if (a.trivial === true && a.why === undefined) throw new Error('trivial needs why: say why the issue needs no triage');
+        // A hub before 1.2 ignores why and trivial: it keeps no reason and has no triage gate.
+        return given(await hub.call('item_give', a, signal));
+      },
+    },
     passing('kinetic_instruct', 'task_instruct', 'Set what one live task (open, assigned or waiting) needs past its role: scope, branch or base, head sha, what to avoid, when it is done. Private, never on GitHub. Replaces its instructions (empty clears them), or with `append` adds to them; an agent working on it gets the change at once, and every later attempt gets them after the role\'s prompt. `requires` replaces what it needs on a node ([] clears it: the role\'s apply); give instructions, requires or both.',
       obj({ task: taskId, instructions: S, append: { type: 'boolean', description: 'Add to the instructions instead of replacing them' }, requires: REQUIRES }, ['task'])),
     passing('kinetic_withdraw', 'item_withdraw', 'Take an issue or pull request back from agents: its kinetic labels go (only kinetic:ROLE with `role`) and its live tasks are cancelled.', obj({ repo, number, role: S }, ['repo', 'number'])),
@@ -254,18 +334,47 @@ export function kinetic(o: KitOptions) {
       obj({ repo: { type: 'string', description: 'OWNER/REPO: only that project\'s' }, state: { type: 'string', enum: ['open', 'all'] } }), { reads: true }),
     passing('kinetic_republish', 'task_republish', 'Publish a done task\'s result again (its pull request, or its comment) when publishing it failed, from the patch the hub keeps: instead of rebuilding the patch by hand. Answers `pull_url`, `comment_url` and `published`, with `error` when GitHub refused again. The hub refuses a task that is stale, superseded, not done, or a subtask.',
       obj({ task: taskId }, ['task'])),
-    passing('kinetic_metrics', 'metrics', 'What the work came to since `since` (ms since the epoch; a week back by default), for one project (`repo`) or all with each project apart: merges into the default branch (merged_to_default, the fixes that count), merges into feature branches (merged_intermediate), issues closed by a merge, lead times between stages (issue to assigned, assigned to PR, PR to reviewed, reviewed to merged, issue to merged: count, median and p90 in ms), how long tasks waited in the queue, rework (revise tasks, per merge), wasted work (stale, superseded, cancelled, abandoned), tokens and cost, each per merge. Judge the hub\'s work by fixes merged and how long they waited, not by how many reviews ran.',
-      obj({ repo: { type: 'string', description: 'OWNER/REPO: only that project' }, since: { ...I, minimum: 0, description: 'From when, in ms since the epoch' } }), { reads: true }),
+    // Drafts (Kinetic 1.2): an issue's work stays inside Kinetic as revisions until it is ready, then goes out as one pull request.
+    {
+      spec: { name: 'kinetic_draft_status', description: 'An issue\'s draft: its revisions (who wrote each and the files it changes), the current one, the roles the project\'s rules require on it with their verdicts there, what runs, the blockers to publishing it, `ready`, whether and where it is published, its writer rounds (budget, granted, used, left; past them a person decides), and `overlaps` with other live drafts or writers in the project. Read it before kinetic_draft_publish and before giving another writer.', parameters: obj({ repo, number }, ['repo', 'number']) },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => json(await newer('draft_status', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'There work goes out as pull requests directly: kinetic_pr_status shows them.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_draft_publish', description: 'Publish an issue\'s draft to GitHub once kinetic_draft_status says it is ready (every role the rules require approved its current revision, nothing writing or reviewing it). The first time it opens one pull request; later revisions go to that pull request as one commit each. Refused with the blockers when not ready. `why` says why it is ready to go out now; it is kept with the publication and said in the draft\'s room.', parameters: obj({ repo, number, why: { type: 'string', description: 'Why it is ready to go out now (up to 500 characters)' } }, ['repo', 'number', 'why']) },
+      run: async (args, _ctx, signal) => json(await newer('draft_publish', picked(args, obj({ repo: S, number: I, why: S }, ['repo', 'number', 'why'])), 'There a task publishes its own pull request; kinetic_republish publishes a failed one again.', signal)),
+    },
+    {
+      spec: {
+        name: 'kinetic_ask',
+        description: 'Ask a person a question: the way to escalate (scope, behaviour, compatibility, a stuck draft). It goes to their "Needs you" on the board; a plain message is never a question. `who`: a GitHub login, operators or maintainers (of the room\'s project). `options`: what to pick from, when the answer is a choice. Where: `room`, or the item\'s room from `repo` and `number`, or with `task` its room (and the task waits on the answer). The answer wakes you when it comes; `wait_seconds` waits for it here. `question` (its number) waits again on one asked before.',
+        parameters: obj({ who: S, text: S, options: { type: 'array', items: S, description: '1 to 8 choices' }, room, repo, number, task: taskId, question: { ...I, description: 'A question asked before, to wait on again' }, wait_seconds: { ...I, minimum: 0, maximum: 600 } }),
+      },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, obj({ who: S, text: S, options: { type: 'array' }, room: S, repo: S, number: I, task: S, question: I, wait_seconds: I }));
+        if (a.question === undefined && (typeof a.who !== 'string' || typeof a.text !== 'string')) throw new Error('give who and text, or question');
+        if (a.room === undefined && typeof a.repo === 'string' && typeof a.number === 'number') a.room = roomOfItem(a.repo, a.number);
+        if (a.question === undefined && a.room === undefined && a.task === undefined) throw new Error('give room, repo and number, or task: where to ask');
+        if (Array.isArray(a.options)) a.options = a.options.map(String);
+        delete a.repo; delete a.number;
+        if (typeof a.who === 'string') a.who = a.who.replace(/^@/, '');
+        const r = await newer('ask', a, 'Ask in a room with kinetic_post {kind: "question"}, mentioning the person; their answer to it wakes you.', signal);
+        if (isRow(r) && r.answer === null) return `Asked, not answered yet: question ${str(r.question)} in ${str(r.room)} waits on their Needs you. Its answer wakes you when it comes.\n${json(r)}`;
+        return json(r);
+      },
+    },
+    passing('kinetic_metrics', 'metrics', 'How well the work went since `since` (ms since the epoch; a week back by default), for one project (`repo`) or all with each apart. `outcomes` first, what to judge yourself by: drafts merged and merged as published, drafts closed unmerged, per merged fix its tasks, tokens and writer rounds, discarded work (superseded, stale, kept off a draft, duplicates refused) and its share. Then merges into the default branch (merged_to_default), issues closed by them, lead times between stages (median, p90), tokens and cost per merge. `activity` last: counters of what ran, not a measure of the work.',
+      obj({ repo: { type: 'string', description: 'OWNER/REPO: only that project' }, since: { ...I, minimum: 0, description: 'From when, in ms since the epoch' } }), { reads: true, shape: outcomesFirst }),
     passing('kinetic_prioritize', 'task_prioritize', 'Set a task\'s priority: higher goes to a free agent first; 0 is the default, and a negative one waits behind the rest.', obj({ id: taskId, priority: I }, ['id', 'priority'])),
     passing('kinetic_cancel', 'task_cancel', 'Cancel a live task: its agent is told to stop and its subtasks are cancelled. kinetic_reopen brings it back, with its journal and patch.', obj({ id: taskId, reason: S }, ['id'])),
     passing('kinetic_reopen', 'task_reopen', 'Reopen an ended task (done, abandoned, cancelled), keeping its journal and patch: it goes back to the queue.', obj({ id: taskId }, ['id'])),
-    passing('kinetic_rooms', 'rooms_list', 'The hub\'s rooms, with how many messages each holds and the last one\'s number.', obj({}), { reads: true }),
+    passing('kinetic_rooms', 'rooms_list', 'The hub\'s rooms, with how many messages each holds and the last one\'s number. An item\'s or a task\'s room settles when its work is over; settled ones are left out unless `settled` is true.', obj({ settled: B }), { reads: true }),
     passing('kinetic_room_read', 'room_read', 'Messages in a room after a message number, oldest first: who said what, its kind, mentions, what it answers and, for approvals, the decision.',
       obj({ room, since: { ...I, minimum: 0 }, limit: { ...I, minimum: 1, maximum: 1000 } }, ['room']), { reads: true }),
     {
       spec: {
         name: 'kinetic_post',
-        description: 'Say something in a room of the hub, as the brain. Mention @brain, @LOGIN (a person) or @agent:TASK (the agent working on TASK) in the text or in `mentions` to reach them: an agent outside its own thread hears only what mentions it. `reply_to` is the message answered; an `answer` needs one.',
+        description: 'Say something in a room of the hub, as the lead. Mention @LOGIN (a person), @operators, @maintainers or @agent:TASK (the agent working on TASK) in the text or in `mentions` to reach them: an agent outside its own thread hears only what mentions it. `reply_to` is the message answered; an `answer` needs one. To ask a person for a decision, kinetic_ask, not a message.',
         parameters: obj({ room, text: S, kind: { type: 'string', enum: ['message', 'question', 'answer', 'note'] }, mentions: { type: 'array', items: S }, reply_to: I }, ['room', 'text']),
       },
       run: async (args, _ctx, signal) => {
@@ -293,19 +402,27 @@ export function kinetic(o: KitOptions) {
         return json(await hub.call('room_post', { room: where, text: a.text, kind: 'approval.reply', reply_to: a.request, decision: a.decision }, signal));
       },
     },
-    passing('kinetic_room_create', 'room_create', 'Make a room, #name. A public one is readable by anyone, on the board and the site; a private one by operators and the brain.', obj({ room: S, public: B }, ['room'])),
+    passing('kinetic_room_create', 'room_create', 'Make a room, #name. A public one is readable by anyone, on the board and the site; a private one by operators and the lead.', obj({ room: S, public: B }, ['room'])),
     passing('kinetic_mute', 'mute', 'Refuse room messages from a login (and its agents) or a token: for spam or abuse.', obj({ who: S }, ['who'])),
     passing('kinetic_unmute', 'unmute', 'Lift a mute.', obj({ who: S }, ['who'])),
-    passing('kinetic_token_create', 'token_create', 'Make an operator token, or a brain token (`scope` "brain"), by name. The token is in the answer, once: give it only to whom it is for, and never in a room.',
-      obj({ name: S, scope: { type: 'string', enum: ['operator', 'brain'] } }, ['name'])),
-    passing('kinetic_token_revoke', 'token_revoke', 'Revoke a token by name: whoever holds it is shut out at once. Not to be taken back; the brain\'s own token is not to be revoked.', obj({ name: S }, ['name'])),
+    {
+      spec: { name: 'kinetic_token_create', description: 'Make an operator token, or a lead token (`scope` "lead": it fills the lead role, @lead), by name. The token is in the answer, once: give it only to whom it is for, and never in a room.', parameters: obj({ name: S, scope: { type: 'string', enum: ['operator', 'lead'] } }, ['name']) },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, obj({ name: S, scope: S }, ['name']));
+        if (a.scope !== undefined && a.scope !== 'operator' && a.scope !== 'lead') throw new Error('scope is operator or lead');
+        // On the wire the lead's scope is "brain": Kinetic 1.2 reads it as lead, and a hub before 1.2 would make an
+        // operator's token of a scope it does not know.
+        return json(await hub.call('token_create', a.scope === 'lead' ? { ...a, scope: 'brain' } : a, signal));
+      },
+    },
+    passing('kinetic_token_revoke', 'token_revoke', 'Revoke a token by name: whoever holds it is shut out at once. Not to be taken back; the lead\'s own token is not to be revoked.', obj({ name: S }, ['name'])),
   ];
 
   const at = origin();
-  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses for a hub of a name up to 26 characters; past
-  // that the name once (up to 96; kinetic_status gives a longer one) and the paths.
-  const full = at !== null && at.length <= 26, h = full ? at : '';
-  const prompt = at === null ? '' : `${full ? '' : `The hub is ${at.length <= 96 ? at : 'the one kinetic_status names'}. `}Its events wake you only for addresses an open intention names: ${h}/tasks (new and stumbling tasks, idle agents), ${h}/waiting (approvals), ${h}/projects (every project's items and talk), ${h}/t/ID (one task); @brain and merged or closed results always.`;
+  // Said in every request, with prompt.md, within the body's 2000 characters: whole addresses for a hub of a name up to 19 characters; past
+  // that the name once (up to 64; kinetic_status gives a longer one) and the paths.
+  const full = at !== null && at.length <= 19, h = full ? at : '';
+  const prompt = at === null ? '' : `${full ? '' : `The hub is ${at.length <= 64 ? at : 'the one kinetic_status names'}. `}Its events wake you only for addresses an open intention names: ${h}/tasks (tasks, idle agents), ${h}/waiting (approvals), ${h}/projects (every project's items), ${h}/t/ID (one task); @lead, answers and merged or closed results always.`;
   return { tools, sensors: [() => bus.start()], prompt, bus, hub };
 }
 

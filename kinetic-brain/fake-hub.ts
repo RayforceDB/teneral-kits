@@ -6,7 +6,8 @@ import type { Server, ServerWebSocket } from 'bun';
 // event log the test writes to and the projects' issues and pull requests it sets. Tasks keep their
 // private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does, and
 // what a task requires on a node (item_give's, task_instruct's, a role's default). Pull requests' merge pictures
-// (pr_status, prs_status) are canned, or the test's own in `prs`; task_republish and metrics answer as the hub would.
+// (pr_status, prs_status) are canned, or the test's own in `prs`; task_republish and metrics answer as the hub would, and so do
+// Kinetic 1.2's guide, draft_status, draft_publish and ask (an older hub answers Unknown tool).
 
 type Row = Record<string, unknown>;
 export interface Ev { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -29,7 +30,10 @@ const family = (type: string): string => {
   return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f === 'pr' ? 'items' : f;
 };
 
-/** older: a hub from before the topic capacity (and rules), which refuses both; 'rules': one from before pipeline rules only. */
+/** The tools Kinetic 1.2 brought for its lead: a hub before it answers Unknown tool. */
+const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask']);
+
+/** older: a hub from before the topic capacity (and rules), which refuses both and has none of 1.2's tools; 'rules': one from before pipeline rules only. */
 export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | 'rules' }) {
   const events: Ev[] = [];
   const sockets = new Set<ServerWebSocket<Peer>>();
@@ -188,9 +192,28 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const lead = (median: number) => ({ count: 3, median_ms: median, p90_ms: median * 3 });
         const per = { merged_to_default: { count: 3, prs: [{ repo: 'octo/proj', number: 12 }] }, merged_intermediate: { count: 1, prs: [] }, issues_closed_by_merge: 2, lead_times: { issue_to_assigned: lead(60_000), assigned_to_pr: lead(1_800_000), pr_to_reviewed: lead(900_000), reviewed_to_merged: lead(7_200_000), issue_to_merged: lead(10_000_000) },
           queue_wait: lead(120_000), rework: { revise_tasks: 2, per_merged: 0.67 }, wasted: { stale: 1, superseded: 0, cancelled: 1, abandoned: 0 }, tokens: { total: 900_000, per_merged: 300_000 }, cost_usd: { total: 9, per_merged: 3 } };
-        return { since, until: Date.now(), repo: a.repo ?? null, ...per, projects: a.repo === undefined ? [{ repo: 'octo/proj', ...per }] : [] };
+        // As 1.2 gives them: activity before outcomes in the hub's own order.
+        const activity = { queue_wait: lead(120_000), tasks: { opened: 12, done: 9 } };
+        const outcomes = { drafts: { merged: 2, merged_as_published: 1, closed_unmerged: 0 }, per_merged_fix: { tasks: 4, tokens: 300_000, writer_rounds: 1.5 }, discarded: { tasks: 2, share: 0.17, duplicates_refused: 1 } };
+        return { since, until: Date.now(), repo: a.repo ?? null, activity, ...per, outcomes, projects: a.repo === undefined ? [{ repo: 'octo/proj', activity, ...per, outcomes }] : [] };
       }
-      case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
+      case 'token_create': return { name: a.name, scope: a.scope === 'brain' ? 'lead' : a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
+      // Kinetic 1.2: the lead's playbook, drafts, and asking a person.
+      case 'guide': return { guide: 'You are the lead of this Kinetic hub.', roles: [{ name: 'triage', kind: 'read', use: 'first, for any issue that is not trivial' }, { name: 'fix', kind: 'write', use: 'the one writer of an item' }] };
+      case 'draft_status': {
+        if (a.number !== 3) throw new Refusal(`${a.repo}#${a.number} has no draft`);
+        return { repo: a.repo, number: 3, current: 2, revisions: [{ n: 1, task: '7' }, { n: 2, task: '9' }], required: ['review'], verdicts: [{ role: 'review', verdict: 'approve', revision: 2 }], blockers: [], ready: true, rounds: { budget: 3, granted: 0, used: 2, left: 1 }, overlaps: [] };
+      }
+      case 'draft_publish': {
+        if (typeof a.why !== 'string' || a.why.trim() === '') throw new Refusal('why is 1 to 500 characters: why the draft is ready to go out');
+        return { repo: a.repo, number: a.number, revision: 2, published: true, pull_url: `https://github.com/${a.repo}/pull/40` };
+      }
+      case 'ask': {
+        if (typeof a.who !== 'string' || typeof a.text !== 'string') throw new Refusal('Give who and text, or question');
+        if (typeof a.room !== 'string') throw new Refusal('Give room, or task');
+        const e = push('room.message', a.room, { from: { kind: 'brain', name: brain }, kind: 'question', text: a.text, mentions: [a.who], ...(Array.isArray(a.options) ? { options: a.options } : {}) });
+        return { question: e.seq, room: a.room, answer: null };
+      }
       case 'waiting_list': return waiting;
       case 'capacity': return capacity;
       case 'nodes_list': return { nodes };
@@ -249,6 +272,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       if (m.method !== 'tools/call') return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       const name = String(params.name), args = (params.arguments ?? {}) as Row;
       calls.push({ tool: name, args, auth: brain });
+      if (o.older === true && V12.has(name)) return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `Unknown tool ${name}` } });
       try {
         const value = tool(name, args, brain);
         return ok({ content: [{ type: 'text', text: JSON.stringify(value) }] });

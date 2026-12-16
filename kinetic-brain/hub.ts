@@ -1,12 +1,15 @@
-// A Kinetic hub, as its brain reaches it: the bus (wss://HUB/bus/v1, JSON-RPC over one WebSocket) for
-// what happens, and MCP (https://HUB/mcp, JSON-RPC over HTTP) for what the brain asks and does. Both
-// with the brain's token, which goes to the hub and nowhere else and is never told to the agent.
+// A Kinetic hub, as its lead reaches it: the bus (wss://HUB/bus/v1, JSON-RPC over one WebSocket) for
+// what happens, and MCP (https://HUB/mcp, JSON-RPC over HTTP) for what the lead asks and does. Both
+// with the lead's token, which goes to the hub and nowhere else and is never told to the agent. The lead
+// was called the brain before Kinetic 1.2: on the wire its messages still carry from.kind "brain" and
+// messages for it for: "brain" in 1.2, so both "brain" and "lead" are read everywhere.
 //
 // What happens is told on the kit's plain line (teneral's body/kit-core.ts), each event with the board
 // address of the one thing it concerns, so that the body's gate decides whether it starts a turn:
 //
-//   - said to the brain (a message that mentions @brain, or answers one of the brain's), and a task's
-//     pull request merged or closed (what the brain learns from): no address, so it is always told;
+//   - said to the lead (a message for it, that mentions @lead or @brain, or answers one of the lead's, its
+//     questions asked with kinetic_ask among them), and a task's pull request merged or closed (what the
+//     lead learns from): no address, so it is always told;
 //   - an approval request waiting for a person: https://HUB/waiting;
 //   - a new task, a task that failed or was released again and again, a task abandoned: https://HUB/tasks;
 //   - a project that joined or left, a new issue or pull request of any project, a digest of a project's
@@ -14,16 +17,18 @@
 //     watches every project, those that join later too;
 //   - anything else of one task (done, released once, handed on, its thread, comments, reviews and
 //     checks on its item or its pull request): https://HUB/t/ID;
-//   - talk in another room that is not for the brain: https://HUB/r/ROOM;
+//   - talk in an item's room (#OWNER/REPO/N) not for the lead: https://HUB/t/ID of its task, else the room;
+//   - talk in another room that is not for the lead: https://HUB/r/ROOM;
 //   - agents free with nothing in the queue they may take (hub.idle): https://HUB/tasks, at most once
 //     until the hub says they are busy again (hub.busy, not told) and no sooner than a while after the last;
-//   - free agents short of work they can take (hub.low: the deficit and what would fill it): https://HUB/tasks,
+//     idle agents are fine, so it says only what they could take, never to make work for them;
+//   - open work that waits on what free agents lack (hub.low: a toolchain, a project not chosen): https://HUB/tasks,
 //     as often as the hub says (it spaces them);
 //   - a pipeline rule that opened tasks or found a role missing (rule.fired): https://HUB/tasks;
 //   - a pull request Kinetic opened that turned ready to merge or gained a blocker (pr.status): https://HUB/projects.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
-// set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the brain's own
+// set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the lead's own
 // messages and comments are not told at all. Updates of items, closings and checks no task waits on
 // are many: they are gathered for a while and told as one digest a project.
 
@@ -37,11 +42,11 @@ export interface Core {
 
 /** How far the bus was read, for the hub it was read from: `{ hub, seq }`. */
 export const CURSOR_KIND = 'kinetic-brain.cursor.v1';
-/** A message the brain posted: `{ hub, seq }`, so that an answer to it is told as said to the brain. */
+/** A message the lead posted: `{ hub, seq }`, so that an answer to it is told as said to the lead. */
 export const POSTED_KIND = 'kinetic-brain.posted.v1';
 /** The beginning of every line the kit tells: the event's place in the hub's log, or the stretch a digest covers. */
 export const MARK = /^Kinetic #(\d+)(?:-(\d+))? /;
-/** The bus topics the brain follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, what agents are free for, and what its pipeline rules opened. Not nodes, roles or the rest. */
+/** The bus topics the lead follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, what agents are free for, and what its pipeline rules opened. Not nodes, roles or the rest. */
 export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity', 'rules'];
 /** Topics an older hub refuses (capacity before hub.idle, rules before pipeline rules): the rest is followed without them. */
 const OPTIONAL_TOPICS = ['capacity', 'rules'];
@@ -91,11 +96,22 @@ function speaker(from: unknown): string {
   if (!isRow(from)) return 'someone';
   if (from.kind === 'person') return `@${str(from.login, 39)}`;
   if (from.kind === 'agent') return `${from.login ? `@${str(from.login, 39)}'s agent` : 'an agent'} on task ${str(from.task, 20)} (@agent:${str(from.task, 20)})`;
-  if (from.kind === 'brain') return `the hub's ${str(from.name, 64) || 'brain'} token`;
+  if (isLead(from.kind)) return from.name === 'hub' ? 'the hub' : `the lead (token ${str(from.name, 64) || '?'})`;
   return 'someone';
 }
+/** The lead, as the wire names it: "brain" before and in Kinetic 1.2, "lead" after. */
+export const isLead = (v: unknown): boolean => v === 'brain' || v === 'lead';
+/** Whether mentions name the lead: @lead, or @brain as before 1.2. */
+const mentionsLead = (mentions: unknown[]): boolean => mentions.some((m) => typeof m === 'string' && isLead(m.replace(/^@/, '').toLowerCase()));
 /** The task a room is the thread of, or null. */
 export const taskOfRoom = (room: string): string | null => /^#task\/(\d{1,15})$/.exec(room)?.[1] ?? null;
+/** The item a room is the room of (#OWNER/REPO/N, Kinetic 1.2), or null. */
+export const itemOfRoom = (room: string): { repo: string; number: number } | null => {
+  const m = /^#([A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100})\/(\d{1,15})$/.exec(room);
+  return m === null ? null : { repo: m[1]!, number: Number(m[2]) };
+};
+/** An item's room, as the hub names it. */
+export const roomOfItem = (repo: string, number: number): string => `#${repo.toLowerCase()}/${number}`;
 const itemUrl = (repo: unknown, kind: unknown, number: unknown): string =>
   typeof repo === 'string' && typeof number === 'number' ? `https://github.com/${repo}/${kind === 'pr' ? 'pull' : 'issues'}/${number}` : '';
 
@@ -104,9 +120,9 @@ export interface TaskView { id: number; repo?: string; kind?: string; number?: n
 
 export interface ReaderOptions {
   origin: string;
-  /** The name of the brain's own token on the hub: its own messages are not told back to it. */
+  /** The name of the lead's own token on the hub: its own messages are not told back to it. */
   self: () => string | null;
-  /** Messages the brain posted, by seq: an answer to one is said to the brain. */
+  /** Messages the lead posted, by seq: an answer to one is said to the lead. */
   posted: Set<number>;
   /** Approval requests already told, by the seq of their message. */
   requests: Set<number>;
@@ -114,7 +130,7 @@ export interface ReaderOptions {
   task: (id: string) => Promise<TaskView | null>;
   /** The live task working on an issue or pull request, if any; null when there is none or it cannot be read now. */
   live?: (repo: string, number: number) => Promise<TaskView | null>;
-  /** Whether a comment on an item is one the brain wrote itself (kinetic_comment). */
+  /** Whether a comment on an item is one the lead wrote itself (kinetic_comment). */
   mine?: (repo: string, number: number, text: string) => boolean;
   /** How long after an idle line the next is held back (IDLE_QUIET_MS). */
   idleQuietMs?: number;
@@ -124,7 +140,7 @@ const LIVE = new Set(['open', 'assigned', 'waiting']);
 const labelsOf = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((l) => (typeof l === 'string' ? [l.slice(0, 64)] : isRow(l) && typeof l.name === 'string' ? [l.name.slice(0, 64)] : [])) : []);
 
 /**
- * What one hub event is to the brain: a line and the address it concerns, or null for what is not
+ * What one hub event is to the lead: a line and the address it concerns, or null for what is not
  * told at all. A pure reading of the event, but for the task it looks up when a task stumbles.
  */
 export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> {
@@ -149,25 +165,27 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const room = e.subject;
         const from = isRow(d.from) ? d.from : {};
         const seqReplied = typeof d.reply_to === 'number' ? d.reply_to : null;
-        // What the brain said itself is not told back; it is remembered so that an answer to it is.
-        if (from.kind === 'brain' && o.self() !== null && from.name === o.self()) { o.posted.add(e.seq); return null; }
+        // What the lead said itself is not told back; it is remembered so that an answer to it is.
+        if (isLead(from.kind) && o.self() !== null && from.name === o.self()) { o.posted.add(e.seq); return null; }
         const kind = str(d.kind, 32) || 'message';
         const mentions = Array.isArray(d.mentions) ? d.mentions : [];
-        const task = taskOfRoom(room);
+        // A task's thread (#task/ID), or an item's room (#OWNER/REPO/N) with the task it speaks of.
+        const task = taskOfRoom(room) ?? (itemOfRoom(room) !== null && (typeof d.task === 'number' || typeof d.task === 'string') ? str(d.task, 20) : null);
         if (kind === 'approval.request') {
           o.requests.add(e.seq);
           const t = task === null ? null : await o.task(task);
           return {
             text: `${head(e, 'approval.request')}: ${speaker(from)} asks a person to approve before it goes on, request ${e.seq} in ${room}; ${task === null ? '' : taskLine(t, task)}.\n${quoted(d.text)}\n`
-              + `It waits at ${at.waiting}. A maintainer of the project or an operator may decide it on the board; the brain decides with kinetic_decide {request: ${e.seq}, decision: "approve" | "deny", text}.`,
+              + `It waits at ${at.waiting}. A maintainer of the project or an operator may decide it on the board; the lead decides with kinetic_decide {request: ${e.seq}, decision: "approve" | "deny", text}.`,
             about: at.waiting,
           };
         }
         const replied = seqReplied !== null && o.posted.has(seqReplied);
         const where = `${room} (${at.room(room)})`;
         // The hub says whom a message is for (data.for, src/hub/rooms.ts); a hub without it, by the mentions.
-        if (d.for === 'brain' || mentions.includes('brain') || replied) {
-          const how = replied ? `answers your message ${seqReplied}` : mentions.includes('brain') ? 'mentions @brain' : 'writes to you (no agent or person is there to answer)';
+        const named = mentionsLead(mentions);
+        if (isLead(d.for) || named || replied) {
+          const how = replied ? `answers your message ${seqReplied}` : named ? 'mentions @lead' : 'writes to you (no agent or person is there to answer)';
           const t = task === null ? null : await o.task(task);
           const over = t !== null && typeof t.state === 'string' && !LIVE.has(t.state);
           return {
@@ -196,7 +214,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const reason = str(d.reason, 32);
         const detail = typeof d.detail === 'string' && d.detail !== '' ? `\n${quoted(d.detail, 500)}` : '';
         if (reason === 'cancelled' || reason === 'handoff') return { text: `${head(e, 'task.released')}: task ${id} attempt ${str(d.attempt, 10)} ended: ${reason}.${detail}`, about: at.task(id) };
-        // A task that stumbles again and again is the brain's to look at: by the attempts up to this one.
+        // A task that stumbles again and again is the lead's to look at: by the attempts up to this one.
         const t = await o.task(id);
         const upTo = (t?.attempts ?? []).filter((a) => typeof d.attempt !== 'number' || a.n <= d.attempt);
         const failed = upTo.filter((a) => a.outcome === 'failed').length;
@@ -246,25 +264,25 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           if (opened.size > 2000) opened.delete(opened.keys().next().value!);
         }
         if (what === 'opened' && (typeof d.task === 'number' || typeof d.task === 'string')) {
-          // A pull request a task published: its task tells of it, and the brain follows it there.
+          // A pull request a task published: its task tells of it, and the lead follows it there.
           return { text: `${head(e, 'item.opened')}: ${ref} was opened for task ${str(d.task, 20)} (${at.task(str(d.task, 20))}).`, about: at.task(str(d.task, 20)) };
         }
         if (what === 'opened') {
           const given = labels.some((l) => l === 'kinetic' || l.startsWith('kinetic:'));
           return {
             text: `${head(e, 'item.opened')}: ${by} opened ${ref}${labels.length > 0 ? `, labelled ${labels.join(', ')}` : ''}.${text === '' ? '' : `\n${quoted(text, 1500)}`}\n`
-              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `Triage it: kinetic_give {repo: "${repo}", number: ${n}, role, priority, instructions, note} gives it to agents; kinetic_item reads it whole; kinetic_comment answers on GitHub.`),
+              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `If it is real work, triage first: kinetic_give {repo: "${repo}", number: ${n}, role: "triage", why, instructions} (a trivial one: role "fix", trivial: true, why saying so); kinetic_item reads it whole; kinetic_comment answers on GitHub; kinetic_ask asks a person when the decision is theirs.`),
             about: at.projects,
           };
         }
-        if (what === 'commented' && (d.brain === true || o.mine?.(repo, n, text) === true)) return null;
+        if (what === 'commented' && (d.brain === true || d.lead === true || o.mine?.(repo, n, text) === true)) return null;
         const t = typeof d.task === 'number' || typeof d.task === 'string' ? await o.task(String(d.task)) : await (o.live?.(repo, n) ?? Promise.resolve(null));
         const live = t !== null && (t.state === undefined || LIVE.has(t.state)) ? t : null;
         const on = live === null ? '' : `, which task ${live.id}${live.role ? ` (${live.role})` : ''} works on (${at.task(live.id)})`;
         if (what === 'commented' || what === 'reviewed') {
           const verdict = what === 'reviewed' ? ` (${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'})` : '';
-          // Talk on an item no task works on is gathered, unless it calls the brain or the item is fresh.
-          const calls = /(^|[^\w-])@(brain|coordinator)\b/i.test(text);
+          // Talk on an item no task works on is gathered, unless it calls the lead or the item is fresh.
+          const calls = /(^|[^\w-])@(lead|brain|coordinator)\b/i.test(text);
           const fresh = typeof born === 'number' && Number.isFinite(born) && (e.ts || Date.now()) - born < FRESH_MS;
           if (live === null && !calls && !fresh) {
             const said = text.replace(/\s+/g, ' ').trim();
@@ -312,7 +330,8 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         return { text: `${head(e, 'result.checks')}: the checks of ${whose} ended ${str(d.conclusion, 40) || str(d.state, 40) || '?'}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, about: at.task(task) };
       }
-      // Agents free with nothing to take: the brain's cue to give work. Once until they are busy again, and not too often.
+      // Agents free with nothing to take. Idle agents are fine: what they could take is said, never to make work for them.
+      // Once until they are busy again, and not too often.
       case 'hub.busy': idle = false; return null;
       case 'hub.idle': {
         if (idle) return null;
@@ -327,38 +346,37 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         // Why open tasks wait though agents are free: what they require that no free node has.
         const notes = Array.isArray(d.notes) ? d.notes.filter((n): n is string => typeof n === 'string').slice(0, 4).map((n) => str(n, 120)) : [];
         return {
-          text: `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${who}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}${notes.length ? ` (${notes.join('; ')})` : ''}: give work. kinetic_capacity says what they may take.`,
+          text: `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${who}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}${notes.length ? ` (${notes.join('; ')})` : ''}. `
+            + 'Idle is fine: give only real backlog items that fit them, never more work on items in flight. kinetic_capacity says what they may take.',
           about: at.tasks,
         };
       }
-      // Free agents short of work they may take, before they sit idle: what is missing, and where.
+      // Open work that waits on what free agents lack (a toolchain, a project nobody free chose): what is missing, and where.
+      // Not a call for more work: the hub says it only while something open waits (Kinetic 1.2).
       case 'hub.low': {
         const deficit = typeof d.deficit === 'number' ? d.deficit : isRow(d.deficit) && typeof d.deficit.total === 'number' ? d.deficit.total : 0;
         if (deficit <= 0) return null;
         const free = typeof d.free === 'number' ? d.free : 0;
-        let wants = Array.isArray(d.replenish) ? d.replenish.filter((r): r is string => typeof r === 'string').slice(0, 6).map((r) => str(r, 160)) : [];
-        if (wants.length === 0) {
-          // Without hints: what each project's free slots miss, and the tools nodes lack.
-          const projects = Array.isArray(d.by_project) ? d.by_project.filter(isRow) : [];
-          for (const p of projects) if (typeof p.missing === 'number' && p.missing > 0) {
-            const tools = Array.isArray(p.tools) ? p.tools.filter((t): t is string => typeof t === 'string') : [];
-            wants.push(`${str(p.repo, 140)} needs ${p.missing} task${p.missing === 1 ? '' : 's'}${tools.length ? ` with ${tools.join(',')}` : ''}`);
-          }
+        // An older hub's "N more tasks wanted" asks for work to fill agents: left out.
+        let lacks = Array.isArray(d.replenish) ? d.replenish.filter((r): r is string => typeof r === 'string' && !/\bwanted\b/i.test(r)).slice(0, 6).map((r) => str(r, 160)) : [];
+        if (lacks.length === 0) {
+          // Without the hub's words: the tools free nodes lack for open work.
           const nodes = Array.isArray(d.by_node) ? d.by_node.filter(isRow) : [];
           for (const n of nodes) {
             const missing = isRow(n.reasons) && isRow(n.reasons.missing_tools) ? Object.keys(n.reasons.missing_tools) : [];
-            if (missing.length) wants.push(`${str(n.name, 64) || str(n.pin, 64)} node lacks ${missing.slice(0, 4).join(',')}`);
+            if (missing.length) lacks.push(`${str(n.name, 64) || str(n.pin, 64)} lacks ${missing.slice(0, 4).join(',')}`);
           }
-          wants = wants.slice(0, 6);
+          lacks = lacks.slice(0, 6);
         }
-        const why = d.reason === 'slot-freed' ? 'a slot freed, still short' : d.reason === 'grew' ? 'the shortfall grew' : 'agents run short of work';
+        // An older hub said this as a shortfall of work, with nothing open waiting: not told.
+        if (lacks.length === 0) return null;
         return {
-          text: `${head(e, 'hub.low')}: deficit ${deficit} of ${free} free slot${free === 1 ? '' : 's'} (${why})${wants.length ? `: ${wants.join('; ')}` : ''}. `
-            + `Replenish with compatible work before they idle: kinetic_give items that fit those nodes' projects and tools, or kinetic_rule_define for routine follow-ups; kinetic_capacity shows the deficit by node and project (${at.tasks}).`,
+          text: `${head(e, 'hub.low')}: open work waits on what free agents lack (${free} free): ${lacks.join('; ')}. `
+            + `Where it is the task's \`requires\` that is wrong, fix it (kinetic_instruct); where a node or a project's choice is missing, tell the owner. Do not add work to fill the agents; kinetic_capacity shows it by node and project (${at.tasks}).`,
           about: at.tasks,
         };
       }
-      // What a pipeline rule opened on an item, or could not: the brain follows the tasks, and fixes a missing role.
+      // What a pipeline rule opened on an item, or could not: the lead follows the tasks, and fixes a missing role.
       case 'rule.fired': {
         const repo = str(d.repo, 140), n = typeof d.number === 'number' ? d.number : '?';
         const url = str(d.url, 300) || itemUrl(repo, d.kind, d.number);
@@ -414,7 +432,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
   };
 }
 
-/** MCP over HTTP, as a brain token calls it: one JSON-RPC request a call, no session. */
+/** MCP over HTTP, as a lead token calls it: one JSON-RPC request a call, no session. */
 export function mcp(o: { endpoint: () => string | null; token: () => string | null; fetch?: typeof fetch }) {
   let ids = 0;
   async function rpc(method: string, params: unknown, signal?: AbortSignal): Promise<Row> {
@@ -429,7 +447,7 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
       });
     } catch (err) { throw new Error(`the hub could not be reached: ${(err instanceof Error ? err.message : String(err)).replaceAll(token, '[token]').slice(0, 200)}`); }
-    if (r.status === 401) throw new Error('the hub does not know the brain\'s token: the owner makes one with `kinetic-hub token create brain` and gives it with ./one setup kinetic-brain');
+    if (r.status === 401) throw new Error('the hub does not know the lead\'s token: the owner makes one with `kinetic-hub token create lead --lead` and gives it with ./one setup kinetic-brain');
     if (r.status === 429) throw new Error('the hub asks to slow down (429): try again in a minute');
     let body: unknown;
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
@@ -456,23 +474,23 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
   return { call, read, rpc };
 }
 
-/** The intention that has the brain watch the whole hub: its tasks, approvals, and every project's issues and pull requests, those that join later too. */
+/** The intention that has the lead watch the whole hub: its tasks, approvals, and every project's issues and pull requests, those that join later too. */
 export function watching(origin: string): string {
   const at = board(origin);
   return `Coordinate the Kinetic hub: tasks ${at.tasks}, approvals ${at.waiting}, projects and their issues and pull requests ${at.projects}`;
 }
 
-/** What the brain is told the first time its kit reaches a hub. */
+/** What the lead is told the first time its kit reaches a hub. */
 export function connectedLine(origin: string, seq: number, name: string | null): string {
   const at = board(origin);
-  return `Kinetic #${seq} hub.connected: you are now the brain of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
-    + `What mentions @brain or answers your messages, and a task's pull request merged or closed, always reaches you. New and failing tasks, and agents free with nothing to take, are told about ${at.tasks}, approval requests about ${at.waiting}, `
+  return `Kinetic #${seq} hub.connected: you are now the lead of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
+    + `What is for you (@lead, @brain on older hubs) or answers your messages and questions, and a task's pull request merged or closed, always reaches you. New and failing tasks, and agents free with nothing to take, are told about ${at.tasks}, approval requests about ${at.waiting}, `
     + `every project's new issues and pull requests, their digests and the talk on them about ${at.projects}, and what happens to one task about ${at.task('ID')}: `
     + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin)}". `
-    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items).`;
+    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items); kinetic_guide gives the hub's playbook.`;
 }
 
-export interface Status { hub: string | null; connected: boolean; brain: string | null; seq: number; since: string | null; trouble: string | null }
+export interface Status { hub: string | null; connected: boolean; lead: string | null; seq: number; since: string | null; trouble: string | null }
 
 export interface ConnectionOptions {
   core: Core;
@@ -485,7 +503,7 @@ export interface ConnectionOptions {
   task: (id: string) => Promise<TaskView | null>;
   /** The live task on an issue or pull request, for what the reader looks up. */
   live?: (repo: string, number: number) => Promise<TaskView | null>;
-  /** Whether a comment is the brain's own. */
+  /** Whether a comment is the lead's own. */
   mine?: (repo: string, number: number, text: string) => boolean;
   /** How long after an idle line the next is held back (IDLE_QUIET_MS). */
   idleQuietMs?: number;
@@ -500,7 +518,7 @@ export interface ConnectionOptions {
 }
 
 /**
- * The bus, as the brain's sensor holds it: one socket, authenticated with the token, subscribed from
+ * The bus, as the lead's sensor holds it: one socket, authenticated with the token, subscribed from
  * where it read last, and opened again after any loss, waiting longer each time it fails.
  */
 export function connection(o: ConnectionOptions) {
@@ -508,7 +526,7 @@ export function connection(o: ConnectionOptions) {
   const cursors = o.core.notes(CURSOR_KIND), postedNotes = o.core.notes(POSTED_KIND);
   const min = o.backoff?.min ?? 1000, max = o.backoff?.max ?? 60_000, settleMs = o.settleMs ?? 10_000;
   const digestMs = o.digestMs ?? 120_000, digestMax = o.digestMax ?? 30;
-  const status: Status = { hub: null, connected: false, brain: null, seq: 0, since: null, trouble: null };
+  const status: Status = { hub: null, connected: false, lead: null, seq: 0, since: null, trouble: null };
   let stopped = true, ws: WebSocket | null = null, wait = min;
   let retry: ReturnType<typeof setTimeout> | undefined, settle: ReturnType<typeof setTimeout> | undefined;
   /** The highest seq taken off the bus, and the highest dealt with and so safe to set down. */
@@ -538,7 +556,7 @@ export function connection(o: ConnectionOptions) {
       for (let seq = Number(m[1]); seq <= Number(m[2] ?? m[1]); seq++) told.add(seq);
       if (t.text.startsWith(`Kinetic #${m[1]} approval.request`)) requests.add(Number(m[1]));
     }
-    read = reader({ origin, self: () => status.brain, posted, requests, task: o.task, ...(o.live ? { live: o.live } : {}), ...(o.mine ? { mine: o.mine } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
+    read = reader({ origin, self: () => status.lead, posted, requests, task: o.task, ...(o.live ? { live: o.live } : {}), ...(o.mine ? { mine: o.mine } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
     status.hub = origin; status.seq = done; status.since = noted > 0 ? String(noted) : null;
   }
   function note(): void {
@@ -621,13 +639,13 @@ export function connection(o: ConnectionOptions) {
           throw err;
         }
         const seq = isRow(r) && typeof r.seq === 'number' ? r.seq : 0;
-        // A first look: what lies in the log is the past, and the brain is told of what comes after.
+        // A first look: what lies in the log is the past, and the lead is told of what comes after.
         if (since === undefined) {
           looked = true; queued = Math.max(queued, seq);
           chain = chain.then(() => {
             done = Math.max(done, seq); status.seq = done;
-            // Said once for a hub, ever: what the brain is now, and what wakes it.
-            if (!told.has(seq)) { line.emit(connectedLine(hub, seq, status.brain)); told.add(seq); }
+            // Said once for a hub, ever: what the lead is now, and what wakes it.
+            if (!told.has(seq)) { line.emit(connectedLine(hub, seq, status.lead)); told.add(seq); }
             // Set down even for an empty log: from here on the bus is read from where it was.
             try { cursors.put({ hub, seq: done }); noted = done; } catch { /* set down with the next event */ }
           });
@@ -643,7 +661,7 @@ export function connection(o: ConnectionOptions) {
         void (async () => {
           try {
             const who = await ask('auth', { token });
-            status.brain = isRow(who) && typeof who.name === 'string' ? who.name : null;
+            status.lead = isRow(who) && typeof who.name === 'string' ? who.name : null;
             await subscribe(looked ? queued : undefined);
             status.connected = true; status.trouble = null; failing = ''; wait = min;
           } catch (err) {
@@ -677,7 +695,7 @@ export function connection(o: ConnectionOptions) {
       if (stopped) return;
       if (was) wait = min;
       if (refused) { /* said when it was refused */ }
-      else if (ev.code === 4001) trouble('the hub refuses the brain\'s token');
+      else if (ev.code === 4001) trouble('the hub refuses the lead\'s token');
       else if (ev.code === 1008) trouble('the hub closed the bus for too many messages');
       else if (!was) trouble(`the hub's bus could not be reached at ${endpoint}; trying again in ${Math.round(wait / 1000)} s`);
       retry = setTimeout(connect, wait);

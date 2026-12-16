@@ -1,5 +1,5 @@
 // What `./one setup kinetic-brain` tries before anything is kept: whether the hub knows the token, and
-// that it is an operator's or a brain's and not an agent's. The token goes to that hub and nowhere
+// that it is an operator's or a lead's and not an agent's. The token goes to that hub and nowhere
 // else, and nothing here says it back.
 
 type Checked = { ok: true; values?: Record<string, string>; said?: string[]; left?: string[] } | { ok: false; why: string; stop?: boolean };
@@ -21,19 +21,19 @@ export const checks = {
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
       });
     } catch (err) { return { ok: false, why: `${url.host} could not be reached: ${reason(err).replaceAll(token, '[token]')}` }; }
-    if (r.status === 401) return { ok: false, why: 'the hub does not know this token: make one on the hub with kinetic-hub token create brain' };
+    if (r.status === 401) return { ok: false, why: 'the hub does not know this token: make one on the hub with kinetic-hub token create lead --lead' };
     let d: Record<string, unknown> = {};
     try { d = await r.json() as Record<string, unknown>; } catch { /* said below */ }
     const result = d.result as { tools?: { name?: unknown }[] } | undefined;
     if (r.status !== 200 || !Array.isArray(result?.tools)) return { ok: false, why: `${url.host} answered ${r.status}: is it a Kinetic hub?` };
     const names = new Set(result.tools.map((t) => t?.name));
-    if (!names.has('role_define') || !names.has('task_prioritize')) return { ok: false, why: 'this token is an agent\'s, for one attempt: the brain needs one made with kinetic-hub token create brain' };
+    if (!names.has('role_define') || !names.has('task_prioritize')) return { ok: false, why: 'this token is an agent\'s, for one attempt: the lead needs one made with kinetic-hub token create lead --lead' };
     return {
       ok: true,
       values: { hub: url.origin, token },
-      said: [`${url.host} knows the token: the agent may steer the hub as its brain.`],
+      said: [`${url.host} knows the token: the agent may steer the hub as its lead.`],
       left: [
-        'The agent hears the hub from now on and runs it on its own: it triages new issues and pull requests, makes the roles it needs, gives work to agents, decides approvals and learns from what is merged or closed.',
+        'The agent hears the hub from now on and leads it: it triages issues, gives real backlog work to agents with a reason, keeps each issue\'s work as a draft until its reviews approve it, publishes it, asks people what is theirs to decide, answers @lead, decides approvals and learns from what is merged or closed.',
         `It is woken once it holds an intention that names the hub's addresses: ${url.origin}/tasks, ${url.origin}/waiting and ${url.origin}/projects, which covers every project's issues and pull requests. It is told that intention when it first connects (kinetic_status gives it again); ask it to watch the hub.`,
       ],
     };
