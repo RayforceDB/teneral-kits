@@ -145,7 +145,27 @@ export function kinetic(o: KitOptions) {
     };
   };
 
+  const updateTool = (name: 'hub_update_status' | 'hub_update', description: string): Tool => ({
+    spec: { name: `kinetic_${name}`, description, parameters: obj({}) },
+    ...(name === 'hub_update_status' ? { idempotent: true, scripted: true } : {}),
+    run: async (args, _ctx, signal) => {
+      if (!isRow(args) || Object.keys(args).length) throw new Error(`${name} takes no arguments`);
+      try {
+        const state = await hub.call(name, {}, signal);
+        if (!isRow(state) || (state.running !== null && typeof state.running !== 'string') || typeof state.automatic !== 'boolean'
+          || typeof state.phase !== 'string' || (state.target !== null && typeof state.target !== 'string')
+          || typeof state.detail !== 'string' || typeof state.at !== 'number') throw new Error('invalid hub update status');
+        return json(state);
+      } catch (err) {
+        if (name === 'hub_update_status') throw err;
+        throw new Error("Hub update outcome unknown. Do not retry the update; check kinetic_hub_update_status.");
+      }
+    },
+  });
+
   const tools: Tool[] = [
+    updateTool('hub_update_status', 'Read the hub update state: running version, automatic updates, phase, target version, detail and timestamp (at).'),
+    updateTool('hub_update', 'Request a manual hub update only when the owner asks. The hub may restart. Check kinetic_hub_update_status for completion; never retry an uncertain request.'),
     {
       spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which brain token, how far its event log was read, the board addresses events are told about, and the intention that watches the whole hub (`watch`).', parameters: obj({}) },
       idempotent: true, scripted: true,

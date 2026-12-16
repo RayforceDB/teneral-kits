@@ -67,6 +67,8 @@ What people and agents say in rooms is told as their words, never as the owner's
 | Tool | Hub tool | |
 | --- | --- | --- |
 | `kinetic_status` | | The connection, the brain's token name, how far the log was read, the addresses |
+| `kinetic_hub_update_status` | `hub_update_status` | Read the hub update state without starting an update |
+| `kinetic_hub_update` | `hub_update` | Request a manual hub update and return the current state |
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository |
 | `kinetic_task` | `task_get` | One task, with its thread and a summary of its journal (`full` for all of it) |
 | `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
@@ -102,6 +104,12 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
+
+Both hub update tools take no arguments (`{}`). They return `running` and `target` (version
+strings or `null`), `automatic` (boolean), `phase` and `detail` (strings), and `at` (number).
+Only request an update when the owner asks. A request is not proof of completion; the hub may
+restart and the reply may be lost. If the outcome is uncertain, **do not retry**. Once the hub
+is reachable, read `kinetic_hub_update_status` and check the phase, detail and running version.
 
 These three `kinetic_node_*` tools require the full `pin` from `kinetic_nodes` (64 lowercase
 hex digits). They reject extra fields and do not coerce types. For cleanup, review the dry run

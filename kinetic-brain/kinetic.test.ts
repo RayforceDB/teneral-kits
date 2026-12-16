@@ -735,3 +735,34 @@ test('a lost node reply never triggers a retry or fallback', async () => {
   }
   expect(calls).toBe(3);
 });
+
+test('hub update is a manual request; status only reads the current state', async () => {
+  const { hub, tool } = brain();
+  const status = tool('kinetic_hub_update_status'), update = tool('kinetic_hub_update');
+  expect(status).toMatchObject({ scripted: true, idempotent: true });
+  expect([update.scripted, update.idempotent]).toEqual([undefined, undefined]);
+  for (const t of [status, update]) {
+    expect(t.spec.parameters).toEqual({ type: 'object', properties: {}, required: [], additionalProperties: false });
+    for (const args of [null, [], 'now', { target: '1.1' }, { automatic: true }]) await expect(t.run(args)).rejects.toThrow('no arguments');
+  }
+  expect(JSON.parse(await status.run({}))).toEqual({ running: null, automatic: false, phase: 'idle', target: null, detail: '', at: 100 });
+  const requested = { running: '1.0', automatic: false, phase: 'updating', target: '1.1', detail: 'Requested', at: 200 };
+  expect(JSON.parse(await update.run({}))).toEqual(requested);
+  expect(JSON.parse(await status.run({}))).toEqual(requested);
+  expect(hub.calls).toEqual(['hub_update_status', 'hub_update', 'hub_update_status'].map((tool) => ({ tool, args: {}, auth: 'brain' })));
+});
+
+test('a lost or malformed hub update reply never triggers a retry or fallback', async () => {
+  const { b } = brain();
+  for (const lost of [true, false]) {
+    let calls = 0;
+    const k = kinetic({ core: b.core, fetch: (async () => {
+      calls++;
+      if (lost) throw new Error('reply lost');
+      return Response.json({ result: { content: [{ type: 'text', text: '{}' }] } });
+    }) as unknown as typeof fetch });
+    const update = k.tools.find((t) => t.spec.name === 'kinetic_hub_update')!;
+    await expect(update.run({})).rejects.toThrow('Do not retry the update; check kinetic_hub_update_status');
+    expect(calls).toBe(1);
+  }
+});

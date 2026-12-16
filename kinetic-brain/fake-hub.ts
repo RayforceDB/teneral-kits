@@ -34,6 +34,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   const events: Ev[] = [];
   const sockets = new Set<ServerWebSocket<Peer>>();
   const calls: { tool: string; args: Row; auth: string | null }[] = [];
+  const update: Row = { running: null, automatic: false, phase: 'idle', target: null, detail: '', at: 100 };
   const auths: string[] = [];
   const subscribes: { topics: string[]; since?: number }[] = [];
   const tasks = new Map<string, Row>();
@@ -195,6 +196,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       case 'token_create': return { name: a.name, scope: a.scope ?? 'operator', token: 'kht_made-by-the-fake-hub-0000000000' };
       case 'waiting_list': return waiting;
       case 'capacity': return capacity;
+      case 'hub_update_status': return update;
+      case 'hub_update': return Object.assign(update, { running: '1.0', phase: 'updating', target: '1.1', detail: 'Requested', at: 200 });
       case 'nodes_list': return { nodes };
       case 'node_get': { const n = nodes.find((x) => x.pin === a.pin); if (!n) throw new Refusal('No such node'); return { node: n, attempts: [], history: [] }; }
       case 'node_hold':
@@ -260,7 +263,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n })) });
+      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'hub_update_status', 'hub_update', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n })) });
       if (m.method === 'resources/read') {
         calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
         const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;
