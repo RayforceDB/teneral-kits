@@ -25,7 +25,9 @@
 //   - open work that waits on what free agents lack (hub.low: a toolchain, a project not chosen): https://HUB/tasks,
 //     as often as the hub says (it spaces them);
 //   - a pipeline rule that opened tasks or found a role missing (rule.fired): https://HUB/tasks;
-//   - a pull request Kinetic opened that turned ready to merge or gained a blocker (pr.status): https://HUB/projects.
+//   - a pull request Kinetic opened that turned ready to merge or gained a blocker (pr.status): https://HUB/projects;
+//   - an issue's draft ready to publish (draft.ready) or out of writer rounds (draft.asked): no address, always told;
+//     a draft published or closed: https://HUB/r/OWNER/REPO/N, quietly; its other events are not told.
 //
 // The agent is woken for an address only while an intention it holds open names it; everything else is
 // set down quietly and can be read back. Journal entries, checkpoints, usage, nodes and the lead's own
@@ -424,6 +426,30 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
             + `${look} shows what blocks it and who works on it; clear it (kinetic_give a fix or revise, kinetic_update_branch, kinetic_republish).`,
           about: at.projects,
         };
+      }
+      // An issue's draft (Kinetic 1.2.1, topic items). Ready and rounds spent are the lead's to act on: always told.
+      // Published and closed are set down quietly, about the item's room; the rest is not told.
+      case 'draft.ready': case 'draft.asked': case 'draft.published': case 'draft.closed': {
+        const repo = str(d.repo, 140) || id.replace(/#\d+$/, '');
+        const n = typeof d.number === 'number' ? d.number : Number(/#(\d+)$/.exec(id)?.[1] ?? NaN);
+        if (repo === '' || !Number.isFinite(n)) return null;
+        const ref = `${repo}#${n}`, rev = str(d.revision, 10);
+        const where = roomOfItem(repo, n);
+        if (e.type === 'draft.ready') {
+          const verdicts = Array.isArray(d.verdicts) ? d.verdicts.filter(isRow).slice(0, 8).map((v) => `${str(v.role, 32)} ${str(v.verdict, 20) || str(v.state, 20) || '?'}${v.task === undefined ? '' : ` (task ${str(v.task, 20)})`}`) : [];
+          return {
+            text: `${head(e, 'draft.ready')}: the draft for ${ref} revision ${rev || '?'} is ready${verdicts.length ? ` (${verdicts.join(', ')})` : ''}${typeof d.pull_url === 'string' ? `; it goes to ${str(d.pull_url, 300)}` : ''}. `
+              + `Publish it with kinetic_draft_publish {repo: "${repo}", number: ${n}, why}, or say why not in ${where}.`,
+          };
+        }
+        if (e.type === 'draft.asked') {
+          return {
+            text: `${head(e, 'draft.asked')}: the draft for ${ref} spent its writer rounds; a person decides now (question ${str(d.question, 20) || '?'} in ${str(d.room, 140) || where}, to its maintainers and the operators). `
+              + `Give no more writers to it; publish what is approved (kinetic_draft_status) or wait for their answer.`,
+          };
+        }
+        if (e.type === 'draft.published') return { text: `${head(e, 'draft.published')}: the draft for ${ref} revision ${rev || '?'} was published as a ${d.kind === 'commit' ? 'commit' : 'pull request'}: ${str(d.url, 300)}`, about: at.room(where) };
+        return { text: `${head(e, 'draft.closed')}: the draft for ${ref} was closed (${str(d.why, 60) || 'closed'}).`, about: at.room(where) };
       }
       case 'task.stale': return { text: `${head(e, 'task.stale')}: task ${id} was done for ${str(d.ref, 12) || 'an older head'}; ${str(d.repo, 140)}#${str(d.number, 20)} has moved on to ${str(d.head, 12) || 'a new head'}: its result is stale (${at.task(id)}).`, about: at.task(id) };
       // Journal entries, checkpoints, usage, assignments to nodes, priorities, rule.defined and the rest: not told.

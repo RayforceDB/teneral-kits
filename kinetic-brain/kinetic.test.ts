@@ -799,3 +799,27 @@ test('messages for the lead wake it by for or mention, brain or lead alike; its 
   expect(said?.about).toBe('https://hub.test/projects');
   expect(said?.digest).toBeUndefined();
 });
+
+test('a draft ready to publish or out of rounds wakes the lead whatever it watches; published and closed are set down quietly', async () => {
+  const x = brain({ watched: ['https://hub.test/projects', 'https://hub.test/tasks'] }), { hub, b, k, quiet } = x;
+  await ready(x);
+  hub.push('draft.revised', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, task: 9 });
+  hub.push('draft.ready', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, verdicts: [{ role: 'review', task: '10', state: 'done', verdict: 'approve', by: 'alice', current: true }] });
+  hub.push('draft.asked', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, question: 40, room: '#octo/proj/5' });
+  hub.push('draft.published', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, url: 'https://github.com/octo/proj/pull/40', kind: 'pull_request' });
+  hub.push('draft.closed', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, why: 'issue closed' });
+  hub.push('draft.granted', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, granted: 1, by: 'bob' });
+  await until(() => k.bus.status().seq === 6);
+  await k.bus.settled();
+  expect(texts(b)).toEqual([
+    'Kinetic #2 draft.ready: the draft for octo/proj#3 revision 2 is ready (review approve (task 10)). Publish it with kinetic_draft_publish {repo: "octo/proj", number: 3, why}, or say why not in #octo/proj/3.',
+    'Kinetic #3 draft.asked: the draft for octo/proj#5 spent its writer rounds; a person decides now (question 40 in #octo/proj/5, to its maintainers and the operators). Give no more writers to it; publish what is approved (kinetic_draft_status) or wait for their answer.',
+  ]);
+  expect(quiet().map((q) => [q.about, q.text.split(':')[0]])).toEqual([
+    ['https://hub.test/r/octo/proj/3', 'Kinetic #4 draft.published'],
+    ['https://hub.test/r/octo/proj/5', 'Kinetic #5 draft.closed'],
+  ]);
+  // Nothing polls the draft: the kit read no draft_status on its own.
+  expect(hub.calls.some((c) => c.tool === 'draft_status')).toBe(false);
+  expect(readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8')).toContain('on draft.ready');
+});

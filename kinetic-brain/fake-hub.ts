@@ -27,7 +27,7 @@ export function prStatus(repo: string, number: number): Row {
 
 const family = (type: string): string => {
   const f = type.split('.')[0]!;
-  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f === 'pr' ? 'items' : f;
+  return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f === 'pr' || f === 'draft' ? 'items' : f;
 };
 
 /** The tools Kinetic 1.2 brought for its lead: a hub before it answers Unknown tool. */

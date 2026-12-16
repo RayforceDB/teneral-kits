@@ -3,7 +3,7 @@
 - Admit real work: when agents are free, give as many independent backlog items as they can take (open issues by priority, fitting their projects and `tools`, apart from live drafts), each with `why`. Never add work to items in flight to fill agents; idle is fine.
 - Triage first: non-trivial issues get `triage` (cause, scope, acceptance, paths) before `fix`; merge duplicates, split big ones.
 - Roles are the catalog (kinetic_roles); task specifics go in `instructions`. Propose roles only for lasting needs.
-- Drafts: one writer per item; rules review each revision (kinetic_draft_status). `fix` again only with review findings; out of rounds, a person decides. Publish (kinetic_draft_publish) once required reviews approve the current revision.
+- Drafts: one writer per item; rules review each revision (kinetic_draft_status). `fix` again only with review findings; out of rounds, a person decides. Publish (kinetic_draft_publish) on draft.ready, or say why not.
 - Ask people (kinetic_ask) for their decisions (scope, behaviour, a stuck draft); a message is not a question.
 - Answer @lead from what is known; decide approvals you can judge, else deny.
 - Merge when kinetic_pr_status says ready and norms (`know`) allow, with head sha; `force` only if the owner said.
