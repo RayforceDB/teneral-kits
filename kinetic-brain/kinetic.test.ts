@@ -897,7 +897,7 @@ test('a draft out of rounds wakes the lead; ready, published and closed are set 
   const x = brain({ watched: ['https://hub.test/projects', 'https://hub.test/tasks', 'https://hub.test/r/octo/proj/3'] }), { hub, b, k, quiet } = x;
   await ready(x);
   hub.push('draft.revised', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, task: 9 });
-  hub.push('draft.ready', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, verdicts: [{ role: 'review', task: '10', state: 'done', verdict: 'approve', by: 'alice', current: true }] });
+  hub.push('draft.ready', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, autopublish: true, verdicts: [{ role: 'review', task: '10', state: 'done', verdict: 'approve', by: 'alice', current: true }] });
   hub.push('draft.asked', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, question: 40, room: '#octo/proj/5' });
   hub.push('draft.published', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, url: 'https://github.com/octo/proj/pull/40', kind: 'pull_request' });
   hub.push('draft.closed', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, why: 'issue closed' });
@@ -913,9 +913,19 @@ test('a draft out of rounds wakes the lead; ready, published and closed are set 
     ['https://hub.test/log/r/octo/proj/3', 'Kinetic #4 draft.published'],
     ['https://hub.test/log/r/octo/proj/5', 'Kinetic #5 draft.closed'],
   ]);
-  expect(quiet()[0]!.text).toBe('Kinetic #2 draft.ready: the draft for octo/proj#3 revision 2 is ready (review approve (task 10)).');
+  expect(quiet()[0]!.text).toBe('Kinetic #2 draft.ready: the draft for octo/proj#3 revision 2 is ready (review approve (task 10)). The hub publishes it.');
   // Nothing polls the draft: the kit read no draft_status on its own.
   expect(hub.calls.some((c) => c.tool === 'draft_status')).toBe(false);
+});
+
+test('a ready draft wakes the lead when the hub does not publish it itself (before autopublish)', async () => {
+  const x = brain(), { hub, b, k } = x;
+  await ready(x);
+  hub.push('draft.ready', 'octo/proj#3', { repo: 'octo/proj', number: 3, draft: 1, revision: 2, verdicts: [{ role: 'review', task: '10', state: 'done', verdict: 'approve', by: 'alice', current: true }] });
+  await until(() => k.bus.status().seq === 1);
+  await k.bus.settled();
+  await until(() => b.got.length === 1);
+  expect(texts(b)[0]).toContain('Kinetic #1 draft.ready: the draft for octo/proj#3 revision 2 is ready (review approve (task 10)). Publish it with kinetic_draft_publish');
 });
 
 test('Kinetic 1.5: instructions carry context and scope, the hub\'s notes on them are said first, and a give is told by its task, no label', async () => {

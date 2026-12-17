@@ -18,7 +18,7 @@
 //     overlaps or failed), each told once;
 //   - everything else is set down quietly, whatever the lead's intentions name: under https://HUB/log/...
 //     (the board address it concerns, below /log), which nothing names unless the lead writes it out. New
-//     issues and pull requests (the hub triages them), checks, blockers, draft.ready, tasks opened, done or
+//     issues and pull requests (the hub triages them), checks, blockers, draft.ready on a hub that publishes it itself, tasks opened, done or
 //     released once, results, idle and low capacity, routine hub.underused, hub.used, action.autofill, rules
 //     that fired, holds. Updates, closings and checks no task waits on are gathered into one digest a project.
 //
@@ -422,7 +422,11 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         if (e.type === 'draft.ready') {
           const verdicts = Array.isArray(d.verdicts) ? d.verdicts.filter(isRow).slice(0, 8).map((v) => `${str(v.role, 32)} ${str(v.verdict, 20) || str(v.state, 20) || '?'}${v.task === undefined ? '' : ` (task ${str(v.task, 20)})`}`) : [];
-          return quiet(`${head(e, 'draft.ready')}: the draft for ${ref} revision ${rev || '?'} is ready${verdicts.length ? ` (${verdicts.join(', ')})` : ''}.`, at.room(where));
+          const line = `${head(e, 'draft.ready')}: the draft for ${ref} revision ${rev || '?'} is ready${verdicts.length ? ` (${verdicts.join(', ')})` : ''}.`;
+          // A hub that publishes ready drafts itself (autopublish, Kinetic 1.7) says so: then it is routine.
+          // Before that the lead publishes, so it is woken.
+          if (d.autopublish === true) return quiet(`${line} The hub publishes it.`, at.room(where));
+          return wake(`${line} Publish it with kinetic_draft_publish {repo: "${repo}", number: ${n}, why}, or hold it with a reason.`);
         }
         if (e.type === 'draft.published') return quiet(`${head(e, 'draft.published')}: the draft for ${ref} revision ${rev || '?'} was published as a ${d.kind === 'commit' ? 'commit' : 'pull request'}: ${str(d.url, 300)}`, at.room(where));
         return quiet(`${head(e, 'draft.closed')}: the draft for ${ref} was closed (${str(d.why, 60) || 'closed'}).`, at.room(where));
