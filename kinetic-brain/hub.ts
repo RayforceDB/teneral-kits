@@ -205,6 +205,14 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const where = `${room} (${at.room(room)})`;
         // The hub says whom a message is for (data.for, src/hub/rooms.ts); a hub without it, by the mentions.
         const named = mentionsLead(mentions);
+        // A question to @operators or @maintainers that comes to the lead first (Kinetic 1.9): people get it when the time is over.
+        if (typeof d.lead_until === 'number') {
+          const t = task === null ? null : await o.task(task);
+          const choices = Array.isArray(d.options) ? d.options.map((x) => str(isRow(x) ? x.label : x, 200)).filter((x) => x !== '') : [];
+          return wake(`${head(e, 'room.message')}: ${speaker(from)} asks ${mentions.map((m) => `@${str(m, 40)}`).join(' and ')} in ${where}; it is yours first, message ${e.seq}${task === null ? '' : `, ${taskLine(t, task)}`}:\n${quoted(d.text)}\n`
+            + (choices.length ? `Options: ${choices.map((c) => `"${c}"`).join(', ')}. ` : '')
+            + `Answer what is decided, written or technical with kinetic_post {room: "${room}", reply_to: ${e.seq}, kind: "answer"${choices.length ? ', choice' : ''}}. What is a person's to decide, put to them with kinetic_ask {who, text, room: "${room}", passes: ${e.seq}}: short, with options and the one you recommend; their answer answers both. Unanswered, it reaches them as it is at ${new Date(d.lead_until).toISOString().slice(11, 16)} UTC.`);
+        }
         if (isLead(d.for) || named || replied) {
           const how = replied ? `answers your message ${seqReplied}` : named ? 'mentions @lead' : 'writes to you (no agent or person is there to answer)';
           const t = task === null ? null : await o.task(task);
@@ -443,6 +451,10 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const { repo, n } = rn;
         const ref = `${repo}#${n}`, rev = str(d.revision, 10);
         const where = roomOfItem(repo, n);
+        if (e.type === 'draft.asked' && d.lead === true) {
+          // Its question wakes the lead by itself (room.message above).
+          return quiet(`${head(e, 'draft.asked')}: the draft for ${ref} spent its writer rounds; the question about more is yours first (${str(d.question, 20) || '?'}).`, at.room(where));
+        }
         if (e.type === 'draft.asked') {
           return wake(`${head(e, 'draft.asked')}: the draft for ${ref} spent its writer rounds; a person decides now (question ${str(d.question, 20) || '?'} in ${str(d.room, 140) || where}, to its maintainers and the operators). `
             + 'Give no more writers to it; publish what is approved (kinetic_draft_status) or wait for their answer.');

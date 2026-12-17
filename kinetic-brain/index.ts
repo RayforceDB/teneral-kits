@@ -565,10 +565,10 @@ export function kinetic(o: KitOptions) {
       spec: {
         name: 'kinetic_ask',
         description: 'Ask a person a question: the way to escalate (scope, behaviour, compatibility, a stuck draft). It goes to their "Needs you" on the board; a plain message is never a question. `who`: a GitHub login, operators or maintainers (of the room\'s project). `options`: what to pick from, when the answer is a choice: each {label, detail?, recommended?}, a short label, the rest in detail, and mark the one you recommend (at most one); never list options in the text instead. Where: `room`, or the item\'s room from `repo` and `number`, or with `task` its room (and the task waits on the answer). The answer wakes you when it comes; `wait_seconds` waits for it here. `question` (its number) waits again on one asked before.',
-        parameters: obj({ who: S, text: S, options: { type: 'array', description: '1 to 8 choices: {label, detail?, recommended?}; mark the one you recommend', items: { anyOf: [S, { type: 'object', properties: { label: S, detail: S, recommended: { type: 'boolean' } }, required: ['label'] }] } }, room, repo, number, task: taskId, question: { ...I, description: 'A question asked before, to wait on again' }, wait_seconds: { ...I, minimum: 0, maximum: 600 } }),
+        parameters: obj({ who: S, text: S, options: { type: 'array', description: '1 to 8 choices: {label, detail?, recommended?}; mark the one you recommend', items: { anyOf: [S, { type: 'object', properties: { label: S, detail: S, recommended: { type: 'boolean' } }, required: ['label'] }] } }, room, repo, number, task: taskId, passes: { ...I, description: 'The question that came to you first (its message number) and that this puts to a person: they see yours instead, and their answer answers both' }, question: { ...I, description: 'A question asked before, to wait on again' }, wait_seconds: { ...I, minimum: 0, maximum: 600 } }),
       },
       run: async (args, _ctx, signal) => {
-        const a = picked(args, obj({ who: S, text: S, options: { type: 'array' }, room: S, repo: S, number: I, task: S, question: I, wait_seconds: I }));
+        const a = picked(args, obj({ who: S, text: S, options: { type: 'array' }, room: S, repo: S, number: I, task: S, passes: I, question: I, wait_seconds: I }));
         if (a.question === undefined && (typeof a.who !== 'string' || typeof a.text !== 'string')) throw new Error('give who and text, or question');
         if (a.room === undefined && typeof a.repo === 'string' && typeof a.number === 'number') a.room = roomOfItem(a.repo, a.number);
         if (a.question === undefined && a.room === undefined && a.task === undefined) throw new Error('give room, repo and number, or task: where to ask');
@@ -595,10 +595,10 @@ export function kinetic(o: KitOptions) {
       spec: {
         name: 'kinetic_post',
         description: 'Say something in a room of the hub, as the lead. Mention @LOGIN (a person), @operators, @maintainers or @agent:TASK (the agent working on TASK) in the text or in `mentions` to reach them: an agent outside its own thread hears only what mentions it. `reply_to` is the message answered; an `answer` needs one. To ask a person for a decision, kinetic_ask, not a message.',
-        parameters: obj({ room, text: S, kind: { type: 'string', enum: ['message', 'question', 'answer', 'note'] }, mentions: { type: 'array', items: S }, reply_to: I }, ['room', 'text']),
+        parameters: obj({ room, text: S, kind: { type: 'string', enum: ['message', 'question', 'answer', 'note'] }, mentions: { type: 'array', items: S }, reply_to: I, choice: { type: 'string', description: 'With an answer to a question that has options: the label of the one you pick' } }, ['room', 'text']),
       },
       run: async (args, _ctx, signal) => {
-        const a = picked(args, obj({ room: S, text: S, kind: S, mentions: { type: 'array' }, reply_to: I }, ['room', 'text']));
+        const a = picked(args, obj({ room: S, text: S, kind: S, mentions: { type: 'array' }, reply_to: I, choice: S }, ['room', 'text']));
         if (Array.isArray(a.mentions)) a.mentions = a.mentions.map((m) => String(m).replace(/^@/, ''));
         return shown(args, await hub.call('room_post', a, signal));
       },
