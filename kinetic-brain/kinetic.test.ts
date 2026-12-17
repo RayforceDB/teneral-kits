@@ -1114,3 +1114,104 @@ function prStatusLike(): Record<string, unknown> {
     checks: { state: 'failure', failing: ['test (ubuntu)', 'test (macos)'], pending: [] }, reviews: { state: 'none', reviews: [] }, running: [], missing_roles: ['audit'], depends_on: [], linked_issues: [3],
     blockers: [{ kind: 'checks-failing', detail: 'test (ubuntu), test (macos)' }, { kind: 'missing-role', detail: 'audit' }] };
 }
+
+test('node tools hold and resume, inspect resources and apply only the exact plan for this pin', async () => {
+  const { hub, tool } = brain();
+  const pin = 'ab12'.repeat(16), other = '0'.repeat(64);
+  hub.nodes.push({ pin, resources: { free: 123 } }, { pin: other });
+  const hold = tool('kinetic_node_hold'), resources = tool('kinetic_node_resources'), cleanup = tool('kinetic_node_cleanup');
+  expect(resources).toMatchObject({ scripted: true, idempotent: true });
+  for (const t of [hold, cleanup]) expect([t.scripted, t.idempotent]).toEqual([undefined, undefined]);
+  for (const state of [true, false]) {
+    expect(JSON.parse(await hold.run({ pin, hold: state, full: true }))).toEqual({ pin, hold: state });
+    expect(hub.calls.at(-1)).toEqual({ tool: 'node_hold', args: { pin, hold: state }, auth: 'brain' });
+  }
+  expect(JSON.parse(await resources.run({ pin, full: true }))).toEqual({ pin, resources: { free: 123 } });
+  expect(hub.calls.at(-1)).toMatchObject({ tool: 'node_resources', args: { pin } });
+  // In brief too, the plan's id and the pin are whole: an id cut short would apply nothing.
+  const brief = await cleanup.run({ pin });
+  expect(brief).toMatch(/Plan:\d+\/X\+y=/);
+  expect(await tool('kinetic_nodes').run({})).toContain(pin);
+  const { preview, applied } = JSON.parse(await cleanup.run({ pin, full: true }));
+  expect(applied).toBe(false);
+  expect(hub.calls.at(-1)).toEqual({ tool: 'node_cleanup', args: { pin }, auth: 'brain' });
+  for (const args of [{ pin: other, preview }, { pin, preview: ` ${preview}` }, { pin, preview: preview.toLowerCase() }]) {
+    await expect(cleanup.run(args)).rejects.toThrow('Invalid cleanup preview');
+  }
+  expect(JSON.parse(await cleanup.run({ pin, preview, full: true }))).toEqual({ applied: true });
+  expect(hub.calls.at(-1)).toEqual({ tool: 'node_cleanup', args: { pin, preview }, auth: 'brain' });
+  await expect(cleanup.run({ pin, preview })).rejects.toThrow('Invalid cleanup preview');
+});
+
+test('node tools reject invalid arguments before calling the hub', async () => {
+  const { hub, tool } = brain();
+  const pin = 'ab'.repeat(32);
+  for (const name of ['hold', 'resources', 'cleanup']) {
+    const t = tool(`kinetic_node_${name}`);
+    expect(t.spec.parameters).toMatchObject({ additionalProperties: false, required: name === 'hold' ? ['pin', 'hold'] : ['pin'],
+      properties: { pin: { type: 'string', pattern: '^[0-9a-f]{64}$' } } });
+    const fields = name === 'hold' ? { hold: true } : {};
+    for (const bad of [null, 1, pin.toUpperCase(), pin.slice(1), pin + '0', pin + '\n', 'g'.repeat(64)]) {
+      await expect(t.run({ ...fields, pin: bad })).rejects.toThrow('pin');
+    }
+    for (const args of [null, [], fields, { ...fields, pin, apply: true }]) await expect(t.run(args)).rejects.toThrow();
+  }
+  await expect(tool('kinetic_node_hold').run({ pin })).rejects.toThrow('hold');
+  for (const hold of [0, 1, 'false', null, undefined]) await expect(tool('kinetic_node_hold').run({ pin, hold })).rejects.toThrow('hold');
+  for (const preview of ['', ' \t', false, 1, {}, null, undefined]) await expect(tool('kinetic_node_cleanup').run({ pin, preview })).rejects.toThrow('preview');
+  expect(hub.calls.filter((c) => c.tool.startsWith('node_'))).toEqual([]);
+});
+
+test('a lost node reply never triggers a retry or fallback', async () => {
+  const { b } = brain();
+  const pin = 'a'.repeat(64);
+  let calls = 0;
+  const k = kinetic({ core: b.core, fetch: (async () => { calls++; throw new Error('reply lost'); }) as unknown as typeof fetch });
+  for (const t of k.tools.filter((t) => t.spec.name.startsWith('kinetic_node_'))) {
+    const args = t.spec.name.endsWith('hold') ? { pin, hold: false } : t.spec.name.endsWith('cleanup') ? { pin, preview: 'Plan:A' } : { pin };
+    await expect(t.run(args)).rejects.toThrow('reply lost');
+  }
+  expect(calls).toBe(3);
+});
+
+test('hub update is a manual request; status only reads the current state', async () => {
+  const { hub, tool } = brain();
+  const status = tool('kinetic_hub_update_status'), update = tool('kinetic_hub_update');
+  expect(status).toMatchObject({ scripted: true, idempotent: true });
+  expect([update.scripted, update.idempotent]).toEqual([undefined, undefined]);
+  for (const t of [status, update]) {
+    expect(Object.keys(t.spec.parameters.properties as object)).toEqual(['full']);
+    for (const args of [null, [], 'now', { target: '1.1' }, { automatic: true }]) await expect(t.run(args)).rejects.toThrow('no arguments');
+  }
+  expect(JSON.parse(await status.run({ full: true }))).toEqual({ running: null, automatic: false, phase: 'idle', target: null, detail: '', at: 100 });
+  const requested = { running: '1.0', automatic: false, phase: 'updating', target: '1.1', detail: 'Requested', at: 200 };
+  expect(JSON.parse(await update.run({ full: true }))).toEqual(requested);
+  expect(JSON.parse(await status.run({ full: true }))).toEqual(requested);
+  expect(hub.calls).toEqual(['hub_update_status', 'hub_update', 'hub_update_status'].map((tool) => ({ tool, args: {}, auth: 'brain' })));
+});
+
+test('a lost or malformed hub update reply never triggers a retry or fallback', async () => {
+  const { b } = brain();
+  for (const lost of [true, false]) {
+    let calls = 0;
+    const k = kinetic({ core: b.core, fetch: (async () => {
+      calls++;
+      if (lost) throw new Error('reply lost');
+      return Response.json({ result: { content: [{ type: 'text', text: '{}' }] } });
+    }) as unknown as typeof fetch });
+    const update = k.tools.find((t) => t.spec.name === 'kinetic_hub_update')!;
+    await expect(update.run({})).rejects.toThrow('Do not ask again: kinetic_hub_update_status says how it went');
+    expect(calls).toBe(1);
+  }
+});
+
+test('a hub update the hub refuses is told as refused, not as lost, and an older hub says what it lacks', async () => {
+  const { b } = brain();
+  const answered = (result: Record<string, unknown>) => kinetic({ core: b.core, fetch: (async () => Response.json({ result })) as unknown as typeof fetch }).tools;
+  const refused = answered({ isError: true, content: [{ type: 'text', text: 'Not available' }] });
+  const before = answered({ isError: true, content: [{ type: 'text', text: 'Unknown tool' }] });
+  const run = (tools: typeof refused, name: string, args: Record<string, unknown>) => tools.find((t) => t.spec.name === name)!.run(args);
+  await expect(run(refused, 'kinetic_hub_update', {})).rejects.toThrow('the hub refused: Not available');
+  await expect(run(before, 'kinetic_hub_update', {})).rejects.toThrow('older than Kinetic 1.1');
+  await expect(run(before, 'kinetic_node_hold', { pin: 'a'.repeat(64), hold: true })).rejects.toThrow('older than Kinetic 1.1');
+});

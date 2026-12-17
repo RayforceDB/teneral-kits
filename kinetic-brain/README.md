@@ -88,8 +88,13 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch) |
 | `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
 | `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
+| `kinetic_hub_update_status` | `hub_update_status` (1.1) | The hub's own version, the newest release, automatic updates on or off, and where an update stands |
+| `kinetic_hub_update` | `hub_update` (1.1) | Ask the host's updater to install the newest release now, when the owner asks |
 | `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run), each project with the free agents that may take its work, each node's toolchains (`tools`) and what open tasks require that no free node has (`notes`) |
 | `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them, with their toolchains; with `pin`, one with its attempts and history |
+| `kinetic_node_hold` | `node_hold` | Set `hold` to `true` to hold a node, `false` to resume it (not `node.release`) |
+| `kinetic_node_resources` | `node_resources` | Read one node's resource usage |
+| `kinetic_node_cleanup` | `node_cleanup` | Omit `preview` for a dry run; supply the exact preview id to apply |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
@@ -122,6 +127,12 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
+
+A hub update restarts the hub, so the reply to `kinetic_hub_update` may be lost: the request is not
+repeated, `kinetic_hub_update_status` says how it went. The `kinetic_node_*` tools take a node's whole
+`pin` from `kinetic_nodes`. A cleanup is two calls: one with the pin alone gives the plan and its
+`preview` id, one with that id applies that plan and no other. After a lost reply, look
+(`kinetic_nodes`, `kinetic_node_resources`) before asking again.
 
 Roles are the hub's catalog (triage, design, fix, docs, review, verify, benchmark; `kinetic_guide` says
 when to use each), lasting ways of working. Whatever belongs to one task goes in its `instructions`, in three parts: Goal, Must not change, Done

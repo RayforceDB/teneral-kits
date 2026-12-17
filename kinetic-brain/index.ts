@@ -30,6 +30,11 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 const SINCE: Record<string, [string, string]> = {
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'],
+  node_hold: ['1.1', 'holding nodes from its tools'],
+  node_resources: ['1.1', 'a node\'s resources'],
+  node_cleanup: ['1.1', 'cleaning a node\'s scratch'],
+  hub_update_status: ['1.1', 'updates of the hub'],
+  hub_update: ['1.1', 'updates of the hub'],
 };
 /** What a tool says on a hub older than the tool: that it is missing there, and what serves instead. */
 const older = (err: unknown, tool: string, instead: string): Error => {
@@ -258,7 +263,46 @@ export function kinetic(o: KitOptions) {
     try { return await hub.call(hubTool, args, signal); } catch (err) { throw older(err, hubTool, instead); }
   };
 
+  // Unlike picked(), never coerce or silently drop a node argument, especially preview: dropped, an apply would read as a dry run.
+  const pin = { ...S, pattern: '^[0-9a-f]{64}$', description: 'Full node pin from kinetic_nodes (64 lowercase hex digits)' };
+  const nodeTool = (name: 'node_hold' | 'node_resources' | 'node_cleanup', description: string, fields: Row = {}): Tool => {
+    const properties = { pin, ...fields };
+    return {
+      spec: { name: `kinetic_${name}`, description, parameters: obj(properties, name === 'node_hold' ? ['pin', 'hold'] : ['pin']) },
+      ...(name === 'node_resources' ? { idempotent: true, scripted: true } : {}),
+      run: async (args, _ctx, signal) => {
+        if (!isRow(args)) throw new Error(`unexpected arguments for ${name}`);
+        const { full: _full, ...a } = args;
+        if (Object.keys(a).some((k) => !Object.hasOwn(properties, k))) throw new Error(`unexpected arguments for ${name}`);
+        if (typeof a.pin !== 'string' || !/^[0-9a-f]{64}$/.test(a.pin)) throw new Error('pin must be 64 lowercase hex digits');
+        if (name === 'node_hold' && typeof a.hold !== 'boolean') throw new Error('hold must be a boolean');
+        if ('preview' in a && (typeof a.preview !== 'string' || !a.preview.trim())) throw new Error('preview must be a nonblank string or omitted');
+        return shown(args, await newer(name, a, 'The board\'s Nodes view shows and holds nodes.', signal));
+      },
+    };
+  };
+
+  const updateTool = (name: 'hub_update_status' | 'hub_update', description: string): Tool => ({
+    spec: { name: `kinetic_${name}`, description, parameters: obj({}) },
+    ...(name === 'hub_update_status' ? { idempotent: true, scripted: true } : {}),
+    run: async (args, _ctx, signal) => {
+      if (!isRow(args) || Object.keys(args).some((k) => k !== 'full')) throw new Error(`${name} takes no arguments`);
+      const look = 'On the hub\'s host, kinetic-hub status and kinetic-hub update do the same.';
+      if (name === 'hub_update_status') return shown(args, await newer(name, {}, look, signal));
+      let state: unknown;
+      try { state = await newer(name, {}, look, signal); } catch (err) {
+        // A refusal says that nothing was begun. Anything else may be the hub going down for the very update.
+        if (err instanceof Error && /^(the hub refused|this hub has no)/.test(err.message)) throw err;
+        throw new Error('The hub\'s answer was lost, as it is when the hub restarts for the update. Do not ask again: kinetic_hub_update_status says how it went.');
+      }
+      if (!isRow(state) || typeof state.phase !== 'string') throw new Error('The hub\'s answer is not an update\'s state. Do not ask again: kinetic_hub_update_status says how it went.');
+      return shown(args, state);
+    },
+  });
+
   const tools: Tool[] = [
+    updateTool('hub_update_status', 'Read the hub update state: running version, automatic updates, phase, target version, detail and timestamp (at).'),
+    updateTool('hub_update', 'Request a manual hub update only when the owner asks. The hub may restart. Check kinetic_hub_update_status for completion; never retry an uncertain request.'),
     {
       spec: { name: 'kinetic_status', description: 'Whether the Kinetic hub\'s bus is connected, as which lead token, how far its event log was read, and the board addresses (`quiet`: below which what does not wake you is set down).', parameters: obj({}) },
       idempotent: true, scripted: true,
@@ -332,6 +376,10 @@ export function kinetic(o: KitOptions) {
         return shown(args, typeof a.pin === 'string' ? await hub.call('node_get', { pin: a.pin }, signal) : await hub.call('nodes_list', {}, signal));
       },
     },
+    nodeTool('node_hold', 'Hold a node (true) or resume it (false, not node.release). If the outcome is unclear, inspect kinetic_nodes; do not retry.', { hold: B }),
+    nodeTool('node_resources', 'Read resource usage for one node.'),
+    nodeTool('node_cleanup', 'Omit preview for a dry run. Review the plan before applying it with the exact opaque preview id for this pin. Never retry an uncertain outcome.',
+      { preview: { ...S, pattern: '\\S', description: 'Exact preview id returned by the dry run; supplying it applies cleanup' } }),
     passing('kinetic_contributors', 'contributors_list', 'The hub\'s contributors: what each did, their credits and usage.', obj({}), { reads: true }),
     passing('kinetic_usage', 'usage_summary', 'Tokens and cost summed by task, contributor, project or role.', obj({ by: { type: 'string', enum: ['task', 'contributor', 'project', 'role'] } }, ['by']), { reads: true }),
     passing('kinetic_waiting', 'waiting_list', 'The approval requests that wait on a person: what the agent asked, on which task and in which room, with the request\'s number for kinetic_decide.', obj({}), { reads: true }),
