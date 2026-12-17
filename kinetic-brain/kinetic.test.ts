@@ -357,6 +357,19 @@ test('new issues and pull requests, talk, checks and results are set down quietl
   await k.bus.digest();
   expect(quiet().at(-1)).toMatchObject({ about: 'https://hub.test/log/projects', text: `Kinetic #${at + 3} items.digest: 1 change in octo/proj (https://hub.test/p/octo/proj):\n- #3 "Crash on start" commented by @carol: Still crashes on ARM.` });
   expect(b.got).toHaveLength(1);
+  // As the hub sends them: the check in a row of its own, and all the checks of the head beside it.
+  hub.push('result.checks', '7', { task: '7', repo: 'octo/proj', number: 12, check: { source: 'check_suite', name: 'github-actions', conclusion: 'success' }, checks: 'pending', failing: [] });
+  hub.push('result.checks', '7', { task: '7', repo: 'octo/proj', number: 12, check: { name: 'lint', conclusion: 'failure' }, checks: 'failure', failing: ['lint'] });
+  hub.push('item.checks', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', task: 7, check: { name: 'lint', conclusion: 'timed_out' }, checks: 'failure' });
+  hub.push('item.checks', 'octo/proj#4', { repo: 'octo/proj', number: 4, kind: 'pr', title: 'Other', check: { name: 'build', conclusion: 'success' }, checks: 'pending' });
+  await until(() => k.bus.status().seq === at + 14);
+  await k.bus.settled();
+  expect(quiet().at(-3)?.text).toEndWith('check github-actions ended success; all its checks: pending.');
+  expect(quiet().at(-2)?.text).toEndWith('check lint ended failure; all its checks: failure.');
+  expect(quiet().at(-1)).toMatchObject({ about: 'https://hub.test/log/t/7' });
+  expect(quiet().at(-1)?.text).toEndWith('check lint ended timed_out; all its checks: failure.');
+  await k.bus.digest();
+  expect(quiet().at(-1)?.text).toContain('- #4 check build ended success; all its checks: pending');
 });
 
 test('what the brain does to items goes to the hub as its tools name it, and its own comments are not told back', async () => {
@@ -435,7 +448,7 @@ test('updates, closings and passing checks are gathered into one quiet digest a 
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at });
   await k.bus.digest();
   expect(x.quiet().slice(1).map((q) => [q.about, q.text])).toEqual([
-    ['https://hub.test/log/projects', `Kinetic #${at + 1}-${at + 4} items.digest: 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks success`],
+    ['https://hub.test/log/projects', `Kinetic #${at + 1}-${at + 4} items.digest: 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks ended success`],
     ['https://hub.test/log/projects', `Kinetic #${at + 5} items.digest: 1 change in octo/lib (https://hub.test/p/octo/lib):\n- #2 "Old idea" closed by @bob`],
   ]);
   expect(b.got).toHaveLength(1);

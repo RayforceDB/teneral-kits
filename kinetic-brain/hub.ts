@@ -141,6 +141,18 @@ const labelsOf = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap((l) => 
 export const EXCEPTIONS = new Set(['lead-decides', 'overlaps', 'failed']);
 
 /**
+ * How a check ended, as `item.checks` and `result.checks` carry it: the hub puts the check in a row of its own (`check`: its name and
+ * conclusion) and says beside it how all the checks of that head stand (`checks`). One that passed is not a head that passed, so both
+ * are told. Read at the top level alone, every outcome was "?": all 312 a lead was told by 17 Dec 2026.
+ */
+export function checked(d: Row): { result: string; text: string } {
+  const check = isRow(d.check) ? d.check : d;
+  const name = str(check.name, 100), all = str(d.checks, 40);
+  const result = str(check.conclusion, 40) || str(check.state, 40) || 'unknown';
+  return { result, text: `${name === '' ? 'checks' : `check ${name}`} ended ${result}${all === '' ? '' : `; all its checks: ${all}`}` };
+}
+
+/**
  * What one hub event is to the lead: woken (`wake`), set down quietly (an address below /log, or a digest
  * entry), or null for what is not told at all. A pure reading of the event, but for the task it looks up
  * when a task stumbles, and what it remembers so as not to say one thing twice.
@@ -287,9 +299,9 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return { text: `#${n} "${str(d.title, 80)}" ${what === 'reviewed' ? `reviewed${verdict}` : 'commented'} by ${by}${said === '' ? '' : `: ${said.length > 160 ? `${said.slice(0, 160)} [...]` : said}`}`, digest: repo };
         }
         if (what === 'checks') {
-          const result = str(d.conclusion, 40) || str(d.state, 40) || '?';
-          if (live !== null && /fail|error|timed_out|cancel|action_required/i.test(result)) return quiet(`${head(e, 'item.checks')}: the checks of ${ref}${on} ended ${result}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, at.task(live.id));
-          return { text: `#${n} checks ${result}${live === null ? '' : ` (task ${live.id})`}`, digest: repo };
+          const c = checked(d);
+          if (live !== null && /fail|error|timed_out|cancel|action_required/i.test(c.result)) return quiet(`${head(e, 'item.checks')}: ${ref}${on}: ${c.text}.`, at.task(live.id));
+          return { text: `#${n} ${c.text}${live === null ? '' : ` (task ${live.id})`}`, digest: repo };
         }
         if (what === 'closed') {
           const how = d.merged === true ? 'merged' : 'closed';
@@ -314,7 +326,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return quiet(`${head(e, e.type)}: ${whose} was ${merged ? 'merged' : 'closed without merging'}${author === '' ? '' : ` by @${author}`}.${text === '' ? '' : `\n${quoted(text, 800)}`}`, at.task(task));
         }
         if (e.type === 'result.reviewed') return quiet(`${head(e, 'result.reviewed')}: ${author === '' ? 'someone' : `@${author}`} reviewed ${whose}: ${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'}.${text === '' ? '' : `\n${quoted(text, 1500)}`}`, at.task(task));
-        return quiet(`${head(e, 'result.checks')}: the checks of ${whose} ended ${str(d.conclusion, 40) || str(d.state, 40) || '?'}${typeof d.name === 'string' ? ` (${str(d.name, 100)})` : ''}.`, at.task(task));
+        return quiet(`${head(e, 'result.checks')}: ${whose}: ${checked(d).text}.`, at.task(task));
       }
       // Agents free with nothing to take: fine, and set down once until they are busy again, not too often.
       case 'hub.busy': idle = false; return null;
