@@ -14,15 +14,18 @@
 //     GitHub comment or review that calls @lead, an approval request an agent waits on, a draft out of
 //     writer rounds (draft.asked), the default branch red (project.ci_failed), a pull request of Kinetic's
 //     turning ready to merge (pr.status), a task abandoned or stumbling again and again (two failures, or
-//     three releases), and hub.underused entries the hub left to the lead (not_autofilled lead-decides,
-//     overlaps or failed), each told once;
+//     three releases), and hub.underused when it asks (Kinetic 1.8: ask): what free agents could do next,
+//     asked again by the hub until the lead has answered each entry. A hub before 1.8 does not ask: the entries
+//     it left to the lead (not_autofilled lead-decides, overlaps or failed) wake it, each told once;
 //   - everything else is set down quietly, whatever the lead's intentions name: under https://HUB/log/...
 //     (the board address it concerns, below /log), which nothing names unless the lead writes it out. New
 //     issues and pull requests (the hub triages them), checks, blockers, draft.ready on a hub that publishes it itself, tasks opened, done or
-//     released once, results, idle and low capacity, routine hub.underused, hub.used, action.autofill, rules
+//     released once, results, idle and low capacity, hub.underused that does not ask, hub.used, action.autofill, rules
 //     that fired, holds. Updates, closings and checks no task waits on are gathered into one digest a project.
 //
 // Journal entries, checkpoints, usage, nodes and the lead's own messages and comments are not told at all.
+
+import { entryLine } from './brief';
 
 /** The parts of the body's core this kit uses. */
 export interface Core {
@@ -369,6 +372,15 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const mine = top.filter((x) => EXCEPTIONS.has(str(x.not_autofilled, 40)));
         const fresh = mine.filter((x) => !woken.has(key(x)));
         const free = typeof d.free === 'number' ? d.free : 0;
+        if ('ask' in d) {
+          // Kinetic 1.8: the hub holds the question. Asked, every entry is told, however often it was before; between questions it is news.
+          if (!isRow(d.ask)) return quiet(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} beside ${str(d.takeable_backlog, 10) || '?'} takeable backlog entries; the hub asks you about them when it is time.`, at.tasks);
+          const again = typeof d.ask.again === 'number' ? d.ask.again : 0;
+          return wake(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} wait on you. ${top.length} backlog entr${top.length === 1 ? 'y has' : 'ies have'} no answer from you${again > 0 ? ` (${again} asked before)` : ''}:\n${top.slice(0, 30).map((x) => `- ${entryLine(x)}`).join('\n')}\n`
+            + 'Answer each now; the hub asks again until you have. Give it: kinetic_give {repo, number, role: next_role, why} with instructions and context (step round: kinetic_draft_round {repo, number, from, why}). '
+            + 'Not yet: kinetic_backlog_decide, defer, until what it waits for ("#12" that it overlaps, or a time); the hub brings it back then. Not at all: skip, with why. A person\'s to decide: kinetic_ask. '
+            + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.');
+        }
         const line = (x: Row): string => {
           const takers = Array.isArray(x.takers) ? x.takers.filter(isRow).map((t) => str(t.name, 40) || str(t.pin, 40)).slice(0, 4) : [];
           const overlaps = Array.isArray(x.overlaps) ? x.overlaps.filter(isRow).map((v) => `#${str(v.number, 20)}`) : [];

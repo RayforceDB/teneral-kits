@@ -37,9 +37,10 @@ so after a restart or a lost connection it subscribes with `since` and is told w
 and nothing twice. The first time it reaches a hub, what lies in the hub's log is the past: it is told
 once that it is now the lead, and then only what follows.
 
-Since Kinetic 1.6 the hub watches every event and does the routine itself: it triages new issues and
-gives fixes after triage from the backlog (auto-fill), its rules open reviews, and it asks people about
-spent rounds and a red default branch. Every turn of the lead is a whole request to its model, so the
+The hub watches every event and does the mechanical part itself: its rules open reviews and fix rounds,
+it finds each task a node, and it asks people about spent rounds and a red default branch. What free
+agents do next is the lead's to choose (Kinetic 1.8): the hub asks, and keeps asking until it has an
+answer; only what the lead leaves unanswered for half an hour does it give itself (auto-fill). Every turn of the lead is a whole request to its model, so the
 kit wakes it only for what needs its judgement, and sets everything else down where it can be read back.
 
 **Woken**, whatever the agent's intentions name, gathered for `wake_seconds` (90 by default) after the
@@ -54,7 +55,8 @@ first and told as one line, so that a burst is one turn:
 | The default branch red at a commit (`project.ci_failed`, projects that watch their CI) | find what broke it; a fix on its issue for an executor, a hold on what would land on top |
 | A pull request Kinetic opened turning ready to merge (`pr.status`) | merge it if the norms allow, or hold it |
 | A task that failed twice or was released three times, or was abandoned | instructions, requires, role, or cancel |
-| `hub.underused` entries the hub left to the lead (`not_autofilled` `lead-decides`: reviews, rounds, relooks, people's pull requests; `overlaps`; `failed`), each entry once, with its next step, why and takers | give each its next step (`kinetic_give` with `next_role` and the entry's why; a round with `kinetic_draft_round`), skip overlaps and failures it cannot resolve, never more work on items in flight |
+| `hub.underused` when it asks (Kinetic 1.8: `ask`): free agents and the backlog entries nobody answered, all at once, asked again by the hub (10, 20, 40, then every 60 minutes) until each is answered | give each its next step (`kinetic_give` with `next_role` and why; a round with `kinetic_draft_round`), let a person decide (`kinetic_ask`), or `kinetic_backlog_decide`: defer until something, or skip. The hub keeps the answer and brings the entry back when its time comes |
+| On a hub before 1.8, the entries `hub.underused` left to the lead (`lead-decides`, `overlaps`, `failed`), each once | the same, deferring in the item's room |
 
 **Set down quietly**, whatever the agent's intentions name: everything else, as a note of
 `kit.quiet.v1` (the body's) about the board address it concerns below `https://HUB/log`
@@ -62,7 +64,7 @@ first and told as one line, so that a burst is one turn:
 writes it out. Among them: new issues and pull requests (the hub triages them), tasks opened, started,
 done, released once, results merged or closed, failing checks, `pr.status` blockers, holds, `draft.ready`
 (publish ready drafts with `kinetic_draft_publish` where the hub does not), drafts published or closed,
-rules that fired, `hub.idle` (once an idle spell), `hub.low`, routine `hub.underused` and talk in rooms
+rules that fired, `hub.idle` (once an idle spell), `hub.low`, `hub.underused` that does not ask and talk in rooms
 that is not for the lead. Updates, closings and checks no task waits on, and talk on items no task
 names, are gathered for two minutes (or thirty of them) into one digest line a project,
 `Kinetic #FIRST-LAST items.digest`, set down the same way. `hub.used`, journal entries, checkpoints,
@@ -88,6 +90,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch) |
 | `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
 | `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
+| `kinetic_backlog_decide` | `backlog_decide` (1.8) | Answers to entries not given now, up to 30 at once: `defer` with `until` (items, a time), `skip`, each with `why` |
 | `kinetic_hub_update_status` | `hub_update_status` (1.1) | The hub's own version, the newest release, automatic updates on or off, and where an update stands |
 | `kinetic_hub_update` | `hub_update` (1.1) | Ask the host's updater to install the newest release now, when the owner asks |
 | `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run), each project with the free agents that may take its work, each node's toolchains (`tools`) and what open tasks require that no free node has (`notes`) |
@@ -143,11 +146,11 @@ numbers the agent cannot follow; how much of an issue a writer does is `scope`, 
 a project's lasting need, and the operators decide.
 
 The lead keeps four rules: what the hub wakes it for is never left unanswered; every node is used (it
-places the backlog entries the hub leaves to it); no work for work's sake (idle agents are fine, nothing
+answers each backlog entry the hub asks about); no work for work's sake (idle agents are fine, nothing
 more goes to items in flight); and each task gets the best role and brief, its instructions saying why
-this way and its context the work it builds on. The hub does the mechanical part: auto-fill gives
-`triage` to untriaged issues and `fix` after a triage with acceptance lines, one per free slot, never on
-overlapping paths. The lead handles exceptions, priorities, people, scope and roles, and never writes,
+this way and its context the work it builds on. Under it the hub's
+auto-fill is a net: `triage` and `fix` after a triage with acceptance lines, when the lead has not
+answered for long. The lead chooses what comes next and handles exceptions, priorities, people, scope and roles, and never writes,
 pushes or fixes code itself: a conflict, a red check or a finding is a round for an executor.
 
 An issue's work stays inside Kinetic as a draft until it is ready. One writer per item; its result is the

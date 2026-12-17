@@ -1,4 +1,4 @@
-import { backlogBrief, brief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
+import { backlogBrief, brief, decisionsBrief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
 import { board, connection, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
 
 // The lead of a Kinetic hub (its brain before Kinetic 1.2), as a teneral agent holds it: a sensor on the
@@ -29,7 +29,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 /** The version of Kinetic that brought a hub tool, and what it brought, for what an older hub is told it lacks. */
 const SINCE: Record<string, [string, string]> = {
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
-  draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'],
+  draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
   node_hold: ['1.1', 'holding nodes from its tools'],
   node_resources: ['1.1', 'a node\'s resources'],
   node_cleanup: ['1.1', 'cleaning a node\'s scratch'],
@@ -358,7 +358,7 @@ export function kinetic(o: KitOptions) {
     {
       spec: {
         name: 'kinetic_backlog',
-        description: 'The real backlog (Kinetic 1.6): items of the active projects with a next step for agents and nothing in flight, one line each: step (triage, fix, review, round, relook) and next_role, why from the records, how long it waited, whether a person waits, overlaps with live work, and the free node to assign or those that may take it; what was left out (in flight, held, asked, out of rounds) counted. The hub auto-fills triage and fixes after triage by itself; reviews, rounds, relooks and people\'s pull requests are yours. `repo` for one project; `limit` (10 by default, at most 50).',
+        description: 'The real backlog (Kinetic 1.6): items of the active projects with a next step for agents and nothing in flight, one line each: step (triage, fix, review, round, relook) and next_role, why from the records, how long it waited, whether a person waits, overlaps with live work, and the free node to assign or those that may take it; what was left out (in flight, held, asked, out of rounds, decided) counted, and what you decided on. Each entry is yours to answer: kinetic_give, kinetic_draft_round, kinetic_ask or kinetic_backlog_decide; the hub gives routine ones itself only when you leave them unanswered for long. `repo` for one project; `limit` (10 by default, at most 50).',
         parameters: obj({ repo: { type: 'string', description: 'OWNER/REPO: only that project' }, limit: { ...I, minimum: 1, maximum: 50 } }),
       },
       idempotent: true, scripted: true,
@@ -366,6 +366,20 @@ export function kinetic(o: KitOptions) {
         const a = picked(args, obj({ repo: S, limit: I }));
         if (a.limit === undefined && !(isRow(args) && args.full === true)) a.limit = 10;
         return shown(args, await newer('backlog', a, 'kinetic_capacity and kinetic_items {live: false} show what waits.', signal), backlogBrief);
+      },
+    },
+    {
+      spec: {
+        name: 'kinetic_backlog_decide',
+        description: 'Answer backlog entries you do not give now (Kinetic 1.8), several at once. defer: not yet, with `until`: the items it waits for ("#12", "owner/repo#12") and at most one time (ISO, seven days ahead at most); the hub brings it back when they are closed or the work in flight on them ended, at the time, or after a week. skip: not to be done; back only when a person says something new on it. The hub keeps the decision and `why`, so you need not remember it. Answers one line each: taken, or NOT taken and why.',
+        parameters: obj({ decisions: { type: 'array', minItems: 1, maxItems: 30, items: obj({ repo, number, decision: { type: 'string', enum: ['defer', 'skip'] }, until: { type: 'array', items: S, maxItems: 10 }, why: { type: 'string', description: 'In a sentence, up to 500 characters' } }, ['repo', 'number', 'decision', 'why']) } }, ['decisions']),
+      },
+      run: async (args, _ctx, signal) => {
+        let decisions = isRow(args) ? args.decisions : undefined;
+        if (typeof decisions === 'string') { try { decisions = JSON.parse(decisions); } catch { /* refused below */ } }
+        if (isRow(decisions)) decisions = [decisions];
+        if (!Array.isArray(decisions) || decisions.length === 0 || !decisions.every(isRow)) throw new Error('decisions is a list of {repo, number, decision: "defer" | "skip", until, why}');
+        return shown(args, await newer('backlog_decide', { decisions }, 'Say in the item\'s room why it waits, and keep what it waits for on your agenda.', signal), decisionsBrief);
       },
     },
     {

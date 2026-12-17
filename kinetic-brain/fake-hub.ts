@@ -43,7 +43,7 @@ function notesOn(text: unknown, context: unknown): string[] {
 }
 
 /** The tools Kinetic 1.2 and later brought for its lead: a hub before them answers Unknown tool. */
-const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask', 'draft_round', 'pr_hold', 'pr_release', 'backlog']);
+const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask', 'draft_round', 'pr_hold', 'pr_release', 'backlog', 'backlog_decide']);
 
 /** A backlog as Kinetic 1.6 gives it: one entry a person waits on, one fix after triage, a round. */
 export function backlogOf(): Row {
@@ -252,6 +252,9 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const b = backlogOf(), entries = (b.entries as Row[]).filter((e) => a.repo === undefined || e.repo === a.repo);
         return { ...b, entries: entries.slice(0, typeof a.limit === 'number' ? a.limit : 50) };
       }
+      // Kinetic 1.8: the lead's answers, each on its own.
+      case 'backlog_decide': return { decisions: (a.decisions as Row[]).map((d) => (d.decision === 'defer' && d.until === undefined ? { repo: d.repo, number: d.number, error: 'defer needs until' }
+        : { repo: d.repo, number: d.number, next_role: 'fix', decision: d.decision, ...(d.until ? { until: d.until } : {}) })) };
       case 'draft_round': {
         if (a.from !== 'review' && a.from !== 'checks') throw new Refusal('from is review or checks');
         if (typeof a.why !== 'string' || a.why.trim() === '') throw new Refusal('why is 1 to 500 characters: what the round answers');
