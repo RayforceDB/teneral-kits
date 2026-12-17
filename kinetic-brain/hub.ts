@@ -376,7 +376,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           // Kinetic 1.8: the hub holds the question. Asked, every entry is told, however often it was before; between questions it is news.
           if (!isRow(d.ask)) return quiet(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} beside ${str(d.takeable_backlog, 10) || '?'} takeable backlog entries; the hub asks you about them when it is time.`, at.tasks);
           const again = typeof d.ask.again === 'number' ? d.ask.again : 0;
-          return wake(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} wait on you. ${top.length} backlog entr${top.length === 1 ? 'y has' : 'ies have'} no answer from you${again > 0 ? ` (${again} asked before)` : ''}:\n${top.slice(0, 10).map((x) => `- ${entryLine(x)}`).join('\n')}\n`
+          return wake(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} wait on you. ${top.length} backlog entr${top.length === 1 ? 'y has' : 'ies have'} no answer from you${again > 0 ? ` (${again} asked before)` : ''}:\n${top.slice(0, 30).map((x) => `- ${entryLine(x)}`).join('\n')}\n`
             + 'Answer each now; the hub asks again until you have. Give it: kinetic_give {repo, number, role: next_role, why} with instructions and context (step round: kinetic_draft_round {repo, number, from, why}). '
             + 'Not yet: kinetic_backlog_decide, defer, until what it waits for ("#12" that it overlaps, or a time); the hub brings it back then. Not at all: skip, with why. A person\'s to decide: kinetic_ask. '
             + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.');
