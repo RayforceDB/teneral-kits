@@ -7,7 +7,8 @@ import type { Server, ServerWebSocket } from 'bun';
 // private instructions (item_give's, pending until the task opens; task_instruct's), context and scope as the hub does, and
 // what a task requires on a node (item_give's, task_instruct's, a role's default). Pull requests' merge pictures
 // (pr_status, prs_status) are canned, or the test's own in `prs`; task_republish and metrics answer as the hub would, and so do
-// Kinetic 1.2's guide, draft_status, draft_publish and ask (an older hub answers Unknown tool).
+// Kinetic 1.2's guide, draft_status, draft_publish and ask, 1.3's draft_round, 1.5.2's pr_hold and pr_release and 1.6's
+// backlog (an older hub answers Unknown tool; `lacks` names tools a hub of the test does not have).
 
 type Row = Record<string, unknown>;
 export interface Ev { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -41,11 +42,24 @@ function notesOn(text: unknown, context: unknown): string[] {
   return notes;
 }
 
-/** The tools Kinetic 1.2 brought for its lead: a hub before it answers Unknown tool. */
-const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask']);
+/** The tools Kinetic 1.2 and later brought for its lead: a hub before them answers Unknown tool. */
+const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask', 'draft_round', 'pr_hold', 'pr_release', 'backlog']);
+
+/** A backlog as Kinetic 1.6 gives it: one entry a person waits on, one fix after triage, a round. */
+export function backlogOf(): Row {
+  return {
+    total: 3, takeable: 3, fillable: 2, free: 2, computed_at: Date.now(), excluded: { in_flight: 4, held: 1, asked: 0, out_of_rounds: 0 },
+    projects: [{ repo: 'octo/proj', entries: 3, source: 'github', fetched_at: Date.now(), truncated: false }],
+    entries: [
+      { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', url: 'https://github.com/octo/proj/pull/9', author: 'bob', next_role: 'review', step: 'triage', why: "@bob's pull request, no Kinetic task yet", since: 0, age_ms: 7_200_000, people: true, requires: [], overlaps: [], takers: [{ pin: 'p1', name: 'atlas' }], assign: { pin: 'p1', name: 'atlas' } },
+      { repo: 'octo/proj', number: 4, kind: 'issue', title: 'Docs typo', url: 'https://github.com/octo/proj/issues/4', author: 'dave', next_role: 'fix', step: 'fix', why: 'triage (task 6) finished with PATHS docs/, 1 ACCEPT; no writer since', since: 0, age_ms: 600_000, people: false, requires: ['make'], overlaps: [{ number: 3, paths: ['docs/'] }], paths: ['docs/'], accept: 1, takers: [{ pin: 'p1', name: 'atlas' }] },
+      { repo: 'octo/proj', number: 3, kind: 'issue', title: 'Crash on start', url: 'https://github.com/octo/proj/issues/3', author: 'carol', next_role: 'fix', step: 'round', why: 'checks fail at Kinetic\'s head of #40', since: 0, age_ms: 60_000, people: false, requires: [], overlaps: [], round: { from: 'checks', pull: 40 }, takers: [{ pin: 'p2', name: 'borealis' }], assign: { pin: 'p2', name: 'borealis' } },
+    ],
+  };
+}
 
 /** older: a hub from before the topic capacity (and rules), which refuses both and has none of 1.2's tools; 'rules': one from before pipeline rules only. */
-export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | 'rules' }) {
+export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | 'rules'; lacks?: string[] }) {
   const events: Ev[] = [];
   const sockets = new Set<ServerWebSocket<Peer>>();
   const calls: { tool: string; args: Row; auth: string | null }[] = [];
@@ -72,6 +86,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   const requires = new Map<string, string[]>();
   /** Pull requests' merge pictures by `OWNER/REPO#N`, as pr_status answers them; one not set is a plausible canned one. */
   const prs = new Map<string, Row>();
+  /** Holds on merges by `OWNER/REPO#N`, as pr_hold keeps them. */
+  const holds = new Map<string, Row>();
   let connections = 0;
 
   const send = (ws: ServerWebSocket<Peer>, m: Row): void => { ws.send(JSON.stringify({ jsonrpc: '2.0', ...m })); };
@@ -152,6 +168,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const at = `${a.repo}#${a.number}`;
         if (name === 'item_merge') {
           if (i.kind !== 'pr') throw new Refusal(`${at} is an issue, not a pull request`);
+          const h = holds.get(at);
+          if (h !== undefined) throw new Refusal(`${at} is held on the hub by ${h.by} (${h.by_kind}): ${h.why}. Settle that, then release it with pr_release (a lead releases only what a lead held; force does not go past a hold)`);
           if (i.state !== 'open') throw new Refusal(`${at} is closed`);
           if (i.checks === 'pending' && a.force !== true) throw new Refusal(`${at} is not ready: checks pending: test. Wait for them, or pass force: true if the owner said to merge anyway`);
           i.state = 'closed'; i.merged = true;
@@ -207,7 +225,35 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const set = prs.get(`${a.repo}#${a.number}`);
         if (set !== undefined) return set;
         if (typeof a.repo !== 'string' || typeof a.number !== 'number') throw new Refusal('repo is OWNER/NAME and number an integer');
-        return prStatus(a.repo, a.number);
+        const p = prStatus(a.repo, a.number), h = holds.get(`${a.repo}#${a.number}`) ?? null;
+        return h === null ? p : { ...p, held: h, blockers: [{ kind: 'held', detail: `held by ${h.by} (${h.by_kind}): ${h.why}` }, ...(p.blockers as Row[])] };
+      }
+      // Kinetic 1.5.2: holds on the hub, never on GitHub.
+      case 'pr_hold': {
+        if (typeof a.why !== 'string' || a.why.trim() === '' || a.why.length > 500) throw new Refusal('why is 1 to 500 characters saying what has to be settled before it may be merged');
+        const h = { by: brain, by_kind: 'lead', why: a.why.trim(), at: Date.now() };
+        holds.set(`${a.repo}#${a.number}`, h);
+        push('pr.held', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, ...h });
+        return { repo: a.repo, number: a.number, held: h };
+      }
+      case 'pr_release': {
+        const h = holds.get(`${a.repo}#${a.number}`);
+        if (h === undefined) throw new Refusal(`${a.repo}#${a.number} is not held`);
+        if (h.by_kind !== 'lead') throw new Refusal(`${a.repo}#${a.number} is held by ${h.by} (${h.by_kind}): only an operator or a maintainer of ${a.repo} releases it`);
+        holds.delete(`${a.repo}#${a.number}`);
+        push('pr.released', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, by: brain, by_kind: 'lead', held: h });
+        return { repo: a.repo, number: a.number, released: h };
+      }
+      // Kinetic 1.6: the real backlog.
+      case 'backlog': {
+        const b = backlogOf(), entries = (b.entries as Row[]).filter((e) => a.repo === undefined || e.repo === a.repo);
+        return { ...b, entries: entries.slice(0, typeof a.limit === 'number' ? a.limit : 50) };
+      }
+      case 'draft_round': {
+        if (a.from !== 'review' && a.from !== 'checks') throw new Refusal('from is review or checks');
+        if (typeof a.why !== 'string' || a.why.trim() === '') throw new Refusal('why is 1 to 500 characters: what the round answers');
+        if (a.number !== 3 && a.number !== 40) throw new Refusal(`${a.repo}#${a.number} has no draft with a pull request`);
+        return { repo: a.repo, number: 3, pull: 40, round: 1, task: String(nextTask++), findings: ['C1'] };
       }
       case 'prs_status': {
         const all = prs.size > 0 ? [...prs.values()] : [prStatus('octo/proj', 12)];
@@ -308,7 +354,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       if (m.method !== 'tools/call') return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found' } });
       const name = String(params.name), args = (params.arguments ?? {}) as Row;
       calls.push({ tool: name, args, auth: brain });
-      if (o.older === true && V12.has(name)) return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `Unknown tool ${name}` } });
+      if ((o.older === true && V12.has(name)) || o.lacks?.includes(name)) return Response.json({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: `Unknown tool ${name}` } });
       try {
         const value = tool(name, args, brain);
         return ok({ content: [{ type: 'text', text: JSON.stringify(value) }] });
@@ -351,7 +397,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs,
+    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs, holds,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */
