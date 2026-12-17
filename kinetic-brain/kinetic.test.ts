@@ -841,6 +841,9 @@ test('the lead reads the playbook and drafts, publishes a ready draft with why, 
   await expect(tool('kinetic_draft_publish').run({ repo: 'octo/proj', number: 3 })).rejects.toThrow('missing argument: why');
   expect(JSON.parse(await tool('kinetic_draft_publish').run({ full: true, repo: 'octo/proj', number: 3, why: 'review approved revision 2 with RAN lines' }))).toMatchObject({ published: true, pull_url: 'https://github.com/octo/proj/pull/40' });
   expect(hub.calls.at(-1)).toEqual({ tool: 'draft_publish', args: { repo: 'octo/proj', number: 3, why: 'review approved revision 2 with RAN lines' }, auth: 'brain' });
+  // A consolidation names the Kinetic pull requests it replaces: they reach the hub as numbers.
+  await tool('kinetic_draft_publish').run({ full: true, repo: 'octo/proj', number: 3, why: 'consolidation reviewed', supersedes: [2953, 2864] });
+  expect(hub.calls.at(-1)).toEqual({ tool: 'draft_publish', args: { repo: 'octo/proj', number: 3, why: 'consolidation reviewed', supersedes: [2953, 2864] }, auth: 'brain' });
   // Asking: in the item's room from repo and number; not answered yet, and said so.
   const asked = await tool('kinetic_ask').run({ full: true, who: '@alice', text: 'Keep the old flag?', options: ['keep', 'drop'], repo: 'Octo/Proj', number: 3 });
   expect(hub.calls.at(-1)).toEqual({ tool: 'ask', args: { who: 'alice', text: 'Keep the old flag?', options: ['keep', 'drop'], room: '#octo/proj/3' }, auth: 'brain' });
