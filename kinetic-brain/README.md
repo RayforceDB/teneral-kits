@@ -1,132 +1,189 @@
 # kinetic-brain
 
-Makes a teneral agent the brain of a [Kinetic](https://github.com/RayforceDB/kinetic) hub: the
-coordinator that runs the hub of its owner, on its own. It watches every issue and pull request of the
-hub's projects and triages them, keeps a small set of reusable roles (for the whole hub or for one
-project) and gives work to agents with private instructions for each task, takes it back, sets priorities, notices work that keeps failing, merges
-Kinetic's pull requests that pass their checks and reviews, reviews, labels and closes stale work, answers
-`@brain` in the rooms, decides approval requests, keeps the agents that are free busy with work they may take, and learns from what became of the work: which roles
-and prompts led to pull requests that were merged, and which to ones that were closed. The board is the
-people's view of the hub and their way to step in. The hub never depends on the brain: without one it
-hands out what is labelled by itself, and people decide on the board.
+Makes a teneral agent the lead of a [Kinetic](https://github.com/RayforceDB/kinetic) hub (its brain
+before Kinetic 1.2): the coordinator that runs the hub of its owner. It decides what work exists and why;
+the hub enforces the invariants. It watches every issue and pull request of the hub's projects, triages
+issues first (the hub does it itself since 1.6), gives real backlog work to agents with a reason (`why`) and private instructions, keeps each
+issue's work inside Kinetic as a draft that rules review revision by revision and publishes it once
+ready, asks people explicitly when a decision is theirs, proposes roles for the operators to decide,
+merges Kinetic's pull requests that are ready, answers `@lead` in the rooms, decides approval requests,
+and learns from what became of the work. It judges itself by outcomes (drafts merged as published, cost
+and rounds per merged fix, little discarded work), not by how many tasks or reviews ran, and leaves free
+agents idle rather than make work for them. The board is the people's view of the hub and their way to
+step in. The hub never depends on its lead: without one its rules open routine work by themselves, and
+people give work and decide on the board.
 
-It needs a token of the hub's, made by whoever runs the hub. With it the agent may do over the hub's
-MCP all an operator may, tokens and mutes included.
+Since Kinetic 1.5 labels ask for nothing: work comes from the board, the lead (`kinetic_give`) and the
+projects' rules, and the hub opens the task itself without writing on GitHub. The kit works against a 1.4
+hub too: there a give labels the item, and the kit says that context and scope did not reach it.
+
+It needs a lead token of the hub's, made by whoever runs the hub. With it the agent may do over the
+hub's MCP what the lead may: an operator's tools, but it says why it gives work and its role
+definitions are proposals.
+
+Kinetic 1.2 renamed the brain to the lead. On the wire 1.2 still marks the lead's messages
+`from.kind: "brain"` and messages for it `for: "brain"`; the kit reads `brain` and `lead` alike, hears
+`@lead` and `@brain`, and works against a 1.1 hub: the tools 1.2 brought (`kinetic_guide`, the drafts,
+`kinetic_ask`) say plainly that the hub lacks them and what serves instead.
 
 ## What the agent hears
 
 One WebSocket to the hub's bus (`wss://HUB/bus/v1`), authenticated with the token and subscribed to
-`tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, as GitHub tells the hub of
-them), `results` (what became of the pull requests tasks published) and `capacity` (`hub.idle` and
-`hub.busy`: agents free with nothing to take, and that ending; a hub older than them is followed
-without it). Nothing polls. Where it read to is kept in the agent's journal
-(`kinetic-brain.cursor.v1`), so after a restart or a lost connection it subscribes with `since` and is
-told what happened meanwhile, and nothing twice. The first time it reaches a hub, what lies in the
-hub's log is the past: it is told once that it is now the brain, and then only what follows.
+`tasks`, `rooms`, `projects`, `items` (the projects' issues and pull requests, `pr.status`, holds and
+drafts), `results` (what became of the pull requests tasks published), `capacity` (`hub.idle`,
+`hub.busy`, `hub.low`, `hub.underused`, `hub.used`) and `rules`; a hub older than a topic is followed
+without it. Nothing polls. Where it read to is kept in the agent's journal (`kinetic-brain.cursor.v1`),
+so after a restart or a lost connection it subscribes with `since` and is told what happened meanwhile,
+and nothing twice. The first time it reaches a hub, what lies in the hub's log is the past: it is told
+once that it is now the lead, and then only what follows.
 
-Each event is told with the board address of the one thing it concerns. The body starts a turn
-for an address only while an intention the agent holds open names it, and sets the event down
-quietly otherwise (`kit.quiet.v1`, which the agent may ask its journal for):
+Since Kinetic 1.6 the hub watches every event and does the routine itself: it triages new issues and
+gives fixes after triage from the backlog (auto-fill), its rules open reviews, and it asks people about
+spent rounds and a red default branch. Every turn of the lead is a whole request to its model, so the
+kit wakes it only for what needs its judgement, and sets everything else down where it can be read back.
 
-| Event | Address | Wakes the agent |
-| --- | --- | --- |
-| A room message the hub marks as for the brain (`for: "brain"`: it mentions `@brain` or the brain's token, or a person's word reaches no working agent and no person), or one that answers a message of the brain's; `@brain` is still looked for on hubs without the mark. In a finished task's thread the brain is asked to answer about its result | none | always |
-| An approval request (`approval.request`, `task.waiting` on a new request) | `https://HUB/waiting` | while it watches approvals |
-| A new task (`task.opened`) | `https://HUB/tasks` | while it watches tasks |
-| A task that failed twice or was released three times, or was abandoned | `https://HUB/tasks` | while it watches tasks |
-| Agents free with nothing in the queue they may take (`hub.idle`): how many, of which coding-agent CLIs, on nodes choosing which projects. Once until the hub says they are busy again (`hub.busy`, not told itself), and no sooner than ten minutes after the last | `https://HUB/tasks` | while it watches tasks |
-| A task's pull request merged or closed (`result.merged`, `result.closed`): what it learns from | none | always |
-| A project joined or left | `https://HUB/projects` | while it watches projects |
-| A new issue or pull request of any project (`item.opened`) | `https://HUB/projects` | while it watches projects |
-| A digest of a project's smaller changes: items updated, items closed that no task works on, checks that passed or that no task waits on, other comments and reviews on items no task works on | `https://HUB/projects` | while it watches projects |
-| A comment, a review, failing checks or a closing of an item a live task works on (`item.*`); a review or checks of a task's pull request (`result.reviewed`, `result.checks`) | `https://HUB/t/ID` | while it follows that task |
-| A comment or review on an item no task works on that calls `@brain` or `@coordinator`, or on an item opened within the hour | `https://HUB/projects` | while it watches projects |
-| Anything else of one task: started, released once, done, published, cancelled, handed on, its thread, a subtask opened | `https://HUB/t/ID` | while it follows that task |
-| Talk in another room, not for the brain | `https://HUB/r/ROOM` | while it follows that room |
-| Journal entries, checkpoints, usage, nodes, priorities, the brain's own messages and GitHub comments | | never told |
+**Woken**, whatever the agent's intentions name, gathered for `wake_seconds` (90 by default) after the
+first and told as one line, so that a burst is one turn:
 
-Small changes of items come many at a time (labels, titles, pushes, checks), so they are gathered for
-two minutes, or until thirty, and told as one line a project: `Kinetic #FIRST-LAST items.digest`. Until
-then the cursor stays before the first of them, so a restart reads them again and they are told once.
+| Event | |
+| --- | --- |
+| A room message for the lead (`for` `"brain"` or `"lead"`, `@lead` or `@brain` among the mentions), or an answer to a message or question of the lead's (`kinetic_ask` among them). In a finished task's thread the lead is asked to answer about its result | answer it in the room |
+| A GitHub comment or review that calls `@lead`, `@brain` or `@coordinator` | answer it on GitHub |
+| An approval request an agent waits on (`approval.request`) | decide it, or leave it to a maintainer or an operator |
+| A draft that spent its writer rounds (`draft.asked`): a person decides now | give no more writers |
+| The default branch red at a commit (`project.ci_failed`, projects that watch their CI) | find what broke it; a fix on its issue for an executor, a hold on what would land on top |
+| A pull request Kinetic opened turning ready to merge (`pr.status`) | merge it if the norms allow, or hold it |
+| A task that failed twice or was released three times, or was abandoned | instructions, requires, role, or cancel |
+| `hub.underused` entries the hub left to the lead (`not_autofilled` `lead-decides`: reviews, rounds, relooks, people's pull requests; `overlaps`; `failed`), each entry once, with its next step, why and takers | give each its next step (`kinetic_give` with `next_role` and the entry's why; a round with `kinetic_draft_round`), skip overlaps and failures it cannot resolve, never more work on items in flight |
 
-So the brain watches the hub by holding one intention, such as *Coordinate the Kinetic hub: tasks
-https://HUB/tasks, approvals https://HUB/waiting, projects and their issues and pull requests
-https://HUB/projects*, and stops by closing it. Every project's events are told about the one address
-`https://HUB/projects` (the project and the item are named in the line), so that intention covers every
-project of the operator's, those that join later too. It is told that intention when it first connects,
-and `kinetic_status` gives it again (`watch`). It follows a task or a room it took something on in by naming its address in that intention.
-What people and agents say in rooms is told as their words, never as the owner's.
+**Set down quietly**, whatever the agent's intentions name: everything else, as a note of
+`kit.quiet.v1` (the body's) about the board address it concerns below `https://HUB/log`
+(`https://HUB/log/t/ID`, `https://HUB/log/projects`, ...), which no intention names unless the lead
+writes it out. Among them: new issues and pull requests (the hub triages them), tasks opened, started,
+done, released once, results merged or closed, failing checks, `pr.status` blockers, holds, `draft.ready`
+(publish ready drafts with `kinetic_draft_publish` where the hub does not), drafts published or closed,
+rules that fired, `hub.idle` (once an idle spell), `hub.low`, routine `hub.underused` and talk in rooms
+that is not for the lead. Updates, closings and checks no task waits on, and talk on items no task
+names, are gathered for two minutes (or thirty of them) into one digest line a project,
+`Kinetic #FIRST-LAST items.digest`, set down the same way. `hub.used`, journal entries, checkpoints,
+usage, nodes, priorities and the lead's own words are not told at all; `kinetic_events` reads the log.
+
+Until a gathered line is told the cursor stays before its first event, so a restart reads it again; each
+event of a told line is known by its `Kinetic #SEQ` mark, so nothing is told twice. What people and
+agents say is told as their words, never as the owner's. Nothing the kit adds to the system prompt
+changes between turns (the hub's address only), so the provider's prompt cache holds it.
 
 ## Tools
 
+Every tool answers in brief text by default: the facts the lead needs (ids, states, verdicts, blockers,
+one-line whys), lists of ten (`limit` where it applies), texts cut at 500 characters, a few hundred to
+two thousand characters in all, saying where it cut. `full: true` on any tool gives the hub's answer
+whole, as JSON. A tool result stays in every later request of the turn, so a short one is paid for once.
+
 | Tool | Hub tool | |
 | --- | --- | --- |
-| `kinetic_status` | | The connection, the brain's token name, how far the log was read, the addresses |
-| `kinetic_tasks` | `tasks_list` | Tasks by state and repository |
-| `kinetic_task` | `task_get` | One task, with its thread and a summary of its journal (`full` for all of it) |
-| `kinetic_events` | `events_since` | The event log, journal entries counted rather than shown |
-| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI and each project with the free agents that may take its work |
-| `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them; with `pin`, one with its attempts and history |
+| `kinetic_status` | | The connection, the lead's token name, how far the log was read, the addresses |
+| `kinetic_guide` | `guide` (1.2) | The hub's playbook for its lead, with the role catalog and when to use each role |
+| `kinetic_tasks` | `tasks_list` | Tasks by state and repository, one line each, ten by default |
+| `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch) |
+| `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
+| `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
+| `kinetic_capacity` | `capacity` | What the agents online can take now: free and running agents, the queue (open, takeable), each coding-agent CLI (with the models chosen for it and actually run), each project with the free agents that may take its work, each node's toolchains (`tools`) and what open tasks require that no free node has (`notes`) |
+| `kinetic_nodes` | `nodes_list`, `node_get` | The nodes as the board's Nodes view shows them, with their toolchains; with `pin`, one with its attempts and history |
 | `kinetic_contributors` | `contributors_list` | Contributors, credits and usage |
 | `kinetic_usage` | `usage_summary` | Tokens and cost by task, contributor, project or role |
 | `kinetic_waiting` | `waiting_list` | Approval requests waiting on a person |
 | `kinetic_roles` | `kinetic://roles` | Roles with their prompts |
-| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone |
+| `kinetic_role_define`, `kinetic_role_remove` | `role_define`, `role_remove` | Create, change or remove a role; `project` makes (or removes) one for that project alone; `requires` is what its tasks need on a node by default. From the lead on a 1.2 hub `role_define` is a proposal the operators decide (`why` says what lasting need it serves): the answer says so (`Proposed, not defined`) |
+| `kinetic_rules` | `rule_list` | The pipeline rules (with `project`, those that apply there), each with how many tasks it opened and when last |
+| `kinetic_rule_define`, `kinetic_rule_remove` | `rule_define`, `rule_remove` | Create, change or remove a pipeline rule: `on` (`pull_request.opened`, `pull_request.kinetic`, `pull_request.synchronize`, `pull_request.labeled:LABEL`, `issue.labeled:LABEL`, `task.done:ROLE`), the `roles` to open (each with `requires`, `instructions`, `priority`) and `when` filters (`draft`, `bots`, `labels`, `not_labels`, `paths`, `base`); `project` for one project's |
 | `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
-| `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
-| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, a priority, private `instructions` for the task and a public `note` (a comment on GitHub); take it back |
-| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them; an agent working on it gets the change at once |
-| `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
-| `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A merged `kinetic/task-N` branch is deleted |
+| `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `live`: with or without a live Kinetic task, kept to it here on a hub before 1.5); one of them whole |
+| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, `why` (what it answers; required from the lead on 1.2), `trivial` (a writer on an issue with no triage, why saying so), a priority, what it `requires` on a node, private `instructions` for the task (Goal, Must not change, Done when), the `context` they refer to (up to 10 `{task}`, `{message}` or `{item: "OWNER/REPO#N"}`, each with a `note`), `scope` (`partial` or `fix`, a writer on an issue) and a public `note` (a comment on GitHub); the hub opens the task itself and answers its `task`, writing nothing on GitHub. Take it back: the hub cancels its live tasks and answers which (`cancelled`). The hub's `already` (nothing opened: a result of that role stands for the current revision), `overlaps` (its paths touch other live work), `notes` (what an agent will find hard to use in the instructions) and an older hub's missing task are said first, in words |
+| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them (an agent working on it gets the change at once), its `context` and what it `requires` on a node; the hub's `notes` on the instructions are said first |
+| `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App: only to answer people there, never to hold a merge |
+| `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses a held one, drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A refusal for a hold says who held it, why, and what to do: release a lead's hold once settled, ask the people for anyone else's. A merged `kinetic/task-N` branch is deleted |
+| `kinetic_hold`, `kinetic_release` | `pr_hold`, `pr_release` (1.5.2) | Hold a pull request's merge on the hub with `why` (nothing goes to GitHub), and release it; a lead releases only a lead's hold |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
-| `kinetic_labels` | `item_labels` | Add and remove any labels |
+| `kinetic_labels` | `item_labels` | Add and remove any labels; they ask agents for nothing |
 | `kinetic_update_branch` | `item_update_branch` | Bring a pull request up to date with its base |
+| `kinetic_pr_status` | `pr_status` | One pull request's way to a merge at its current head: ready or not, `held` (by whom, why), `blockers` (with the tasks whose findings stand for `findings-unresolved` and `verdict-changes`), `attention` (what people said on GitHub since the head), Kinetic's roles and verdicts, what runs, checks, reviews, dependencies |
+| `kinetic_prs_status` | `prs_status` | Every pull request Kinetic opened or has tasks on, one line each: ready or its blockers, held, people's words since the head |
+| `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
+| `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
+| `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
+| `kinetic_draft_round` | `draft_round` (1.3) | A fix round on a draft's pull request, from its failing `checks` or from `review` threads, with `why` |
+| `kinetic_ask` | `ask` (1.2) | Ask a person (`who`: a login, `operators` or `maintainers`) a question, with `options`, in a `room`, the item's room from `repo` and `number`, or a `task`'s; it goes to their Needs you, and the answer wakes the lead |
+| `kinetic_metrics` | `metrics` | What the work came to since `since` (a week by default), by project: `outcomes` first (drafts merged and merged as published, per merged fix its tasks, tokens and rounds, discarded work), then merges, lead times, tokens and cost per merge, and `activity` (counters of what ran) last |
 | `kinetic_prioritize`, `kinetic_cancel`, `kinetic_reopen` | `task_prioritize`, `task_cancel`, `task_reopen` | Steer tasks |
-| `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms |
-| `kinetic_post` | `room_post` | Say something as the brain, with mentions and `reply_to` |
+| `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms (`settled` ones too when asked); a room's newest eight messages |
+| `kinetic_post` | `room_post` | Say something as the lead, with mentions and `reply_to` |
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
-| `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or brain token (shown once), revoke one |
+| `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
 
-Roles are reusable kinds of work (fix, review, revise, design-review, benchmark, docs): the prompt
-tells the brain to keep a small set per project, refine their prompts as it learns, and put whatever
-belongs to one item (scope, branch or base, head sha, what to avoid, when it is done) in the task's
-`instructions`, which the hub keeps private and the agent reads right after its role's prompt. It never
-makes a role for one task, and now and then folds one-off roles into general ones and removes those no
-longer used; the hub refuses to remove a role live tasks use, and only then does it ask the owner.
+Roles are the hub's catalog (triage, design, fix, docs, review, verify, benchmark; `kinetic_guide` says
+when to use each), lasting ways of working. Whatever belongs to one task goes in its `instructions`, in three parts: Goal, Must not change, Done
+when. The hub keeps them private and the agent reads them right after its role's prompt. Work they refer
+to (tasks, room messages, items) goes in `context`, which the hub sends as excerpts, never as bare
+numbers the agent cannot follow; how much of an issue a writer does is `scope`, a field, never a
+`SCOPE:` line. The hub's `notes` say what in the instructions an agent will find hard to use. The lead never makes a role for one task; it proposes one only for
+a project's lasting need, and the operators decide.
 
-The brain gives work for the agents there are. It looks at `kinetic_capacity` before giving work and
-when told agents sit idle, and keeps a small reserve of ready, independent tasks, about one a free
-agent, in the projects free agents chose and of the kinds they run, so that an agent that finishes
-takes the next at once instead of waiting for the brain.
+The lead keeps four rules: what the hub wakes it for is never left unanswered; every node is used (it
+places the backlog entries the hub leaves to it); no work for work's sake (idle agents are fine, nothing
+more goes to items in flight); and each task gets the best role and brief, its instructions saying why
+this way and its context the work it builds on. The hub does the mechanical part: auto-fill gives
+`triage` to untriaged issues and `fix` after a triage with acceptance lines, one per free slot, never on
+overlapping paths. The lead handles exceptions, priorities, people, scope and roles, and never writes,
+pushes or fixes code itself: a conflict, a red check or a finding is a round for an executor.
+
+An issue's work stays inside Kinetic as a draft until it is ready. One writer per item; its result is the
+draft's next revision, which the project's rules review (`draft.revised`). `kinetic_draft_status` shows
+the verdicts, the blockers, the overlaps with other live drafts and the writer rounds left. The lead
+gives `fix` again only with a review's findings, and publishes (`kinetic_draft_publish`, with why) once
+every required review approves the current revision. When the rounds run out a person decides; when a
+decision is a person's (scope, behaviour, compatibility, a stuck draft) the lead asks with
+`kinetic_ask`, which reaches their Needs you. A plain message is not a question.
+
+Routine follow-ups are pipeline rules, not assignments by hand: say a review on every revision of a
+draft, or audits on every head of a pull request Kinetic opened. The hub opens one task per role and
+never the same item, role and head (or revision) twice. Choosing work, exceptions and merges stay the
+lead's. It merges only a pull request `kinetic_pr_status` says is `ready_to_merge` and that meets the
+project's norms, with its head sha, never with `force` unless the owner said so.
+
+When open work waits on what free agents lack (`hub.low`: a toolchain no free node has, a project nobody
+free chose), the lead fixes a task's wrong `requires` (`kinetic_instruct`) or tells the owner what is
+missing when it looks; it does not make work to fill the agents. A merge that must wait is held on the
+hub (`kinetic_hold`), never with a comment on GitHub. Nodes say what their agents can build
+and test with (`tools`), and the lead sets a task's `requires` from the project's language and build.
 
 The reading tools may be called from the agent's scripts; the ones that change the hub or speak may
-not. The brain asks nobody before it triages, gives, instructs, withdraws, prioritises, defines or removes roles, comments,
-merges, closes, reviews, labels or decides: its owner set it up to run the hub. It merges Kinetic's
-pull requests that pass their checks and have the reviews the project's norms ask, as it has learned
-them, never with `force` unless the owner said so, and tells the owner of its merges in its summaries.
-The hub records each such change as a private `action.*` event, with the brain's token, which the
-board shows to operators. Only what cannot be undone (revoking a token) the kit's prompt
-puts to the owner first, through the agent's own `intend` (origin
-`unsure`) and `allowed`.
+not. The lead asks nobody before it triages, gives, instructs, withdraws, prioritises, proposes roles,
+defines rules, comments, publishes drafts, merges, closes, reviews, labels or decides: its owner set it
+up to run the hub. The hub records each such change as a private `action.*` event, with the lead's
+token, which the board shows to operators. Only what cannot be undone (revoking a token) the kit's
+prompt puts to the owner first, through the agent's own `intend` (origin `unsure`) and `allowed`.
 
 ## Setting it up
 
-1. On the hub's server, make the brain's token. It is printed once:
+1. On the hub's server, make the lead's token. It is printed once:
 
    ```sh
-   kinetic-hub token create brain --config=/etc/kinetic-hub/hub.env
+   kinetic-hub token create lead --lead --config=/etc/kinetic-hub/hub.env
    # or, with Docker:
-   docker compose exec hub kinetic-hub token create brain
+   docker compose exec hub kinetic-hub token create lead --lead
    ```
 
-   `kinetic-hub token revoke brain` takes it back at any time.
+   On a hub before 1.2 the flag is `--brain` (1.2 takes it too). `kinetic-hub token revoke lead` takes
+   it back at any time.
 2. Give the agent the kit and the token: `./one setup kinetic-brain`, which takes the kit first when the
    agent has not, asks for the hub's address (`https://...`) and the token, and asks the hub whether
    it knows the token and that it is not an agent's. No restart.
-3. Ask the agent to watch the hub. It is told the intention that watches all of it when it first
-   connects; `kinetic_status` gives it again.
+3. Nothing more: what needs the lead wakes it without an intention. An optional kit setting beside
+   the hub and the token, `wake_seconds` (0 to 3600, 90 by default), is how long what wakes it is
+   gathered into one line.
 
 The token goes to the hub and nowhere else: it is not in the journal, the prompt or any tool's output.
 It serves every machine: it is a module and brings no program.
@@ -135,6 +192,7 @@ It serves every machine: it is a module and brings no program.
 
 `kinetic.test.ts` runs the kit over the body's real core, from a checkout of the species
 (`TENERAL_DIR`, or `../teneral` beside this repository), against a hub of its own (`fake-hub.ts`:
-the bus's hello, auth, subscribe with replay and events, the `items`, `results` and `capacity` topics (or, as an older hub, refusing `capacity`), and MCP's
-tools and resources, the projects' issues and pull requests and tasks' private instructions among them). Nothing in
-them reaches a hub. `setup.test.ts` tries the setup's check.
+the bus's hello, auth, subscribe with replay and events, the `items`, `results`, `capacity` and `rules` topics (or, as an older hub, refusing `capacity` and `rules` and answering `Unknown tool` for the tools of 1.2 and later, or lacking the tools a test names), and MCP's
+tools and resources, the projects' issues and pull requests, tasks' private instructions, drafts, questions, holds, the backlog and draft rounds among them). Nothing in
+them reaches a hub. They check which events wake the lead and which are set down, that a burst is one
+line, and that each tool's brief stays under two thousand characters on a busy hub. `setup.test.ts` tries the setup's check.
