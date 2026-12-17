@@ -347,15 +347,18 @@ export function kinetic(o: KitOptions) {
     {
       spec: {
         name: 'kinetic_ask',
-        description: 'Ask a person a question: the way to escalate (scope, behaviour, compatibility, a stuck draft). It goes to their "Needs you" on the board; a plain message is never a question. `who`: a GitHub login, operators or maintainers (of the room\'s project). `options`: what to pick from, when the answer is a choice. Where: `room`, or the item\'s room from `repo` and `number`, or with `task` its room (and the task waits on the answer). The answer wakes you when it comes; `wait_seconds` waits for it here. `question` (its number) waits again on one asked before.',
-        parameters: obj({ who: S, text: S, options: { type: 'array', items: S, description: '1 to 8 choices' }, room, repo, number, task: taskId, question: { ...I, description: 'A question asked before, to wait on again' }, wait_seconds: { ...I, minimum: 0, maximum: 600 } }),
+        description: 'Ask a person a question: the way to escalate (scope, behaviour, compatibility, a stuck draft). It goes to their "Needs you" on the board; a plain message is never a question. `who`: a GitHub login, operators or maintainers (of the room\'s project). `options`: what to pick from, when the answer is a choice: each {label, detail?, recommended?}, a short label, the rest in detail, and mark the one you recommend (at most one); never list options in the text instead. Where: `room`, or the item\'s room from `repo` and `number`, or with `task` its room (and the task waits on the answer). The answer wakes you when it comes; `wait_seconds` waits for it here. `question` (its number) waits again on one asked before.',
+        parameters: obj({ who: S, text: S, options: { type: 'array', description: '1 to 8 choices: {label, detail?, recommended?}; mark the one you recommend', items: { anyOf: [S, { type: 'object', properties: { label: S, detail: S, recommended: { type: 'boolean' } }, required: ['label'] }] } }, room, repo, number, task: taskId, question: { ...I, description: 'A question asked before, to wait on again' }, wait_seconds: { ...I, minimum: 0, maximum: 600 } }),
       },
       run: async (args, _ctx, signal) => {
         const a = picked(args, obj({ who: S, text: S, options: { type: 'array' }, room: S, repo: S, number: I, task: S, question: I, wait_seconds: I }));
         if (a.question === undefined && (typeof a.who !== 'string' || typeof a.text !== 'string')) throw new Error('give who and text, or question');
         if (a.room === undefined && typeof a.repo === 'string' && typeof a.number === 'number') a.room = roomOfItem(a.repo, a.number);
         if (a.question === undefined && a.room === undefined && a.task === undefined) throw new Error('give room, repo and number, or task: where to ask');
-        if (Array.isArray(a.options)) a.options = a.options.map(String);
+        // Kinetic 1.4 takes {label, detail?, recommended?}; older hubs take strings only.
+        if (Array.isArray(a.options)) a.options = a.options.map((o: unknown) => o && typeof o === 'object' && typeof (o as { label?: unknown }).label === 'string'
+          ? { label: (o as { label: string }).label, ...typeof (o as { detail?: unknown }).detail === 'string' ? { detail: (o as { detail: string }).detail } : {}, ...(o as { recommended?: unknown }).recommended === true ? { recommended: true } : {} }
+          : String(o));
         delete a.repo; delete a.number;
         if (typeof a.who === 'string') a.who = a.who.replace(/^@/, '');
         const r = await newer('ask', a, 'Ask in a room with kinetic_post {kind: "question"}, mentioning the person; their answer to it wakes you.', signal);
