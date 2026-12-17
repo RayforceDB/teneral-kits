@@ -1253,3 +1253,25 @@ test('a hub update the hub refuses is told as refused, not as lost, and an older
   await expect(run(before, 'kinetic_hub_update', {})).rejects.toThrow('older than Kinetic 1.1');
   await expect(run(before, 'kinetic_node_hold', { pin: 'a'.repeat(64), hold: true })).rejects.toThrow('older than Kinetic 1.1');
 });
+
+test('a question to people that is the lead\'s first wakes it with both ways out, and the rounds question wakes it once (Kinetic 1.9)', async () => {
+  const x = brain(), { hub, b, k, tool } = x;
+  await ready(x);
+  hub.push('room.message', '#octo/proj/5', { from: { kind: 'agent', login: 'carol', task: 7 }, kind: 'question', text: 'Is depth 10 acceptable?', mentions: ['maintainers'], for: 'brain', lead_until: Date.UTC(2026, 11, 17, 20, 30), options: [{ label: 'yes' }, { label: 'no' }], task: 7 });
+  hub.push('room.message', '#octo/proj/5', { from: { kind: 'brain', name: 'hub' }, kind: 'question', text: 'Out of rounds.', mentions: ['operators', 'maintainers'], for: 'brain', lead_until: Date.UTC(2026, 11, 17, 20, 30) });
+  hub.push('draft.asked', 'octo/proj#5', { repo: 'octo/proj', number: 5, draft: 2, question: 2, room: '#octo/proj/5', lead: true });
+  await until(() => k.bus.status().seq === 3);
+  await k.bus.settled();
+  await until(() => texts(b).join('').includes('asks @operators'));
+  const all = texts(b).join('\n\n');
+  expect(all).toContain('asks @maintainers in #octo/proj/5');
+  expect(all).toContain('Options: "yes", "no". Answer what is decided');
+  expect(all).toContain('passes: 1}');
+  expect(all).toContain('as it is at 20:30 UTC.');
+  expect(all).toContain('asks @operators and @maintainers in #octo/proj/5');
+  expect(all).not.toContain('draft.asked');
+  await tool('kinetic_ask').run({ who: 'maintainers', text: 'Depth 10: I recommend yes.', room: '#octo/proj/5', passes: 1 });
+  expect(hub.calls.at(-1)).toMatchObject({ tool: 'ask', args: { passes: 1, who: 'maintainers', room: '#octo/proj/5' } });
+  await tool('kinetic_post').run({ room: '#octo/proj/5', text: 'As decided in #2.', kind: 'answer', reply_to: 1, choice: 'yes' });
+  expect(hub.calls.at(-1)).toMatchObject({ tool: 'room_post', args: { kind: 'answer', reply_to: 1, choice: 'yes' } });
+});

@@ -51,7 +51,8 @@ first and told as one line, so that a burst is one turn:
 | A room message for the lead (`for` `"brain"` or `"lead"`, `@lead` or `@brain` among the mentions), or an answer to a message or question of the lead's (`kinetic_ask` among them). In a finished task's thread the lead is asked to answer about its result | answer it in the room |
 | A GitHub comment or review that calls `@lead`, `@brain` or `@coordinator` | answer it on GitHub |
 | An approval request an agent waits on (`approval.request`) | decide it, or leave it to a maintainer or an operator |
-| A draft that spent its writer rounds (`draft.asked`): a person decides now | give no more writers |
+| A question of an agent or the hub to `@operators` or `@maintainers` (Kinetic 1.9: `lead_until`): the lead's first | answer it (`kinetic_post`), or put it to a person (`kinetic_ask` with `passes`) |
+| A draft that spent its writer rounds (`draft.asked`) when the lead may grant no more: a person decides now | give no more writers |
 | The default branch red at a commit (`project.ci_failed`, projects that watch their CI) | find what broke it; a fix on its issue for an executor, a hold on what would land on top |
 | A pull request Kinetic opened turning ready to merge (`pr.status`) | merge it if the norms allow, or hold it |
 | A task that failed twice or was released three times, or was abandoned | instructions, requires, role, or cancel |
