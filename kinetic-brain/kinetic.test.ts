@@ -791,6 +791,41 @@ test('the default branch going red and hub.underused entries left to the lead wa
   expect(quiet()[0]!.text).toBe('Kinetic #3 hub.underused: 2 free agents beside 5 takeable backlog entries; 1 routine (the hub fills them), 4 left to you, told before.');
 });
 
+test('a hub that asks what free agents do next wakes the lead each time it asks, with every entry, and not in between', async () => {
+  const x = brain(), { hub, b, k, quiet } = x;
+  await ready(x);
+  const entry = (number: number, not: string, extra: Record<string, unknown> = {}) => ({ repo: 'octo/proj', number, step: 'fix', next_role: 'fix', people: true, why: `why of ${number}`, takers: [{ pin: 'p1', name: 'atlas' }], assign: { pin: 'p1', name: 'atlas' }, not_autofilled: not, ...extra });
+  const top = [entry(3, 'lead-first', { detail: 'the hub gives it itself after 2026-12-17T18:00Z if the lead has not answered' }),
+    entry(4, 'overlaps', { overlaps: [{ number: 9, paths: ['src/'] }], was: { decision: 'defer', until: ['octo/proj#8'], why: 'The same file.', by: 'brain', at: 1 } })];
+  hub.push('hub.underused', 'hub', { free: 20, takeable_backlog: 2, ask: { entries: 2, again: 0 }, top });
+  await until(() => b.got.length === 1);
+  expect(b.got[0]!.text).toStartWith('Kinetic #1 hub.underused: 20 free agents wait on you. 2 backlog entries have no answer from you:\n- octo/proj#3 fix -> fix (a person waits): why of 3');
+  expect(b.got[0]!.text).toContain('the hub gives it itself after 2026-12-17T18:00Z');
+  expect(b.got[0]!.text).toContain('overlaps #9; assign atlas; you decided defer until octo/proj#8: The same file., and that is over');
+  expect(b.got[0]!.text).toContain('kinetic_backlog_decide');
+  // The free slots change: news, set down. The same entries asked again: woken again.
+  hub.push('hub.underused', 'hub', { free: 21, takeable_backlog: 2, ask: null, top });
+  hub.push('hub.underused', 'hub', { free: 21, takeable_backlog: 2, ask: { entries: 2, again: 2 }, top });
+  await until(() => b.got.length === 2);
+  expect(b.got[1]!.text).toStartWith('Kinetic #3 hub.underused: 21 free agents wait on you. 2 backlog entries have no answer from you (2 asked before):');
+  expect(quiet().map((q) => q.text)).toEqual(['Kinetic #2 hub.underused: 21 free agents beside 2 takeable backlog entries; the hub asks you about them when it is time.']);
+  await k.bus.settled();
+});
+
+test('the lead answers backlog entries at once, hears which were not taken, and an older hub says what it lacks', async () => {
+  const { hub, tool } = brain();
+  const decide = tool('kinetic_backlog_decide');
+  const decisions = [{ repo: 'octo/proj', number: 3, decision: 'defer', until: ['#9'], why: 'After #9.' }, { repo: 'octo/proj', number: 4, decision: 'defer', why: 'Later.' }, { repo: 'octo/proj', number: 5, decision: 'skip', why: 'Not ours.' }];
+  const said = '- octo/proj#3: defer until #9 (fix)\n- octo/proj#4: NOT taken: defer needs until\n- octo/proj#5: skip (fix)';
+  expect(await decide.run({ decisions })).toBe(said);
+  expect(hub.calls.at(-1)).toMatchObject({ tool: 'backlog_decide', args: { decisions } });
+  // A model may say the list as text.
+  expect(await decide.run({ decisions: JSON.stringify(decisions) })).toBe(said);
+  for (const bad of [{}, { decisions: [] }, { decisions: 'soon' }, { decisions: ['#3'] }]) await expect(decide.run(bad)).rejects.toThrow('decisions is a list');
+  const old = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['backlog_decide'] }); cleanup.push(old.stop);
+  await expect(brain({ hub: old }).tool('kinetic_backlog_decide').run({ decisions })).rejects.toThrow('older than Kinetic 1.8');
+});
+
 test('the lead reads the playbook and drafts, publishes a ready draft with why, and asks a person explicitly', async () => {
   const x = brain(), { hub, b, tool } = x;
   withItems(hub);

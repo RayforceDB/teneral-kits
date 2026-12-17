@@ -111,23 +111,35 @@ export function itemsBrief(v: unknown, limit = LIST_MAX): string {
   return capped([`${all.length} item${all.length === 1 ? '' : 's'}${all.length > limit ? `, the first ${limit}` : ''}:`, ...rows, ...more(all, limit)].join('\n'));
 }
 
-/** One backlog entry on a line: what it is, its next step, why, and who may take it. */
+/** One backlog entry on a line: what it is, its next step, why, who may take it, and what the lead decided on it before. */
 export function entryLine(e: Row): string {
   const takers = list(e.takers).filter(isRow).map((t) => clipped(t.name ?? t.pin, 40));
   const overlaps = list(e.overlaps).filter(isRow).map((o) => `#${clipped(o.number, 20)}`);
   const assign = isRow(e.assign) ? clipped(e.assign.name ?? e.assign.pin, 40) : '';
   return `${clipped(e.repo, 140)}#${clipped(e.number, 20)} ${clipped(e.step, 10)} -> ${clipped(e.next_role, 32)}${e.people === true ? ' (a person waits)' : ''}${age(e.age_ms) ? `, waited ${age(e.age_ms)}` : ''}: ${clipped(e.why, 300)}`
     + `${isRow(e.round) ? ` [round from ${clipped(e.round.from, 10)}]` : ''}${e.not_autofilled ? ` [not auto-filled: ${clipped(e.not_autofilled, 30)}${e.detail ? `, ${clipped(e.detail, 200)}` : ''}]` : ''}`
-    + `${overlaps.length ? ` overlaps ${overlaps.join(', ')}` : ''}${e.waits_for !== undefined ? ` waits for #${clipped(e.waits_for, 20)}` : ''}${assign ? `; assign ${assign}` : takers.length ? `; takers ${takers.slice(0, 5).join(', ')}` : '; no free taker'}`;
+    + `${overlaps.length ? ` overlaps ${overlaps.join(', ')}` : ''}${e.waits_for !== undefined ? ` waits for #${clipped(e.waits_for, 20)}` : ''}${assign ? `; assign ${assign}` : takers.length ? `; takers ${takers.slice(0, 5).join(', ')}` : '; no free taker'}`
+    + (isRow(e.was) ? `; you decided ${decidedLine(e.was)}, and that is over` : '');
 }
 
-/** backlog: what waits, by entry, and what was left out. */
+/** A decision on an entry: defer until what, or skip, and why. */
+export const decidedLine = (d: Row): string => `${clipped(d.decision, 10)}${list(d.until).length ? ` until ${list(d.until).slice(0, 10).map((u) => clipped(u, 160)).join(', ')}` : ''}: ${clipped(d.why, 200)}`;
+
+/** backlog: what waits, by entry, what was left out, and what the lead decided on. */
 export function backlogBrief(v: unknown): string {
   if (!isRow(v)) return brief(v);
   const all = list(v.entries).filter(isRow);
+  const decided = list(v.decided).filter(isRow);
   const ex = isRow(v.excluded) ? Object.entries(v.excluded).filter(([, n]) => typeof n === 'number' && n > 0).map(([k, n]) => `${k} ${n}`) : [];
   const head = `backlog: ${clipped(v.total ?? all.length, 10)} entries, ${clipped(v.takeable ?? '?', 10)} takeable by ${clipped(v.free ?? '?', 10)} free slots${ex.length ? `; left out: ${ex.join(', ')}` : ''}`;
-  return capped([head, ...all.slice(0, LIST_MAX).map((e) => `- ${entryLine(e)}`), ...more(all, LIST_MAX)].join('\n'));
+  return capped([head, ...all.slice(0, LIST_MAX).map((e) => `- ${entryLine(e)}`), ...more(all, LIST_MAX), ...(decided.length ? ['decided by you, left out while it stands:', ...decided.slice(0, LIST_MAX).map((d) => `- ${clipped(d.repo, 140)}#${clipped(d.number, 20)} ${clipped(d.next_role, 32)}, ${decidedLine(d)}`), ...more(decided, LIST_MAX)] : [])].join('\n'));
+}
+
+/** backlog_decide: what stands now, and what was refused with why. */
+export function decisionsBrief(v: unknown): string {
+  const all = isRow(v) ? list(v.decisions).filter(isRow) : [];
+  if (all.length === 0) return brief(v);
+  return capped(all.map((d) => `- ${clipped(d.repo, 140)}#${clipped(d.number, 20)}: ${d.error ? `NOT taken: ${clipped(d.error, 300)}` : `${clipped(d.decision, 10)}${list(d.until).length ? ` until ${list(d.until).map((u) => clipped(u, 160)).join(', ')}` : ''} (${clipped(d.next_role, 32)})`}`).join('\n'));
 }
 
 /** pr_status: the way to a merge, blockers and what people said first. */
