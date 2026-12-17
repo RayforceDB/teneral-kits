@@ -246,7 +246,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
       case 'task.reopened': return { text: `${head(e, 'task.reopened')}: task ${id} was reopened (it was ${str(d.from, 32)}).`, about: at.task(id) };
       case 'task.handoff': return { text: `${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, about: at.task(id) };
       case 'task.started': return { text: `${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, about: at.task(id) };
-      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Its labelled issues and pull requests become tasks, and its new ones are told about ${at.projects} like every project's.`, about: at.projects };
+      case 'project.added': return { text: `${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}). Work there comes from the board, the lead (kinetic_give) and its rules, never from labels; its new issues and pull requests are told about ${at.projects} like every project's.`, about: at.projects };
       case 'project.removed': return { text: `${head(e, 'project.removed')}: ${id} left the hub; its live tasks were cancelled.`, about: at.projects };
       case 'item.opened': case 'item.updated': case 'item.closed': case 'item.commented': case 'item.reviewed': case 'item.checks': {
         const repo = str(d.repo, 140) || id.replace(/#\d+$/, '');
@@ -270,10 +270,9 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return { text: `${head(e, 'item.opened')}: ${ref} was opened for task ${str(d.task, 20)} (${at.task(str(d.task, 20))}).`, about: at.task(str(d.task, 20)) };
         }
         if (what === 'opened') {
-          const given = labels.some((l) => l === 'kinetic' || l.startsWith('kinetic:'));
           return {
             text: `${head(e, 'item.opened')}: ${by} opened ${ref}${labels.length > 0 ? `, labelled ${labels.join(', ')}` : ''}.${text === '' ? '' : `\n${quoted(text, 1500)}`}\n`
-              + (given ? 'It is labelled for agents already: a task opens for it, and kinetic_withdraw takes it back.' : `If it is real work, triage first: kinetic_give {repo: "${repo}", number: ${n}, role: "triage", why, instructions} (a trivial one: role "fix", trivial: true, why saying so); kinetic_item reads it whole; kinetic_comment answers on GitHub; kinetic_ask asks a person when the decision is theirs.`),
+              + (`If it is real work, triage first: kinetic_give {repo: "${repo}", number: ${n}, role: "triage", why, instructions} (a trivial one: role "fix", trivial: true, why saying so); kinetic_item reads it whole; kinetic_comment answers on GitHub; kinetic_ask asks a person when the decision is theirs.`),
             about: at.projects,
           };
         }

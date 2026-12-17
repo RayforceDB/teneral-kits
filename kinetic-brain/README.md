@@ -10,8 +10,12 @@ merges Kinetic's pull requests that are ready, answers `@lead` in the rooms, dec
 and learns from what became of the work. It judges itself by outcomes (drafts merged as published, cost
 and rounds per merged fix, little discarded work), not by how many tasks or reviews ran, and leaves free
 agents idle rather than make work for them. The board is the people's view of the hub and their way to
-step in. The hub never depends on its lead: without one it hands out what is labelled by itself, and
-people decide on the board.
+step in. The hub never depends on its lead: without one its rules open routine work by themselves, and
+people give work and decide on the board.
+
+Since Kinetic 1.5 labels ask for nothing: work comes from the board, the lead (`kinetic_give`) and the
+projects' rules, and the hub opens the task itself without writing on GitHub. The kit works against a 1.4
+hub too: there a give labels the item, and the kit says that context and scope did not reach it.
 
 It needs a lead token of the hub's, made by whoever runs the hub. With it the agent may do over the
 hub's MCP what the lead may: an operator's tools, but it says why it gives work and its role
@@ -94,14 +98,14 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_rules` | `rule_list` | The pipeline rules (with `project`, those that apply there), each with how many tasks it opened and when last |
 | `kinetic_rule_define`, `kinetic_rule_remove` | `rule_define`, `rule_remove` | Create, change or remove a pipeline rule: `on` (`pull_request.opened`, `pull_request.kinetic`, `pull_request.synchronize`, `pull_request.labeled:LABEL`, `issue.labeled:LABEL`, `task.done:ROLE`), the `roles` to open (each with `requires`, `instructions`, `priority`) and `when` filters (`draft`, `bots`, `labels`, `not_labels`, `paths`, `base`); `project` for one project's |
 | `kinetic_projects` | `kinetic://projects` | Projects with their task counts and board addresses |
-| `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `labelled`); one of them whole |
-| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, `why` (what it answers; required from the lead on 1.2), `trivial` (a writer on an issue with no triage, why saying so), a priority, what it `requires` on a node, private `instructions` for the task and a public `note` (a comment on GitHub); take it back. The hub's `already` (nothing opened: a result of that role stands for the current revision) and `overlaps` (its paths touch other live work) are said first, in words |
-| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them (an agent working on it gets the change at once), and what it `requires` on a node |
+| `kinetic_items`, `kinetic_item` | `project_items`, `item_get` | A project's issues and pull requests (`state`, `kind`, `live`: with or without a live Kinetic task, kept to it here on a hub before 1.5); one of them whole |
+| `kinetic_give`, `kinetic_withdraw` | `item_give`, `item_withdraw` | Give an item to agents with a role, `why` (what it answers; required from the lead on 1.2), `trivial` (a writer on an issue with no triage, why saying so), a priority, what it `requires` on a node, private `instructions` for the task (Goal, Must not change, Done when), the `context` they refer to (up to 10 `{task}`, `{message}` or `{item: "OWNER/REPO#N"}`, each with a `note`), `scope` (`partial` or `fix`, a writer on an issue) and a public `note` (a comment on GitHub); the hub opens the task itself and answers its `task`, writing nothing on GitHub. Take it back: the hub cancels its live tasks and answers which (`cancelled`). The hub's `already` (nothing opened: a result of that role stands for the current revision), `overlaps` (its paths touch other live work), `notes` (what an agent will find hard to use in the instructions) and an older hub's missing task are said first, in words |
+| `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them (an agent working on it gets the change at once), its `context` and what it `requires` on a node; the hub's `notes` on the instructions are said first |
 | `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App |
 | `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A merged `kinetic/task-N` branch is deleted |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
-| `kinetic_labels` | `item_labels` | Add and remove any labels |
+| `kinetic_labels` | `item_labels` | Add and remove any labels; they ask agents for nothing |
 | `kinetic_update_branch` | `item_update_branch` | Bring a pull request up to date with its base |
 | `kinetic_pr_status` | `pr_status` | One pull request's merge picture at its current head: checks, GitHub reviews, Kinetic's roles on it (verdicts, current or stale), what runs, required and missing roles, dependencies, `blockers` and `ready_to_merge` |
 | `kinetic_prs_status` | `prs_status` | The same for every pull request Kinetic opened or has tasks on (open ones, or `state` all), of one project or all |
@@ -118,9 +122,11 @@ What people and agents say in rooms is told as their words, never as the owner's
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
 
 Roles are the hub's catalog (triage, design, fix, docs, review, verify, benchmark; `kinetic_guide` says
-when to use each), lasting ways of working. Whatever belongs to one item (scope, findings to address,
-what to avoid, acceptance) goes in the task's `instructions`, which the hub keeps private and the agent
-reads right after its role's prompt. The lead never makes a role for one task; it proposes one only for
+when to use each), lasting ways of working. Whatever belongs to one task goes in its `instructions`, in three parts: Goal, Must not change, Done
+when. The hub keeps them private and the agent reads them right after its role's prompt. Work they refer
+to (tasks, room messages, items) goes in `context`, which the hub sends as excerpts, never as bare
+numbers the agent cannot follow; how much of an issue a writer does is `scope`, a field, never a
+`SCOPE:` line. The hub's `notes` say what in the instructions an agent will find hard to use. The lead never makes a role for one task; it proposes one only for
 a project's lasting need, and the operators decide.
 
 The lead admits real work only. When agents are free it gives them as many independent backlog items as

@@ -4,7 +4,7 @@ import type { Server, ServerWebSocket } from 'bun';
 // since} with replay, `event` notifications, the topics `items` (pr.status too), `results`, `capacity` and `rules` among them) and of MCP
 // over HTTP (tools/call, tools/list, resources/read with a bearer token) that the brain uses, over an
 // event log the test writes to and the projects' issues and pull requests it sets. Tasks keep their
-// private instructions (item_give's, pending until the task opens; task_instruct's) as the hub does, and
+// private instructions (item_give's, pending until the task opens; task_instruct's), context and scope as the hub does, and
 // what a task requires on a node (item_give's, task_instruct's, a role's default). Pull requests' merge pictures
 // (pr_status, prs_status) are canned, or the test's own in `prs`; task_republish and metrics answer as the hub would, and so do
 // Kinetic 1.2's guide, draft_status, draft_publish and ask (an older hub answers Unknown tool).
@@ -29,6 +29,17 @@ const family = (type: string): string => {
   const f = type.split('.')[0]!;
   return f === 'task' ? 'tasks' : f === 'node' ? 'nodes' : f === 'room' ? 'rooms' : f === 'role' ? 'roles' : f === 'project' ? 'projects' : f === 'item' ? 'items' : f === 'result' ? 'results' : f === 'hub' ? 'capacity' : f === 'rule' ? 'rules' : f === 'pr' || f === 'draft' ? 'items' : f;
 };
+
+/** Kinetic 1.5's notes on instructions, in short: bare references the context does not cover, and SCOPE: lines. */
+function notesOn(text: unknown, context: unknown): string[] {
+  if (typeof text !== 'string') return [];
+  const covered = new Set((Array.isArray(context) ? context : []).flatMap((c) => Object.values(c as Row).map(String)));
+  const bare = [...text.matchAll(/\b(?:task|design|decision)\s+(\d+)\b/gi)].filter((m) => !covered.has(m[1]!)).map((m) => `"${m[0]}"`);
+  const notes: string[] = [];
+  if (bare.length) notes.push(`The instructions refer to ${bare.join(', ')}: the agent sees only its own item's room, so a bare number means nothing to it. Attach the work with context.`);
+  if (/^\s*SCOPE:/m.test(text)) notes.push('The instructions contain SCOPE:, which is a line agents write in their final report, not instructions. Give scope as a field (item_give scope: "partial" or "fix").');
+  return notes;
+}
 
 /** The tools Kinetic 1.2 brought for its lead: a hub before it answers Unknown tool. */
 const V12 = new Set(['guide', 'draft_status', 'draft_publish', 'ask']);
@@ -55,6 +66,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   const rules: Row[] = [];
   /** Instructions item_give asked for, by `OWNER/REPO#N ROLE`, until the task opens. */
   const pending = new Map<string, string>();
+  /** The id of the next task item_give opens. */
+  let nextTask = 100;
   /** What item_give said the task requires on a node, likewise. */
   const requires = new Map<string, string[]>();
   /** Pull requests' merge pictures by `OWNER/REPO#N`, as pr_status answers them; one not set is a plausible canned one. */
@@ -82,27 +95,47 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       case 'tasks_list': return [...tasks.values()].filter((t) => a.repo === undefined || t.repo === a.repo);
       case 'project_items': {
         if (!projects.some((p) => p.repo === a.repo)) throw new Refusal(`No project ${a.repo}`);
+        const live = (i: Row): boolean => [...tasks.values()].some((t) => t.repo === a.repo && t.number === i.number && ['open', 'assigned', 'waiting'].includes(String(t.state)));
         return (items.get(String(a.repo)) ?? []).filter((i) => (a.state === undefined || a.state === 'all' || i.state === a.state) && (a.kind === undefined || i.kind === a.kind)
-          && (a.labelled === undefined || (Array.isArray(i.labels) && i.labels.some((l) => String(l).startsWith('kinetic'))) === a.labelled));
+          && (a.live === undefined || live(i) === a.live));
       }
       case 'item_get': {
         const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
         if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
         return i;
       }
-      case 'item_give': case 'item_withdraw': {
+      case 'item_give': {
+        // As Kinetic 1.5 gives: the hub opens the task itself, writes nothing on GitHub (no label), and notes what an agent will find hard to use.
         const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
         if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
-        if (name === 'item_give' && !roles.some((r) => r.name === a.role && (r.project === undefined || r.project === a.repo))) throw new Refusal(`No role ${a.role} for ${a.repo}`);
-        const kept = (Array.isArray(i.labels) ? i.labels as string[] : []).filter((l) => (name === 'item_give' ? true : a.role === undefined ? !l.startsWith('kinetic') : l !== `kinetic:${a.role}`));
-        i.labels = name === 'item_give' ? [...kept, `kinetic:${a.role}`] : kept;
-        push('item.updated', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, kind: i.kind, title: i.title, labels: i.labels, state: i.state, changed: ['labels'] });
+        if (!roles.some((r) => r.name === a.role && (r.project === undefined || r.project === a.repo))) throw new Refusal(`No role ${a.role} for ${a.repo}`);
+        if (a.scope !== undefined && a.scope !== 'partial' && a.scope !== 'fix') throw new Refusal('scope is partial or fix');
+        if (a.context !== undefined && (!Array.isArray(a.context) || a.context.length > 10 || !a.context.every((c) => typeof c === 'object' && c !== null && ['task', 'message', 'item'].some((k) => k in c))))
+          throw new Refusal('context is up to 10 of {task}, {message} or {item}');
+        const id = String(nextTask++);
+        tasks.set(id, { id: Number(id), repo: a.repo, kind: i.kind, number: a.number, role: a.role, title: i.title, state: 'open', attempts: [],
+          ...(a.context !== undefined ? { context: a.context } : {}), ...(a.scope !== undefined ? { scope: a.scope } : {}) });
+        push('task.opened', id, { repo: a.repo, number: a.number, role: a.role, origin: 'lead' });
         // As the hub keeps them: pending until the task opens (never on GitHub, unlike the note).
-        if (name === 'item_give' && typeof a.instructions === 'string') pending.set(`${a.repo}#${a.number} ${a.role}`, a.instructions);
+        if (typeof a.instructions === 'string') pending.set(`${a.repo}#${a.number} ${a.role}`, a.instructions);
         // And what it requires on a node, likewise until the task opens.
-        if (name === 'item_give' && Array.isArray(a.requires)) requires.set(`${a.repo}#${a.number} ${a.role}`, a.requires as string[]);
-        return { repo: a.repo, number: a.number, labels: i.labels, ...(name === 'item_give' && typeof a.instructions === 'string' ? { instructions: { pending: true } } : {}),
-          ...(name === 'item_give' && Array.isArray(a.requires) ? { requires: { value: a.requires, pending: true } } : {}) };
+        if (Array.isArray(a.requires)) requires.set(`${a.repo}#${a.number} ${a.role}`, a.requires as string[]);
+        const notes = notesOn(a.instructions, a.context);
+        return { repo: a.repo, number: a.number, kind: i.kind, role: a.role, task: id, opened: true, ...(typeof a.instructions === 'string' ? { instructions: { pending: true } } : {}),
+          ...(Array.isArray(a.requires) ? { requires: { value: a.requires, pending: true } } : {}), ...(Array.isArray(a.context) ? { context: a.context } : {}),
+          ...(a.scope !== undefined ? { scope: a.scope } : {}), ...(notes.length ? { notes } : {}) };
+      }
+      case 'item_withdraw': {
+        const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
+        if (!i) throw new Refusal(`No item ${a.repo}#${a.number}`);
+        const cancelled: string[] = [];
+        for (const t of tasks.values()) {
+          if (t.repo !== a.repo || t.number !== a.number || !['open', 'assigned', 'waiting'].includes(String(t.state)) || (a.role !== undefined && t.role !== a.role)) continue;
+          t.state = 'cancelled';
+          cancelled.push(String(t.id));
+          push('task.cancelled', String(t.id), { reason: 'withdrawn by the lead' });
+        }
+        return { repo: a.repo, number: a.number, cancelled };
       }
       case 'item_comment': {
         const i = (items.get(String(a.repo)) ?? []).find((x) => x.number === a.number);
@@ -236,7 +269,9 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       case 'task_instruct': {
         const t = tasks.get(String(a.task));
         if (!t) throw new Refusal('No such task');
-        if (a.instructions === undefined && a.requires === undefined) throw new Refusal('Give instructions, requires or both');
+        if (a.instructions === undefined && a.requires === undefined && a.context === undefined) throw new Refusal('Give instructions, requires, context or some of them');
+        if (a.context !== undefined) t.context = a.context;
+        if (a.instructions === undefined && a.requires === undefined) return { task: String(a.task), context: a.context, delivered: t.state !== 'open' };
         if (a.instructions === undefined) { t.requires = a.requires; push('task.required', String(a.task), { requires: a.requires }); return { task: String(a.task), requires: a.requires }; }
         if (!['open', 'assigned', 'waiting'].includes(String(t.state))) throw new Refusal(`Task ${a.task} is ${t.state}; instructions are for live tasks`);
         const text = String(a.instructions).trim();
@@ -245,7 +280,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         if (Buffer.byteLength(next) > 16 * 1024) throw new Refusal('Instructions are at most 16384 bytes');
         t.instructions = next || null;
         push('task.instructed', String(a.task), { instructions: next, length: Buffer.byteLength(next), append: a.append === true, by: { token: brain, scope: 'brain' } });
-        return { task: String(a.task), length: Buffer.byteLength(next), delivered: t.state !== 'open' };
+        const notes = notesOn(next, t.context);
+        return { task: String(a.task), length: Buffer.byteLength(next), delivered: t.state !== 'open', ...(a.context !== undefined ? { context: a.context } : {}), ...(notes.length ? { notes } : {}) };
       }
       default: return { ok: true };
     }

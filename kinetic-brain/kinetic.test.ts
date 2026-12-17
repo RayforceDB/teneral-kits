@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fakeHub } from './fake-hub';
-import { kinetic, summary } from './index';
+import { contextOf, kinetic, summary } from './index';
 import { CURSOR_KIND, originOf, reader } from './hub';
 import kit from './index';
 
@@ -287,7 +287,7 @@ test('a task\'s private instructions go apart from the public note, and roles st
   expect(last('task_instruct')?.args).toEqual({ task: '7', instructions: 'Done when test/arm passes.', append: true });
   expect(hub.tasks.get('7')!.instructions).toBe('Only the ARM crash; leave storage/ alone.\n\nDone when test/arm passes.');
   await expect(tool('kinetic_instruct').run({ task: '6', instructions: 'x' })).rejects.toThrow('the hub refused: Task 6 is done; instructions are for live tasks');
-  await expect(tool('kinetic_instruct').run({ task: '7' })).rejects.toThrow('the hub refused: Give instructions, requires or both');
+  await expect(tool('kinetic_instruct').run({ task: '7' })).rejects.toThrow('the hub refused: Give instructions, requires, context or some of them');
   // Consolidating: a one-off role of the project goes; one live tasks use is refused.
   expect(JSON.parse(await tool('kinetic_role_remove').run({ name: 'parted-append', project: 'octo/proj' }))).toEqual({ removed: 'parted-append', project: 'octo/proj' });
   await expect(tool('kinetic_role_remove').run({ name: 'fix' })).rejects.toThrow('the hub refused: Role fix has open tasks');
@@ -343,7 +343,9 @@ test('issues and pull requests are told about their project, or the task that wo
   const [opened, given, commented] = quiet().map((q) => q.text);
   expect(opened).toContain('@alice opened issue octo/proj#10 "Flaky test" (https://github.com/octo/proj/issues/10), labelled bug.\n> It fails one run in five.');
   expect(opened).toContain('triage first: kinetic_give {repo: "octo/proj", number: 10, role: "triage", why, instructions}');
-  expect(given).toContain('labelled for agents already');
+  // A kinetic label asks for nothing since Kinetic 1.5: the item is told like any other, with triage first.
+  expect(given).toContain('labelled kinetic.\nIf it is real work, triage first: kinetic_give {repo: "octo/proj", number: 11');
+  expect(given).not.toContain('labelled for agents');
   expect(commented).toContain('@carol commented on issue octo/proj#3 "Crash on start" (https://github.com/octo/proj/issues/3), which task 7 (fix) works on (https://hub.test/t/7):\n> Still crashes on ARM.');
   expect(quiet()[4]?.text).toContain('(changes requested)');
   // Watching the projects, any project's new issues wake the brain, a project that joins later too.
@@ -370,8 +372,16 @@ test('what the brain does to items goes to the hub as its tools name it, and its
   // The sensor calls the hub too (for the item events the tools cause): each tool's own call is looked at.
   const last = (name: string) => hub.calls.filter((c) => c.tool === name).at(-1);
   expect(JSON.parse(await tool('kinetic_projects').run({}))).toEqual([{ repo: 'octo/proj', open: 1, done: 0, assigned: 1, board: 'https://hub.test/p/octo/proj' }]);
-  expect(JSON.parse(await tool('kinetic_items').run({ repo: 'octo/proj', labelled: false, kind: 'issue' })).map((i: { number: number }) => i.number)).toEqual([4]);
-  expect(last('project_items')).toEqual({ tool: 'project_items', args: { repo: 'octo/proj', labelled: false, kind: 'issue' }, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_items').run({ repo: 'octo/proj', live: false, kind: 'issue' })).map((i: { number: number }) => i.number)).toEqual([4]);
+  expect(last('project_items')).toEqual({ tool: 'project_items', args: { repo: 'octo/proj', live: false, kind: 'issue' }, auth: 'brain' });
+  expect(JSON.parse(await tool('kinetic_items').run({ repo: 'octo/proj', live: true })).map((i: { number: number }) => i.number)).toEqual([3]);
+  // labelled is no filter any more: it does not go to the hub.
+  await tool('kinetic_items').run({ repo: 'octo/proj', labelled: true });
+  expect(last('project_items')?.args).toEqual({ repo: 'octo/proj' });
+  // A hub before Kinetic 1.5 knows no live filter: what it answers is kept to it here.
+  hub.answers.set('project_items', () => ({ repo: 'octo/proj', items: [{ number: 3, tasks: [{ id: 7, state: 'assigned' }] }, { number: 4, tasks: [{ id: 6, state: 'done' }] }, { number: 9, tasks: [] }] }));
+  expect(JSON.parse(await tool('kinetic_items').run({ repo: 'octo/proj', live: false })).items.map((i: { number: number }) => i.number)).toEqual([4, 9]);
+  hub.answers.delete('project_items');
   expect(JSON.parse(await tool('kinetic_item').run({ repo: 'octo/proj', number: '9' }))).toMatchObject({ number: 9, kind: 'pr' });
   expect(last('item_get')?.args).toEqual({ repo: 'octo/proj', number: 9 });
   // A role of the project's own, then the work given with it.
@@ -381,8 +391,12 @@ test('what the brain does to items goes to the hub as its tools name it, and its
   expect(last('item_give')).toEqual({ tool: 'item_give', args: { repo: 'octo/proj', number: 4, role: 'docs', priority: 3, note: 'One word; keep it small.' }, auth: 'brain' });
   await expect(tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'nope' })).rejects.toThrow('the hub refused: No role nope for octo/proj');
   await expect(tool('kinetic_give').run({ repo: 'octo/proj', number: 9 })).rejects.toThrow('missing argument: role');
-  await tool('kinetic_withdraw').run({ repo: 'octo/proj', number: 4, role: 'docs' });
+  const withdrawn = await tool('kinetic_withdraw').run({ repo: 'octo/proj', number: 4, role: 'docs' });
   expect(last('item_withdraw')?.args).toEqual({ repo: 'octo/proj', number: 4, role: 'docs' });
+  expect(withdrawn).toStartWith(`Cancelled on the hub: task ${JSON.parse(withdrawn.slice(withdrawn.indexOf('\n') + 1)).cancelled[0]}. Nothing was written on GitHub.\n`);
+  expect(await tool('kinetic_withdraw').run({ repo: 'octo/proj', number: 4 })).toStartWith('Nothing was live to cancel. Nothing was written on GitHub.');
+  // Nothing on GitHub: the item keeps its labels as they were.
+  expect(hub.items.get('octo/proj')!.find((i) => i.number === 4)!.labels).toEqual([]);
   await tool('kinetic_comment').run({ repo: 'octo/proj', number: 4, text: 'Given to agents with the docs role: a fix comes as a pull request.' });
   expect(last('item_comment')?.args).toEqual({ repo: 'octo/proj', number: 4, text: 'Given to agents with the docs role: a fix comes as a pull request.' });
   // Someone else's comment on the same issue is told; the brain's own, though GitHub tells only its beginning, is not.
@@ -822,4 +836,54 @@ test('a draft ready to publish or out of rounds wakes the lead whatever it watch
   // Nothing polls the draft: the kit read no draft_status on its own.
   expect(hub.calls.some((c) => c.tool === 'draft_status')).toBe(false);
   expect(readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8')).toContain('on draft.ready');
+});
+
+test('Kinetic 1.5: instructions carry context and scope, the hub\'s notes on them are said first, and a give is told by its task, no label', async () => {
+  const x = brain(), { hub, tool } = x;
+  withItems(hub);
+  hub.roles.push({ name: 'fix', prompt: 'Fix it.', version: 1 });
+  await ready(x);
+  // Context and scope go to the hub as given; the answer names the task, opened inside Kinetic.
+  const context = [{ task: '1917', note: 'the design it follows' }, { item: 'octo/proj#3' }, { message: 40 }];
+  const plain = await tool('kinetic_give').run({ repo: 'octo/proj', number: 4, role: 'fix', why: 'triage done', scope: 'partial', context,
+    instructions: 'Goal: follow the design. Must not change: results. Done when: make test passes.' });
+  expect(lastCall(hub, 'item_give')?.args).toEqual({ repo: 'octo/proj', number: 4, role: 'fix', why: 'triage done', scope: 'partial', context,
+    instructions: 'Goal: follow the design. Must not change: results. Done when: make test passes.' });
+  const answer = JSON.parse(plain), opened = String(answer.task);
+  expect(answer).toMatchObject({ opened: true, scope: 'partial', context });
+  expect(opened).toMatch(/^\d+$/);
+  expect(answer.label).toBeUndefined();
+  expect(hub.tasks.get(opened)).toMatchObject({ scope: 'partial', context });
+  // Context said as JSON text, or as plain references, is still a list of entries.
+  await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', why: 'opened by @bob', context: JSON.stringify([{ task: 7 }]) });
+  expect(lastCall(hub, 'item_give')?.args.context).toEqual([{ task: 7 }]);
+  await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', why: 'opened by @bob', context: 'octo/proj#3, task 7, message 40' });
+  expect(lastCall(hub, 'item_give')?.args.context).toEqual([{ item: 'octo/proj#3' }, { task: '7' }, { message: 40 }]);
+  expect(contextOf([{ message: '12' }, 'octo/lib#2', 'nonsense'])).toEqual([{ message: 12 }, { item: 'octo/lib#2' }, 'nonsense']);
+  await expect(tool('kinetic_give').run({ repo: 'octo/proj', number: 4, role: 'fix', why: 'x', scope: 'all' })).rejects.toThrow('the hub refused: scope is partial or fix');
+  // Bare references and a SCOPE: line: taken, with the hub's notes said before the answer.
+  const noted = await tool('kinetic_give').run({ repo: 'octo/proj', number: 4, role: 'fix', why: 'triage done', instructions: 'Follow design 1884.\nSCOPE: partial' });
+  expect(noted).toStartWith('Taken, with notes on the instructions (an agent will find them hard to use; fix them with kinetic_instruct):\n- The instructions refer to "design 1884"');
+  expect(noted).toContain('- The instructions contain SCOPE:');
+  expect(JSON.parse(noted.slice(noted.indexOf('\n{') + 1)).notes).toHaveLength(2);
+  // kinetic_instruct takes context too, and says its notes.
+  const told = await tool('kinetic_instruct').run({ task: '7', instructions: 'Keep task 1917 as it is.', context: [{ item: 'octo/proj#4', note: 'the same crash' }] });
+  expect(lastCall(hub, 'task_instruct')?.args).toEqual({ task: '7', instructions: 'Keep task 1917 as it is.', context: [{ item: 'octo/proj#4', note: 'the same crash' }] });
+  expect(told).toStartWith('Taken, with notes on the instructions');
+  expect(told).toContain('"task 1917"');
+  expect(JSON.parse(await tool('kinetic_instruct').run({ task: '7', context: [] }))).toEqual({ task: '7', context: [], delivered: true });
+  expect(lastCall(hub, 'task_instruct')?.args).toEqual({ task: '7', context: [] });
+  // A hub before 1.5 labels the item and names no task: said so, with what did not reach it.
+  hub.answers.set('item_give', (a) => ({ repo: a.repo, number: a.number, role: a.role, label: `kinetic:${a.role}` }));
+  const older = await tool('kinetic_give').run({ repo: 'octo/proj', number: 9, role: 'review', why: 'opened by @bob', context: [{ task: '7' }] });
+  expect(older).toStartWith('Given with the label kinetic:review, but the hub did not name a task: one before Kinetic 1.5 opens it from the label (kinetic_tasks {repo} shows it), and context did not reach it: say it in the instructions.');
+  // An older withdraw answer stays plain JSON.
+  hub.answers.set('item_withdraw', (a) => ({ repo: a.repo, number: a.number, removed: ['kinetic:review'] }));
+  expect(JSON.parse(await tool('kinetic_withdraw').run({ repo: 'octo/proj', number: 9 }))).toEqual({ repo: 'octo/proj', number: 9, removed: ['kinetic:review'] });
+  // No tool says a label asks for work.
+  for (const t of x.k.tools) expect(t.spec.description).not.toMatch(/label(s)? (it )?kinetic:ROLE|kinetic labels go/);
+  expect(tool('kinetic_give').spec.description).toContain('nothing is written on GitHub (no label)');
+  expect(tool('kinetic_labels').spec.description).toContain('Labels ask agents for nothing');
+  const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8');
+  for (const words of ['Goal, Must not change, Done when', '`context`', '`scope` as a field', '`notes`']) expect(said).toContain(words);
 });
