@@ -1,6 +1,6 @@
 {
   "name": "kinetic-brain",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "api": 2,
   "family": "acct",
   "description": "Lead a Kinetic hub (its brain before 1.2): read its playbook, triage its projects' issues first, give real backlog work to agents on the hub (no GitHub labels) with a reason, private instructions in three parts (goal, must not change, done when), the work they refer to as context and a scope, keep each issue's work as a draft reviewed inside Kinetic and publish it once ready, ask people explicitly for their decisions, propose roles for the operators, open routine reviews by pipeline rules, merge Kinetic's pull requests that are ready, answer @lead and decide approvals in its rooms, judge itself by outcomes, and learn from what is merged or closed.",

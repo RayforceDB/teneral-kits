@@ -512,7 +512,9 @@ export function connectedLine(origin: string, seq: number, name: string | null):
     + `What is for you (@lead, @brain on older hubs) or answers your messages and questions, and a task's pull request merged or closed, always reaches you. New and failing tasks, and agents free with nothing to take, are told about ${at.tasks}, approval requests about ${at.waiting}, `
     + `every project's new issues and pull requests, their digests and the talk on them about ${at.projects}, and what happens to one task about ${at.task('ID')}: `
     + `they wake you only while an open intention of yours names those addresses. To watch it all, hold one such as "${watching(origin)}". `
-    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items); kinetic_guide gives the hub's playbook.`;
+    + `What happened before now is in the hub's log (kinetic_events, kinetic_tasks, kinetic_items). `
+    + `Before anything else, read kinetic_guide whole and \`know\` it as how you lead this hub: drafts and the ready gate, roles and instructions, real work only, asking people. `
+    + `It replaces anything you knew of Kinetic before; read it again when the hub's version changes.`;
 }
 
 export interface Status { hub: string | null; connected: boolean; lead: string | null; seq: number; since: string | null; trouble: string | null }
