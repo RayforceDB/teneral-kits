@@ -435,7 +435,7 @@ test('updates, closings and passing checks are gathered into one quiet digest a 
   hub.push('item.updated', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', labels: [], state: 'open', changed: 'synchronize' });
   hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'a' }, kind: 'message', text: '@brain in between', mentions: ['brain'] });
   hub.push('item.checks', 'octo/proj#9', { repo: 'octo/proj', number: 9, kind: 'pr', title: 'Speed up', conclusion: 'success' });
-  hub.push('item.closed', 'octo/lib#2', { repo: 'octo/lib', number: 2, kind: 'pr', title: 'Old idea', state: 'closed', merged: false, author: 'bob' });
+  hub.push('item.closed', 'octo/lib#2', { repo: 'octo/lib', number: 2, kind: 'pr', title: 'Old idea', state: 'closed', merged: true, author: 'bob', by: 'erin' });
   hub.push('item.closed', 'octo/proj#3', { repo: 'octo/proj', number: 3, kind: 'issue', title: 'Crash on start', state: 'closed', author: 'carol', task: 7 });
   await until(() => k.bus.status().seq === at + 6);
   await k.bus.settled();
@@ -443,13 +443,15 @@ test('updates, closings and passing checks are gathered into one quiet digest a 
   // Woken: what is said to the lead. Set down: the closing of an item a task works on.
   expect(texts(b).map((t) => t.split(':')[0])).toEqual([`Kinetic #${at + 3} room.message`]);
   expect(x.quiet().map((q) => [q.text.split(':')[0], q.about])).toEqual([[`Kinetic #${at + 6} item.closed`, 'https://hub.test/log/t/7']]);
+  // The hub did not say who closed it: no one is named, its author least of all.
+  expect(x.quiet()[0]!.text).toContain('was closed, which task 7');
   // Until the digest, the cursor stays before what was gathered.
   await Bun.sleep(60);
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at });
   await k.bus.digest();
   expect(x.quiet().slice(1).map((q) => [q.about, q.text])).toEqual([
     ['https://hub.test/log/projects', `Kinetic #${at + 1}-${at + 4} items.digest: 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks ended success`],
-    ['https://hub.test/log/projects', `Kinetic #${at + 5} items.digest: 1 change in octo/lib (https://hub.test/p/octo/lib):\n- #2 "Old idea" closed by @bob`],
+    ['https://hub.test/log/projects', `Kinetic #${at + 5} items.digest: 1 change in octo/lib (https://hub.test/p/octo/lib):\n- #2 "Old idea" merged by @erin`],
   ]);
   expect(b.got).toHaveLength(1);
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at + 6 });

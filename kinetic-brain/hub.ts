@@ -305,8 +305,11 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         if (what === 'closed') {
           const how = d.merged === true ? 'merged' : 'closed';
-          if (live !== null) return quiet(`${head(e, 'item.closed')}: ${ref} was ${how}${author === '' ? '' : ` by ${by}`}${on}.`, at.task(live.id));
-          return { text: `#${n} "${str(d.title, 80)}" ${how}${author === '' ? '' : ` by ${by}`}`, digest: repo };
+          // Who closed or merged it, which is seldom who wrote it; left out where the hub does not say.
+          const actor = str(d.by, 39);
+          const whom = actor === '' ? '' : ` by @${actor}`;
+          if (live !== null) return quiet(`${head(e, 'item.closed')}: ${ref} was ${how}${whom}${on}.`, at.task(live.id));
+          return { text: `#${n} "${str(d.title, 80)}" ${how}${whom}`, digest: repo };
         }
         // Updated: titles, labels, assignees, pushes. Many, and of little weight each.
         const change = Array.isArray(d.changed) ? d.changed.map((c) => str(c, 40)).join(', ') : str(d.changed, 120) || str(d.action, 40);
