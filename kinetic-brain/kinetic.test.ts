@@ -1275,3 +1275,24 @@ test('a question to people that is the lead\'s first wakes it with both ways out
   await tool('kinetic_post').run({ room: '#octo/proj/5', text: 'As decided in #2.', kind: 'answer', reply_to: 1, choice: 'yes' });
   expect(hub.calls.at(-1)).toMatchObject({ tool: 'room_post', args: { kind: 'answer', reply_to: 1, choice: 'yes' } });
 });
+
+test('the work graph, planned steps and decisions: passed to the hub as they are; an older hub says what it lacks', async () => {
+  const x = brain(), { hub, tool } = x;
+  hub.answers.set('link', (a) => ({ edge: { ...a, from: `item:${a.from}`, to: `item:${a.to}`, by: 'brain' } }));
+  expect(await tool('kinetic_link').run({ from: 'octo/proj#1', to: 'octo/proj#2', kind: 'blocks', why: '#2 builds on #1' })).toContain('blocks');
+  expect(lastCall(hub, 'link')?.args).toEqual({ from: 'octo/proj#1', to: 'octo/proj#2', kind: 'blocks', why: '#2 builds on #1' });
+  hub.answers.set('item_plan', (a) => ({ plan: 'plan:3', state: 'planned', waits_for: a.after }));
+  expect(await tool('kinetic_plan').run({ repo: 'octo/proj', number: 2, role: 'docs', why: 'Document it once the fix is done.', after: ['task:7'], instructions: 'Goal: the README shows nested input.' })).toContain('plan:3');
+  expect(lastCall(hub, 'item_plan')?.args).toEqual({ repo: 'octo/proj', number: 2, role: 'docs', why: 'Document it once the fix is done.', after: ['task:7'], instructions: 'Goal: the README shows nested input.' });
+  hub.answers.set('decisions', () => ({ decisions: [{ text: 'parquet appends go through the shared writer', room: '#lead/ann' }] }));
+  expect(await tool('kinetic_decisions').run({ room: '#lead/ann' })).toContain('shared writer');
+  for (const name of ['kinetic_graph', 'kinetic_plans', 'kinetic_decisions']) expect(tool(name)).toMatchObject({ idempotent: true, scripted: true });
+  for (const name of ['kinetic_link', 'kinetic_unlink', 'kinetic_plan', 'kinetic_plan_cancel']) expect(tool(name).scripted).toBeUndefined();
+  expect((tool('kinetic_post').spec.parameters as any).properties.kind.enum).toContain('decision');
+  // A hub before them answers Unknown tool: the lead hears which release brought them.
+  const old = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['graph', 'plan_cancel'] });
+  cleanup.push(old.stop);
+  const y = brain({ hub: old });
+  await expect(y.tool('kinetic_graph').run({ ref: 'octo/proj#2' })).rejects.toThrow('this hub has no graph: it is older than Kinetic 1.10, which brought the work graph.');
+  await expect(y.tool('kinetic_plan_cancel').run({ plan: 'plan:3', why: 'not needed' })).rejects.toThrow('older than Kinetic 1.11, which brought planned steps in the work graph');
+});
