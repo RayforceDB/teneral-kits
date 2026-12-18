@@ -44,7 +44,8 @@ answer; only what the lead leaves unanswered for half an hour does it give itsel
 kit wakes it only for what needs its judgement, and sets everything else down where it can be read back.
 
 **Woken**, whatever the agent's intentions name, gathered for `wake_seconds` (90 by default) after the
-first and told as one line, so that a burst is one turn:
+first and told as one line, so that a burst is one turn; a person's message for the lead brings the
+window forward to 5 seconds (they wait in a conversation with it, and the board shows the lead at work):
 
 | Event | |
 | --- | --- |

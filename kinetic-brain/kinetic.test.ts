@@ -28,12 +28,12 @@ async function until(what: () => boolean, ms = 3000): Promise<void> {
 }
 
 /** A hub and an agent on it: the bench, the kit with its sensor started, and the addresses the agent watches. */
-function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number; idleQuietMs?: number; wakeMs?: number } = {}) {
+function brain(o: { hub?: ReturnType<typeof fakeHub>; dir?: string; watched?: string[]; token?: string; digestMs?: number; idleQuietMs?: number; wakeMs?: number; soonMs?: number } = {}) {
   const hub = o.hub ?? fakeHub({ tokens: { [TOKEN]: 'brain' } });
   if (o.hub === undefined) cleanup.push(hub.stop);
   const watched = new Set(o.watched ?? []);
   const b = bench('kinetic-brain', MANIFEST, { settings: { hub: HUB, token: o.token ?? TOKEN }, concerns: (a: string) => watched.has(a), ...(o.dir ? { dir: o.dir } : {}) });
-  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000, wakeMs: o.wakeMs ?? 20, ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
+  const k = kinetic({ core: b.core, endpoint: hub.origin, backoff: { min: 20, max: 100 }, settleMs: 20, digestMs: o.digestMs ?? 60_000, wakeMs: o.wakeMs ?? 20, ...(o.soonMs !== undefined ? { soonMs: o.soonMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}) });
   let stop = k.sensors[0]!();
   cleanup.push(() => { stop(); b.dispose(); });
   if (o.dir === undefined) cleanup.push(() => rmSync(b.dir, { recursive: true, force: true }));
@@ -1295,4 +1295,19 @@ test('the work graph, planned steps and decisions: passed to the hub as they are
   const y = brain({ hub: old });
   await expect(y.tool('kinetic_graph').run({ ref: 'octo/proj#2' })).rejects.toThrow('this hub has no graph: it is older than Kinetic 1.10, which brought the work graph.');
   await expect(y.tool('kinetic_plan_cancel').run({ plan: 'plan:3', why: 'not needed' })).rejects.toThrow('older than Kinetic 1.11, which brought planned steps in the work graph');
+});
+
+test('a person who wrote to the lead has it woken within seconds, with what was gathered; the rest waits the whole window', async () => {
+  const x = brain({ wakeMs: 60_000, soonMs: 30 }), { hub, b, k } = x;
+  await ready(x);
+  // An agent's approval request opens the window: not woken yet.
+  hub.push('room.message', '#task/7', { from: { kind: 'agent', login: 'carol', task: 7 }, kind: 'approval.request', text: 'May I force-push?', mentions: ['brain'] });
+  await until(() => k.bus.status().seq === 1);
+  await Bun.sleep(100);
+  expect(b.got).toEqual([]);
+  // A person writes to the lead in their conversation with it: woken soon, with the request gathered before.
+  hub.push('room.message', '#lead/ann', { from: { kind: 'person', login: 'ann' }, kind: 'message', text: 'What blocks the parquet work?', mentions: [], for: 'brain' });
+  await until(() => b.got.length === 1, 2000);
+  expect(b.got[0].text).toContain('May I force-push?');
+  expect(b.got[0].text).toContain('@ann writes to you');
 });
