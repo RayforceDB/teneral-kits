@@ -68,6 +68,7 @@ const REF = { type: 'string', description: 'An item (OWNER/REPO#12), a task (tas
 const GIVEN = GIVE.properties as Row;
 const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', items: REF, maxItems: 20, description: 'What the step waits for: items (open until closed or merged), tasks (until they end), planned steps (until the task they opened is done). Left out: given at once, as kinetic_give' },
   trivial: GIVEN.trivial, priority: I, requires: REQUIRES, instructions: GIVEN.instructions, context: CONTEXT, scope: GIVEN.scope }, ['repo', 'number', 'role', 'why']);
+const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose pull request it is (as kinetic_draft_status names it)' }, pull_url: { type: 'string', description: 'https://github.com/OWNER/REPO/pull/N' }, scope: { type: 'string', enum: ['tests', 'docs', 'docs-tests', 'part'] }, why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
 const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
 const DRAFT_ROUND = obj({ repo, number: { type: 'integer', description: 'The issue\'s number, or its draft\'s pull request\'s' }, from: { type: 'string', enum: ['checks', 'review'] }, why: { type: 'string', description: 'What the round answers (up to 500 characters)' },
@@ -553,6 +554,11 @@ export function kinetic(o: KitOptions) {
     {
       spec: { name: 'kinetic_release', description: 'Release a hold on a pull request\'s merge (kinetic_hold) once what it waited for is settled. A lead releases only a hold a lead gave; an operator\'s or a maintainer\'s is theirs to release.', parameters: obj({ repo, number }, ['repo', 'number']) },
       run: async (args, _ctx, signal) => shown(args, await newer('pr_release', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'It has no holds to release.', signal)),
+    },
+    // A legacy pull request a person confirmed is partial work (Kinetic 1.11.4): the lead proposes, an operator approves.
+    {
+      spec: { name: 'kinetic_scope_correct', description: 'Propose recording a legacy pull request (kinetic_draft_status lists it as a fixed-elsewhere blocker with scope legacy) as partial work, so it no longer blocks publishing a fix of the issue (Kinetic 1.11.4). It asks the operators (#operators, their "Needs you") and is recorded when one approves; checked now and again then. Only when a person or a verification confirmed it, never from a title: `why` says what confirmed it. pull_url is the task\'s pull request as you checked it. Nothing goes to GitHub.', parameters: SCOPE_CORRECT },
+      run: async (args, _ctx, signal) => shown(args, await newer('task_scope_correct', picked(args, SCOPE_CORRECT), 'Ask the operators to correct it (kinetic_ask {who: "operators"}) with the task, the pull request and the scope.', signal)),
     },
     // The work graph (Kinetic 1.10, planned steps 1.11): what waits for what, and the next steps kept in it instead of remembered.
     {

@@ -1061,6 +1061,10 @@ test('Kinetic 1.6 and 1.5.2: the backlog, holds and draft rounds, in brief, and 
   expect(await tool('kinetic_release').run({ repo: 'octo/proj', number: 12 })).toContain('released:');
   expect(lastCall(hub, 'pr_release')?.args).toEqual({ repo: 'octo/proj', number: 12 });
   await expect(tool('kinetic_release').run({ repo: 'octo/proj', number: 12 })).rejects.toThrow('is not held');
+  // A legacy pull request confirmed partial: proposed to the operators, who approve it.
+  const scope = { task: '542', pull_url: 'https://github.com/octo/proj/pull/2905', scope: 'part', why: 'Verification 2140 reproduced what it leaves.' };
+  expect(await tool('kinetic_scope_correct').run(scope)).toContain('proposed: true');
+  expect(lastCall(hub, 'task_scope_correct')?.args).toEqual(scope);
   // Someone else's hold: the lead is told to ask them.
   hub.holds.set('octo/proj#12', { by: 'alice', by_kind: 'maintainer', why: 'wait for the release', at: 1 });
   await expect(tool('kinetic_merge').run({ repo: 'octo/proj', number: 12 })).rejects.toThrow('ask whoever held it to release it (kinetic_ask {who: "maintainers"})');

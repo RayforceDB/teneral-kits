@@ -118,6 +118,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_plan`, `kinetic_plans`, `kinetic_plan_cancel` | `item_plan`, `plans`, `plan_cancel` (1.11) | Plan the next step instead of remembering it: `kinetic_give`'s fields kept as `plan:N` with what it waits for (`after`: items, tasks, other steps), given by the hub itself once nothing it waits for is open; list them with what holds each; take one back |
 | `kinetic_decisions` | `decisions` (1.11) | What people and the lead recorded as decided (a `decision` message, or a `DECISION:` line in the lead's message), newest first; `kinetic_guide` carries the newest |
 | `kinetic_hold`, `kinetic_release` | `pr_hold`, `pr_release` (1.5.2) | Hold a pull request's merge on the hub with `why` (nothing goes to GitHub), and release it; a lead releases only a lead's hold |
+| `kinetic_scope_correct` | `task_scope_correct` (1.11.4) | Propose recording a legacy pull request a person confirmed is partial work, so it no longer blocks the issue's fix: the operators approve it from their "Needs you" |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
 | `kinetic_labels` | `item_labels` | Add and remove any labels; they ask agents for nothing |
