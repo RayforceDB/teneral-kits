@@ -5,12 +5,14 @@ import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 // tries again, and a refusal it gives up on as a reply `[not from the model] ...`. A turn the model answered is
 // an `assistant` record with its usage. The kit tells the hub (lead.status), so the people who write to the lead
 // see why no answer comes, instead of silence: the body itself cannot say it, its model is what failed.
+// Only a category (reasonOf, a fixed phrase) and the times leave the body: what the provider said may name an
+// account, an organization, a request or part of a key, and it is read here only to pick the category.
 
-export type Health = { state: 'ok' | 'unavailable'; reason?: string; detail?: string; retry_at?: number | null; since: number };
+export type Health = { state: 'ok' | 'unavailable'; reason?: string; retry_at?: number | null; since: number };
 type Row = Record<string, unknown>;
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Why, in a few words, from what the provider said (the error's message, or its refusal). */
+/** Why, in a few words, from what the provider said (the error's message, or its refusal): one of a fixed set, never its text. */
 export function reasonOf(message: string, kind?: string): string {
   if (kind === 'own') return 'an error in its own code';
   if (/\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit (was )?reached|exceeded/i.test(message)) return 'a usage or rate limit of its model';
@@ -27,14 +29,14 @@ export function healthOf(e: unknown, now = Date.now()): Omit<Health, 'since'> | 
   if (e.type === 'note' && e.kind === 'turn.failed' && isRow(e.data)) {
     const d = e.data, message = typeof d.message === 'string' ? d.message : '';
     const at = typeof d.retryAt === 'string' ? Date.parse(d.retryAt) : NaN;
-    return { state: 'unavailable', reason: reasonOf(message, typeof d.kind === 'string' ? d.kind : undefined), detail: message.slice(0, 600), retry_at: Number.isFinite(at) && at > now - 60_000 ? at : null };
+    return { state: 'unavailable', reason: reasonOf(message, typeof d.kind === 'string' ? d.kind : undefined), retry_at: Number.isFinite(at) && at > now - 60_000 ? at : null };
   }
   if (e.type === 'assistant') {
     const text = typeof e.text === 'string' ? e.text : '';
     // The body gave up on a request the provider refuses: said as a reply, not from the model.
     if (text.startsWith('[not from the model]')) {
       const first = text.split('\n')[0]!.replace(/^\[not from the model\]\s*/, '');
-      return { state: 'unavailable', reason: reasonOf(first, 'refused'), detail: first.slice(0, 600), retry_at: null };
+      return { state: 'unavailable', reason: reasonOf(first, 'refused'), retry_at: null };
     }
     if (isRow(e.usage)) return { state: 'ok' };
   }

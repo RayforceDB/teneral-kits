@@ -562,7 +562,7 @@ export function kinetic(o: KitOptions) {
     },
     // A legacy pull request a person confirmed is partial work (Kinetic 1.11.4): the lead proposes, an operator approves.
     {
-      spec: { name: 'kinetic_scope_correct', description: 'Propose recording a legacy pull request (kinetic_draft_status lists it as a fixed-elsewhere blocker with scope legacy) as partial work, so it no longer blocks publishing a fix of the issue (Kinetic 1.11.4). It asks the operators (#operators, their "Needs you") and is recorded when one approves; checked now and again then. Only when a person or a verification confirmed it, never from a title: `why` says what confirmed it. pull_url is the task\'s pull request as you checked it. Nothing goes to GitHub.', parameters: SCOPE_CORRECT },
+      spec: { name: 'kinetic_scope_correct', description: 'Propose recording a legacy pull request (kinetic_draft_status lists it as a fixed-elsewhere blocker with scope legacy) as partial work, so it no longer blocks publishing a fix of the issue (Kinetic 1.11.4). It asks the operators (#operators, their "Needs you") and is recorded when one approves; checked now and again then. A patch that changes code is recorded as part only (Kinetic 1.11.6; an older hub refuses it), never tests or docs. Only when a person or a verification confirmed it, never from a title: `why` says what confirmed it. pull_url is the task\'s pull request as you checked it. Nothing goes to GitHub.', parameters: SCOPE_CORRECT },
       run: async (args, _ctx, signal) => shown(args, await newer('task_scope_correct', picked(args, SCOPE_CORRECT), 'Ask the operators to correct it (kinetic_ask {who: "operators"}) with the task, the pull request and the scope.', signal)),
     },
     // The work graph (Kinetic 1.10, planned steps 1.11): what waits for what, and the next steps kept in it instead of remembered.
@@ -706,7 +706,7 @@ export function kinetic(o: KitOptions) {
   // Nothing in it changes from one request to the next, so that the provider's cache holds it.
   const prompt = at === null ? '' : `The hub is ${at.length <= 64 ? at : 'the one kinetic_status names'}. Its events wake you only for what needs your judgement, gathered into one message; the rest is set down quietly (kinetic_events reads it).`;
   // Whether the lead's model answers, from the body's journal (health.ts), told to the hub for the people waiting on it.
-  const sensors = [() => bus.start(), ...(o.journal ? [watchJournal(o.journal, (h) => bus.health({ state: h.state, ...h.reason ? { reason: h.reason } : {}, ...h.detail ? { detail: h.detail } : {}, ...h.retry_at ? { retry_at: h.retry_at } : {}, since: h.since }), o.healthEveryMs === undefined ? {} : { everyMs: o.healthEveryMs })] : [])];
+  const sensors = [() => bus.start(), ...(o.journal ? [watchJournal(o.journal, (h) => bus.health({ state: h.state, ...h.reason ? { reason: h.reason } : {}, ...h.retry_at ? { retry_at: h.retry_at } : {}, since: h.since }), o.healthEveryMs === undefined ? {} : { everyMs: o.healthEveryMs })] : [])];
   return { tools, sensors, prompt, bus, hub };
 }
 

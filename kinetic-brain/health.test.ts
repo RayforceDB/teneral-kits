@@ -32,7 +32,7 @@ test('the journal\'s records fold into the health: a failure with its next try, 
   expect(healthOf({ type: 'note', kind: 'memory.v1' })).toBeNull();
   expect(healthOf({ type: 'assistant', text: '', toolCalls: [] })).toBeNull();
   let h: Health | null = fold(null, failed('provider answered 429: usage limit', '2026-12-18T10:05:00.000Z'), now);
-  expect(h).toEqual({ state: 'unavailable', reason: 'a usage or rate limit of its model', detail: 'provider answered 429: usage limit', retry_at: Date.parse('2026-12-18T10:05:00.000Z'), since: Date.parse('2026-12-18T10:00:00.000Z') });
+  expect(h).toEqual({ state: 'unavailable', reason: 'a usage or rate limit of its model', retry_at: Date.parse('2026-12-18T10:05:00.000Z'), since: Date.parse('2026-12-18T10:00:00.000Z') });
   h = fold(h, failed('provider answered 429: usage limit', '2026-12-18T10:20:00.000Z', 'passing', '2026-12-18T10:05:01.000Z'), now);
   expect(h).toMatchObject({ retry_at: Date.parse('2026-12-18T10:20:00.000Z'), since: Date.parse('2026-12-18T10:00:00.000Z') });
   h = fold(h, answered(), now);
@@ -65,6 +65,9 @@ test('the kit reads what the journal gains and tells the hub (lead.status), agai
     try {
       await until(() => hub.statuses.length === 1);
       expect(hub.statuses[0]).toMatchObject({ state: 'unavailable', reason: 'a usage or rate limit of its model', since: Date.parse('2026-12-18T10:11:00.000Z') });
+      // Only the category and the times leave the body: never what the provider said.
+      expect(Object.keys(hub.statuses[0]!).sort()).toEqual(['reason', 'since', 'state']);
+      expect(JSON.stringify(hub.statuses)).not.toContain('429');
       appendFileSync(journal, JSON.stringify(answered('2026-12-18T10:30:00.000Z')) + '\n');
       await until(() => hub.statuses.length === 2);
       expect(hub.statuses[1]).toEqual({ state: 'ok', since: Date.parse('2026-12-18T10:30:00.000Z') });
