@@ -49,13 +49,15 @@ export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capaci
 const OPTIONAL_TOPICS = ['capacity', 'rules'];
 /** How long what wakes the lead is gathered after the first of it: a burst is one turn, not one each. */
 export const WAKE_MS = 90_000;
+/** How soon a person who wrote to the lead has it woken: they wait in a conversation, so not the whole window. */
+export const SOON_MS = 5_000;
 /** How long after an idle line the next is held back, by the events' time. */
 export const IDLE_QUIET_MS = 10 * 60_000;
 
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
 /** Woken: a line for the lead, gathered with the others of a short while (`wake`). Set down: a line and its quiet address (`about`, below /log); or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
-export interface Told { text: string; wake?: boolean; about?: string; digest?: string }
+export interface Told { text: string; wake?: boolean; soon?: boolean; about?: string; digest?: string }
 
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').slice(0, max);
@@ -217,9 +219,11 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           const how = replied ? `answers your message ${seqReplied}` : named ? 'mentions @lead' : 'writes to you (no agent or person is there to answer)';
           const t = task === null ? null : await o.task(task);
           const over = t !== null && typeof t.state === 'string' && !LIVE.has(t.state);
-          return wake(`${head(e, 'room.message')}: ${speaker(from)} ${how} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}\n`
+          const told = wake(`${head(e, 'room.message')}: ${speaker(from)} ${how} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}\n`
             + (over ? `This is the thread of task ${task}, which is ${t.state}: answer about its result (kinetic_task ${task}: attempts, outcome, its pull request). ` : '')
             + `Answer in the room with kinetic_post {room: "${room}", reply_to: ${e.seq}${kind === 'question' ? ', kind: "answer"' : ''}}.`);
+          // A person waits for the answer, on the board (Kinetic 1.11 shows them the lead at work): woken soon.
+          return from.kind === 'person' ? { ...told, soon: true } : told;
         }
         const about = task === null ? at.room(room) : at.task(task);
         if (kind === 'approval.reply') return quiet(`${head(e, 'approval.reply')}: ${speaker(from)} ${d.decision === 'approve' ? 'approved' : 'denied'} request ${str(d.reply_to, 20)} in ${where}.\n${quoted(d.text, 500)}`, about);
@@ -546,6 +550,8 @@ export interface ConnectionOptions {
   idleQuietMs?: number;
   /** How long what wakes the lead is gathered after the first of it, to be told as one line (WAKE_MS). */
   wakeMs?: number;
+  /** How soon a person's message for the lead wakes it (SOON_MS), the rest gathered so far with it. */
+  soonMs?: number;
   WebSocket?: typeof WebSocket;
   /** Waits before connecting again: the first, doubled each time to the last. */
   backoff?: { min: number; max: number };
@@ -564,7 +570,7 @@ export function connection(o: ConnectionOptions) {
   const line = o.core.line();
   const cursors = o.core.notes(CURSOR_KIND), postedNotes = o.core.notes(POSTED_KIND);
   const min = o.backoff?.min ?? 1000, max = o.backoff?.max ?? 60_000, settleMs = o.settleMs ?? 10_000;
-  const digestMs = o.digestMs ?? 120_000, digestMax = o.digestMax ?? 30, wakeMs = o.wakeMs ?? WAKE_MS;
+  const digestMs = o.digestMs ?? 120_000, digestMax = o.digestMax ?? 30, wakeMs = o.wakeMs ?? WAKE_MS, soonMs = o.soonMs ?? SOON_MS;
   const status: Status = { hub: null, connected: false, lead: null, seq: 0, since: null, trouble: null };
   let stopped = true, ws: WebSocket | null = null, wait = min;
   let retry: ReturnType<typeof setTimeout> | undefined, settle: ReturnType<typeof setTimeout> | undefined;
@@ -581,7 +587,7 @@ export function connection(o: ConnectionOptions) {
   let digestTimer: ReturnType<typeof setTimeout> | undefined;
   /** What wakes the lead, not told yet: told as one line when the window after the first is over. */
   const waking: { seq: number; text: string }[] = [];
-  let wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  let wakeTimer: ReturnType<typeof setTimeout> | undefined, wakeAt = 0;
 
   /** Where this hub was read to, and what of it was told: from the journal, at each start and at a change of hub. */
   function recall(origin: string): void {
@@ -653,7 +659,13 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null && said.wake === true) {
         waking.push({ seq: e.seq, text: said.text });
-        if (waking.length === 1) wakeTimer = setTimeout(() => { chain = chain.then(wakeNow); }, wakeMs);
+        // The window opens with the first; a person waiting brings it forward to soonMs from now.
+        const due = Date.now() + (said.soon === true ? Math.min(soonMs, wakeMs) : wakeMs);
+        if (waking.length === 1 || due < wakeAt) {
+          if (wakeTimer !== undefined) clearTimeout(wakeTimer);
+          wakeAt = due;
+          wakeTimer = setTimeout(() => { chain = chain.then(wakeNow); }, due - Date.now());
+        }
       } else if (said !== null) {
         line.emit(said.text, said.about === undefined ? undefined : { about: said.about });
         told.add(e.seq);

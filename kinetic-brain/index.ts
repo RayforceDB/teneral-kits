@@ -222,6 +222,8 @@ export interface KitOptions {
   idleQuietMs?: number;
   /** How long what wakes the lead is gathered (the setting wake_seconds; WAKE_MS by default). */
   wakeMs?: number;
+  /** How soon a person's message for the lead wakes it (hub.ts, SOON_MS); tests set it. */
+  soonMs?: number;
 }
 
 export function kinetic(o: KitOptions) {
@@ -258,7 +260,7 @@ export function kinetic(o: KitOptions) {
     commented.splice(i, 1);
     return true;
   };
-  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}), wakeMs: o.wakeMs ?? wakeSetting() });
+  const bus = connection({ core, origin, endpoint, token, task: taskOf, live: liveOf, mine, ...(o.WebSocket ? { WebSocket: o.WebSocket } : {}), ...(o.backoff ? { backoff: o.backoff } : {}), ...(o.settleMs !== undefined ? { settleMs: o.settleMs } : {}), ...(o.digestMs !== undefined ? { digestMs: o.digestMs } : {}), ...(o.idleQuietMs !== undefined ? { idleQuietMs: o.idleQuietMs } : {}), wakeMs: o.wakeMs ?? wakeSetting(), ...(o.soonMs !== undefined ? { soonMs: o.soonMs } : {}) });
 
   /** A tool that is one of the hub's: the arguments it takes go to it as they are. */
   const passing = (name: string, hubTool: string, description: string, parameters: Row, o2: { reads?: boolean; shape?: (v: unknown) => unknown; fmt?: (v: unknown) => string } = {}): Tool => ({
