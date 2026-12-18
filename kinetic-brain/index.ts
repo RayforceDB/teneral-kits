@@ -35,6 +35,9 @@ const SINCE: Record<string, [string, string]> = {
   node_cleanup: ['1.1', 'cleaning a node\'s scratch'],
   hub_update_status: ['1.1', 'updates of the hub'],
   hub_update: ['1.1', 'updates of the hub'],
+  link: ['1.10', 'the work graph'], unlink: ['1.10', 'the work graph'], graph: ['1.10', 'the work graph'],
+  item_plan: ['1.11', 'planned steps in the work graph'], plans: ['1.11', 'planned steps in the work graph'], plan_cancel: ['1.11', 'planned steps in the work graph'],
+  decisions: ['1.11', 'decisions recorded with people'],
 };
 /** What a tool says on a hub older than the tool: that it is missing there, and what serves instead. */
 const older = (err: unknown, tool: string, instead: string): Error => {
@@ -60,6 +63,12 @@ const GIVE = obj({ repo, number, role: { type: 'string', description: 'A role of
   instructions: { type: 'string', description: `Private, for the agent: what this one task needs past its role (up to 16 KiB). ${INSTRUCTIONS_HOW}` }, context: CONTEXT,
   scope: { type: 'string', enum: ['partial', 'fix'], description: 'A writer on an issue: partial (known up front to do part of the issue; its pull request will not close it) or fix (meant to resolve it)' },
   note: { type: 'string', description: 'Public: posted on the item on GitHub; leave it out unless a person there should hear it now' } }, ['repo', 'number', 'role']);
+// A planned step (Kinetic 1.11): kinetic_give's fields, kept until what `after` names is closed or done.
+const REF = { type: 'string', description: 'An item (OWNER/REPO#12), a task (task:345) or a planned step (plan:7)' };
+const GIVEN = GIVE.properties as Row;
+const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', items: REF, maxItems: 20, description: 'What the step waits for: items (open until closed or merged), tasks (until they end), planned steps (until the task they opened is done). Left out: given at once, as kinetic_give' },
+  trivial: GIVEN.trivial, priority: I, requires: REQUIRES, instructions: GIVEN.instructions, context: CONTEXT, scope: GIVEN.scope }, ['repo', 'number', 'role', 'why']);
+const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
 const DRAFT_ROUND = obj({ repo, number: { type: 'integer', description: 'The issue\'s number, or its draft\'s pull request\'s' }, from: { type: 'string', enum: ['checks', 'review'] }, why: { type: 'string', description: 'What the round answers (up to 500 characters)' },
   threads: { type: 'array', items: S, description: 'With from review: only these threads (id, comment id or URL)' }, role: { type: 'string', description: 'The writer role; fix by default' } }, ['repo', 'number', 'from', 'why']);
@@ -543,6 +552,40 @@ export function kinetic(o: KitOptions) {
       spec: { name: 'kinetic_release', description: 'Release a hold on a pull request\'s merge (kinetic_hold) once what it waited for is settled. A lead releases only a hold a lead gave; an operator\'s or a maintainer\'s is theirs to release.', parameters: obj({ repo, number }, ['repo', 'number']) },
       run: async (args, _ctx, signal) => shown(args, await newer('pr_release', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'It has no holds to release.', signal)),
     },
+    // The work graph (Kinetic 1.10, planned steps 1.11): what waits for what, and the next steps kept in it instead of remembered.
+    {
+      spec: { name: 'kinetic_link', description: 'Draw an edge in the hub\'s work graph (Kinetic 1.10): kind blocks says `to` waits while `from` is open ("#120 waits for #118", across projects too); the backlog leaves a held item out as blocked. An edge that would close a cycle of blocks is refused. The others (part-of, fixes, supersedes, duplicates, relates) are for reading.', parameters: LINK },
+      run: async (args, _ctx, signal) => shown(args, await newer('link', picked(args, LINK), 'Say in the item\'s room what it waits for, and kinetic_backlog_decide defer it until then.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_unlink', description: 'Remove an edge of the work graph (kinetic_link).', parameters: obj({ from: REF, to: REF, kind: (LINK.properties as Row).kind }, ['from', 'to', 'kind']) },
+      run: async (args, _ctx, signal) => shown(args, await newer('unlink', picked(args, obj({ from: S, to: S, kind: S }, ['from', 'to', 'kind'])), 'There are no edges to remove.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_graph', description: 'The work graph around an item (OWNER/REPO#12), a task (task:345) or a planned step (plan:7), to `depth` links (2 by default, at most 5): the edges drawn and those the hub\'s records say (a subtask\'s parent, the tasks on an item, a draft\'s pull request, planned steps), whether each is open, `held_by` (what holds it back now) and `waits_for` (everything upstream by blocks).', parameters: obj({ ref: REF, depth: I }, ['ref']) },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => shown(args, await newer('graph', picked(args, obj({ ref: S, depth: I }, ['ref'])), 'Read kinetic_item and kinetic_task instead.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_plan', description: 'Plan a step ahead in the work graph (Kinetic 1.11) instead of remembering it: kinetic_give\'s fields, kept as plan:N with what `after` names, and given by the hub itself (through item_give, with all its checks) as soon as nothing it waits for is open: "the fix of #12 after #10 merges", "docs once task:345 is done", "the review of #7 after plan:3". A step is done when the task it opened is done, so steps chain. One the hub cannot give when it is due is kept refused and you are told in the item\'s room. Plan only what follows from what is decided, one or two steps ahead, never chains to fill capacity.', parameters: PLAN },
+      run: async (args, _ctx, signal) => {
+        const a = picked(args, PLAN);
+        if (a.trivial === true && a.why === undefined) throw new Error('trivial needs why: say why the issue needs no triage');
+        if (a.context !== undefined) a.context = contextOf(a.context);
+        return shown(args, await newer('item_plan', a, 'Remember the step and kinetic_give it when what it waits for is done.', signal));
+      },
+    },
+    passing('kinetic_plans', 'plans', 'Planned steps (kinetic_plan), oldest first: item, role, why, who planned it, state (planned; opened with its task; cancelled; refused with why) and `waits_for` (the open things holding it back now). repo, number: one project\'s or item\'s; state: planned (default) or all.',
+      obj({ repo, number, state: { type: 'string', enum: ['planned', 'opened', 'cancelled', 'refused', 'all'] } }), { reads: true }),
+    {
+      spec: { name: 'kinetic_plan_cancel', description: 'Take back a planned step not given yet (kinetic_plan), with why.', parameters: obj({ plan: REF, why: { type: 'string', description: 'Why it is not needed' } }, ['plan', 'why']) },
+      run: async (args, _ctx, signal) => shown(args, await newer('plan_cancel', picked(args, obj({ plan: S, why: S }, ['plan', 'why'])), 'There are no planned steps on this hub.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_decisions', description: 'What people and you recorded as decided (Kinetic 1.11), newest first: a message of kind decision, or a line DECISION: ... in your message, in any room, people\'s conversations with you (#lead/LOGIN) most of all. They stand until a newer one says otherwise; kinetic_guide carries the newest 30. room: one room\'s only. To record one, write a line DECISION: what was decided, in the room where it was settled.', parameters: obj({ room, limit: I }) },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => shown(args, await newer('decisions', picked(args, obj({ room: S, limit: I })), 'Keep what was decided in your notes.', signal)),
+    },
     passing('kinetic_prs_status', 'prs_status', 'Every pull request Kinetic opened or has tasks on, one line each: ready or its blockers, held, people\'s words since the head; open ones by default (`state` all: closed ones too); every project\'s when `repo` is left out. kinetic_pr_status for one whole.',
       obj({ repo: { type: 'string', description: 'OWNER/REPO: only that project\'s' }, state: { type: 'string', enum: ['open', 'all'] } }), { reads: true, fmt: prsBrief }),
     passing('kinetic_republish', 'task_republish', 'Publish a done task\'s result again (its pull request, or its comment) when publishing it failed, from the patch the hub keeps: instead of rebuilding the patch by hand. Answers `pull_url`, `comment_url` and `published`, with `error` when GitHub refused again. The hub refuses a task that is stale, superseded, not done, or a subtask.',
@@ -595,7 +638,7 @@ export function kinetic(o: KitOptions) {
       spec: {
         name: 'kinetic_post',
         description: 'Say something in a room of the hub, as the lead. Mention @LOGIN (a person), @operators, @maintainers or @agent:TASK (the agent working on TASK) in the text or in `mentions` to reach them: an agent outside its own thread hears only what mentions it. `reply_to` is the message answered; an `answer` needs one. To ask a person for a decision, kinetic_ask, not a message.',
-        parameters: obj({ room, text: S, kind: { type: 'string', enum: ['message', 'question', 'answer', 'note'] }, mentions: { type: 'array', items: S }, reply_to: I, choice: { type: 'string', description: 'With an answer to a question that has options: the label of the one you pick' } }, ['room', 'text']),
+        parameters: obj({ room, text: S, kind: { type: 'string', enum: ['message', 'question', 'answer', 'note', 'decision'], description: 'decision (Kinetic 1.11): what was settled, kept for you and shown to people; a line DECISION: ... in a message records one too' }, mentions: { type: 'array', items: S }, reply_to: I, choice: { type: 'string', description: 'With an answer to a question that has options: the label of the one you pick' } }, ['room', 'text']),
       },
       run: async (args, _ctx, signal) => {
         const a = picked(args, obj({ room: S, text: S, kind: S, mentions: { type: 'array' }, reply_to: I, choice: S }, ['room', 'text']));

@@ -51,6 +51,7 @@ first and told as one line, so that a burst is one turn:
 | A room message for the lead (`for` `"brain"` or `"lead"`, `@lead` or `@brain` among the mentions), or an answer to a message or question of the lead's (`kinetic_ask` among them). In a finished task's thread the lead is asked to answer about its result | answer it in the room |
 | A GitHub comment or review that calls `@lead`, `@brain` or `@coordinator` | answer it on GitHub |
 | An approval request an agent waits on (`approval.request`) | decide it, or leave it to a maintainer or an operator |
+| A person's message in their own conversation with the lead (Kinetic 1.11: `#lead/LOGIN`, the board's "The lead") | answer there (`kinetic_post`), do what they ask with the tools, and record what is settled with a `DECISION:` line |
 | A question of an agent or the hub to `@operators` or `@maintainers` (Kinetic 1.9: `lead_until`): the lead's first | answer it (`kinetic_post`), or put it to a person (`kinetic_ask` with `passes`) |
 | A draft that spent its writer rounds (`draft.asked`) when the lead may grant no more: a person decides now | give no more writers |
 | The default branch red at a commit (`project.ci_failed`, projects that watch their CI) | find what broke it; a fix on its issue for an executor, a hold on what would land on top |
@@ -112,6 +113,9 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_instruct` | `task_instruct` | Set a live task's private instructions, or with `append` add to them (an agent working on it gets the change at once), its `context` and what it `requires` on a node; the hub's `notes` on the instructions are said first |
 | `kinetic_comment` | `item_comment` | Comment on an item on GitHub, as the hub's App: only to answer people there, never to hold a merge |
 | `kinetic_merge` | `item_merge` | Merge a pull request (`method`, `sha`, `title`, `message`); the hub refuses a held one, drafts, conflicts, a moved head and, unless `force`, failing or pending required checks, and passes on GitHub's own refusals (branch protection, required reviews). A refusal for a hold says who held it, why, and what to do: release a lead's hold once settled, ask the people for anyone else's. A merged `kinetic/task-N` branch is deleted |
+| `kinetic_link`, `kinetic_unlink`, `kinetic_graph` | `link`, `unlink`, `graph` (1.10) | The work graph: draw an edge (`blocks`: `to` waits while `from` is open, across projects; cycles refused; the backlog leaves a held item out as blocked), remove one, and read what is around an item, a task or a planned step and what holds it now |
+| `kinetic_plan`, `kinetic_plans`, `kinetic_plan_cancel` | `item_plan`, `plans`, `plan_cancel` (1.11) | Plan the next step instead of remembering it: `kinetic_give`'s fields kept as `plan:N` with what it waits for (`after`: items, tasks, other steps), given by the hub itself once nothing it waits for is open; list them with what holds each; take one back |
+| `kinetic_decisions` | `decisions` (1.11) | What people and the lead recorded as decided (a `decision` message, or a `DECISION:` line in the lead's message), newest first; `kinetic_guide` carries the newest |
 | `kinetic_hold`, `kinetic_release` | `pr_hold`, `pr_release` (1.5.2) | Hold a pull request's merge on the hub with `why` (nothing goes to GitHub), and release it; a lead releases only a lead's hold |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
@@ -127,7 +131,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_metrics` | `metrics` | What the work came to since `since` (a week by default), by project: `outcomes` first (drafts merged and merged as published, per merged fix its tasks, tokens and rounds, discarded work), then merges, lead times, tokens and cost per merge, and `activity` (counters of what ran) last |
 | `kinetic_prioritize`, `kinetic_cancel`, `kinetic_reopen` | `task_prioritize`, `task_cancel`, `task_reopen` | Steer tasks |
 | `kinetic_rooms`, `kinetic_room_read`, `kinetic_room_create` | `rooms_list`, `room_read`, `room_create` | Rooms (`settled` ones too when asked); a room's newest eight messages |
-| `kinetic_post` | `room_post` | Say something as the lead, with mentions and `reply_to` |
+| `kinetic_post` | `room_post` | Say something as the lead, with mentions and `reply_to`; `kind: decision` (1.11) records what was settled |
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
