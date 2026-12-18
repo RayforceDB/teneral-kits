@@ -83,7 +83,10 @@ changes between turns (the hub's address only), so the provider's prompt cache h
 The body cannot say that its model does not answer: the model is what failed. The kit reads the body's
 journal every few seconds (health.ts): a `turn.failed` note (a limit, a key, an outage, no answer, with
 what the provider said and when it tries again) or a refusal the body gave up on makes the lead
-unavailable, with why in a few words; a turn the model answered makes it ok again. The kit tells the hub
+unavailable, with why in a few words; a turn the model answered makes it ok again. Only that why, one
+of a fixed set of categories (a usage or rate limit, a refused key or account, the provider failing or not
+reachable, a refused request), and the times are sent: what the provider said may name an account, an
+organization, a request or part of a key, and it never leaves the body. The kit tells the hub
 on its bus (`lead.status`, Kinetic 1.11.5; an older hub refuses it and nothing else changes), again after
 each reconnect, and the board shows the people who write to the lead why no answer comes, and when the
 next try is.
