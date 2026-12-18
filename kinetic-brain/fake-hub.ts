@@ -239,6 +239,9 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         push('pr.held', `${a.repo}#${a.number}`, { repo: a.repo, number: a.number, ...h });
         return { repo: a.repo, number: a.number, held: h };
       }
+      // Kinetic 1.11.4: from the lead, a proposal the operators decide.
+      case 'task_scope_correct':
+        return { proposed: true, request: 900, room: '#operators' };
       case 'pr_release': {
         const h = holds.get(`${a.repo}#${a.number}`);
         if (h === undefined) throw new Refusal(`${a.repo}#${a.number} is not held`);
