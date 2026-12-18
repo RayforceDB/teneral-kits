@@ -78,6 +78,16 @@ event of a told line is known by its `Kinetic #SEQ` mark, so nothing is told twi
 agents say is told as their words, never as the owner's. Nothing the kit adds to the system prompt
 changes between turns (the hub's address only), so the provider's prompt cache holds it.
 
+## When the lead's model fails
+
+The body cannot say that its model does not answer: the model is what failed. The kit reads the body's
+journal every few seconds (health.ts): a `turn.failed` note (a limit, a key, an outage, no answer, with
+what the provider said and when it tries again) or a refusal the body gave up on makes the lead
+unavailable, with why in a few words; a turn the model answered makes it ok again. The kit tells the hub
+on its bus (`lead.status`, Kinetic 1.11.5; an older hub refuses it and nothing else changes), again after
+each reconnect, and the board shows the people who write to the lead why no answer comes, and when the
+next try is.
+
 ## Tools
 
 Every tool answers in brief text by default: the facts the lead needs (ids, states, verdicts, blockers,

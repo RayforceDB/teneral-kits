@@ -1,5 +1,6 @@
 import { backlogBrief, brief, decisionsBrief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
 import { board, connection, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
+import { watchJournal } from './health';
 
 // The lead of a Kinetic hub (its brain before Kinetic 1.2), as a teneral agent holds it: a sensor on the
 // hub's bus that tells what the lead should hear (hub.ts says what, and with which address), and tools
@@ -213,6 +214,10 @@ export function summary(journal: unknown[], last = 30): Row {
 
 export interface KitOptions {
   core: Core;
+  /** The body's journal (KitEnv.journal): where the kit reads whether the lead's model answers (health.ts). */
+  journal?: string;
+  /** How often it is read: for tests. */
+  healthEveryMs?: number;
   /** Where the hub is reached, in place of its origin: for a test's own hub. */
   endpoint?: string;
   fetch?: typeof fetch;
@@ -700,10 +705,12 @@ export function kinetic(o: KitOptions) {
   // Said in every request, with prompt.md, within the body's 2000 characters (a name of up to 64; kinetic_status gives a longer one).
   // Nothing in it changes from one request to the next, so that the provider's cache holds it.
   const prompt = at === null ? '' : `The hub is ${at.length <= 64 ? at : 'the one kinetic_status names'}. Its events wake you only for what needs your judgement, gathered into one message; the rest is set down quietly (kinetic_events reads it).`;
-  return { tools, sensors: [() => bus.start()], prompt, bus, hub };
+  // Whether the lead's model answers, from the body's journal (health.ts), told to the hub for the people waiting on it.
+  const sensors = [() => bus.start(), ...(o.journal ? [watchJournal(o.journal, (h) => bus.health({ state: h.state, ...h.reason ? { reason: h.reason } : {}, ...h.detail ? { detail: h.detail } : {}, ...h.retry_at ? { retry_at: h.retry_at } : {}, since: h.since }), o.healthEveryMs === undefined ? {} : { everyMs: o.healthEveryMs })] : [])];
+  return { tools, sensors, prompt, bus, hub };
 }
 
-export default (env: { core: Core }) => {
-  const k = kinetic({ core: env.core });
+export default (env: { core: Core; journal?: string }) => {
+  const k = kinetic({ core: env.core, ...(env.journal ? { journal: env.journal } : {}) });
   return { tools: k.tools, sensors: k.sensors, prompt: k.prompt };
 };
