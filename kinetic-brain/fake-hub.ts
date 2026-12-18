@@ -66,6 +66,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   const update: Row = { running: null, automatic: false, phase: 'idle', target: null, detail: '', at: 100 };
   const auths: string[] = [];
   const subscribes: { topics: string[]; since?: number }[] = [];
+  /** What the lead's kit told of its model (lead.status, Kinetic 1.11.5). */
+  const statuses: Row[] = [];
   const tasks = new Map<string, Row>();
   const waiting: Row[] = [];
   /** The projects, and their issues and pull requests by OWNER/REPO, as GitHub has them. */
@@ -421,13 +423,17 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
           ws.data.topics = peer.topics;
           send(ws, { id: m.id, result: { seq: last, replayed: 0, more: false } });
         }
+        if (m.method === 'lead.status') {
+          statuses.push(p);
+          send(ws, { id: m.id, result: { ok: true } });
+        }
       },
     },
   });
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs, holds,
+    events, calls, auths, subscribes, statuses, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs, holds,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */

@@ -581,6 +581,9 @@ export function connection(o: ConnectionOptions) {
   const posted = new Set<number>(), requests = new Set<number>();
   let read: ((e: HubEvent) => Promise<Told | null>) | null = null;
   let failing = '';
+  // Whether the lead's model answers (health.ts), and the socket's way to tell it: sent again on each connect.
+  let health: Row | null = null;
+  let tell: ((h: Row) => void) | null = null;
   /** Small changes of items not told yet, by project, in the order they came; the cursor is held before the first. */
   const gathered = new Map<string, { seq: number; text: string }[]>();
   let gatheredFrom = 0, gatheredCount = 0;
@@ -732,6 +735,9 @@ export function connection(o: ConnectionOptions) {
             status.lead = isRow(who) && typeof who.name === 'string' ? who.name : null;
             await subscribe(looked ? queued : undefined);
             status.connected = true; status.trouble = null; failing = ''; wait = min;
+            // A hub before 1.11.5 does not know lead.status: refused, and nothing else changes.
+            tell = (h) => { ask('lead.status', h).catch(() => {}); };
+            if (health !== null) tell(health);
           } catch (err) {
             refused = true;
             trouble(`the hub's bus refused: ${err instanceof Error ? err.message : String(err)}`);
@@ -755,7 +761,7 @@ export function connection(o: ConnectionOptions) {
       }
     };
     socket.onclose = (ev) => {
-      if (ws === socket) ws = null;
+      if (ws === socket) { ws = null; tell = null; }
       for (const p of pending.values()) p.no(new Error('the socket closed'));
       pending.clear();
       const was = status.connected;
@@ -774,6 +780,8 @@ export function connection(o: ConnectionOptions) {
 
   return {
     status: (): Status => ({ ...status }),
+    /** Tells the hub whether the lead's model answers (health.ts), now and after each reconnect. */
+    health(h: Row): void { health = h; tell?.(h); },
     /** The sensor: starts the socket, and gives what stops it. */
     start(): () => void {
       stopped = false;
