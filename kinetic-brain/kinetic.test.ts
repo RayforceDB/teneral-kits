@@ -826,6 +826,46 @@ test('the lead answers backlog entries at once, hears which were not taken, and 
   await expect(brain({ hub: old }).tool('kinetic_backlog_decide').run({ decisions })).rejects.toThrow('older than Kinetic 1.8');
 });
 
+const stays = { revision: 2, index: 1, digest: 'b'.repeat(64) };
+const retired = { revision: 1, index: 2, digest: 'a'.repeat(64), superseded_by: stays };
+const correction = { repo: 'octo/proj', number: 3, revision: 2, replaces: [retired], why: 'checked revision 2 replaces the old advice' };
+
+test('draft_breaking sends only the pinned correction, never publishes', async () => {
+  const { hub, tool } = brain();
+  const correct = tool('kinetic_draft_breaking');
+  expect(correct.scripted).toBeUndefined();
+  expect(correct.idempotent).toBeUndefined();
+  expect(JSON.parse(await correct.run({ ...correction, full: true }))).toEqual({ corrected: true, revision: 2, replaces: [retired] });
+  expect(hub.calls).toEqual([{ tool: 'tools/list', args: {}, auth: 'brain' }, { tool: 'draft_breaking', args: correction, auth: 'brain' }]);
+});
+
+test('a stale draft correction is refused without retry or fallback', async () => {
+  const { hub, tool } = brain();
+  await expect(tool('kinetic_draft_breaking').run({ ...correction, revision: 1 })).rejects.toThrow('the hub refused: stale draft revision');
+  expect(hub.calls.map(c => c.tool)).toEqual(['tools/list', 'draft_breaking']);
+});
+
+test('draft_breaking rejects malformed or extra fields before even listing tools', async () => {
+  const { hub, tool } = brain();
+  const reject = (changes: object) => expect(tool('kinetic_draft_breaking').run({ ...correction, ...changes })).rejects.toThrow();
+  for (const bad of [{ text: '' }, { publish: true }, { full: 1 }, { repo: 'proj' }, { number: '3' }, { revision: undefined }, { revision: 0 },
+    { why: ' ' }, { why: 'x'.repeat(501) }, { replaces: [] }, { replaces: Array(11).fill(retired) }, { replaces: [stays] }, { replaces: [null] }]) await reject(bad);
+  for (const bad of [{ revision: '1' }, { index: 0 }, { revision: 1.5 }, { index: 2 ** 53 }, { digest: 'A'.repeat(64) }, { digest: 'abc' }, { text: 'extra' }]) {
+    await reject({ replaces: [{ ...retired, ...bad }] });
+    await reject({ replaces: [{ ...retired, superseded_by: { ...stays, ...bad } }] });
+  }
+  expect(hub.calls).toEqual([]);
+});
+
+test('no write probe on hubs without draft_breaking or with only its published-branch form', async () => {
+  for (const missing of ['draft_breaking', 'correction', 'superseded_by']) {
+    const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: [missing] });
+    cleanup.push(hub.stop);
+    await expect(brain({ hub }).tool('kinetic_draft_breaking').run(correction)).rejects.toThrow('upgrade the hub');
+    expect(hub.calls.map(c => c.tool)).toEqual(['tools/list']);
+  }
+});
+
 test('the lead reads the playbook and drafts, publishes a ready draft with why, and asks a person explicitly', async () => {
   const x = brain(), { hub, b, tool } = x;
   withItems(hub);

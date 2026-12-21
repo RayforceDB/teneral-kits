@@ -140,6 +140,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_prs_status` | `prs_status` | Every pull request Kinetic opened or has tasks on, one line each: ready or its blockers, held, people's words since the head |
 | `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
 | `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
+| `kinetic_draft_breaking` | `draft_breaking` | Before first publication, mark obsolete migration lines as superseded by other pinned lines |
 | `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
 | `kinetic_draft_round` | `draft_round` (1.3) | A fix round on a draft's pull request, from its failing `checks` or from `review` threads, with `why` |
 | `kinetic_ask` | `ask` (1.2) | Ask a person (`who`: a login, `operators` or `maintainers`) a question, with `options`, in a `room`, the item's room from `repo` and `number`, or a `task`'s; it goes to their Needs you, and the answer wakes the lead |
@@ -180,6 +181,16 @@ gives `fix` again only with a review's findings, and publishes (`kinetic_draft_p
 every required review approves the current revision. When the rounds run out a person decides; when a
 decision is a person's (scope, behaviour, compatibility, a stuck draft) the lead asks with
 `kinetic_ask`, which reaches their Needs you. A plain message is not a question.
+
+Before first publication, if one writer report supersedes another's migration advice, read
+`kinetic_draft_status` with `full: true`. Give `kinetic_draft_breaking` the `repo`, issue `number`,
+latest draft `revision`, `why` (what you checked, 1–500 characters), and `replaces`: 1–10 entries
+`{revision, index, digest, superseded_by: {revision, index, digest}}`. Use `status.revision` at the top level.
+For each pin, take `revision` from the enclosing `revisions[].n`, and `index` (one-based) and
+`digest` (full lowercase SHA-256) from that revision’s `migration` entry.
+The successor must stay. No `text`: this only corrects metadata for future squash footers; it
+neither publishes nor changes reports or reviews. The kit refuses older hubs whose `tools/list`
+does not advertise this form. If stale or already prepared, recheck status; never retry unpinned.
 
 Routine follow-ups are pipeline rules, not assignments by hand: say a review on every revision of a
 draft, or audits on every head of a pull request Kinetic opened. The hub opens one task per role and
