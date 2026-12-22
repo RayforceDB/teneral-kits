@@ -1,0 +1,223 @@
+import {expect,test} from 'bun:test';
+import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {run,scan} from './inventory.mjs';
+
+const start = '2025-01-02T00:00:00Z', later = '2025-01-03T00:00:00Z';
+const args = ['org/a@release/x','org/b'];
+const a = 'a'.repeat(40), b = 'b'.repeat(40);
+const issue = (number:number) => ({number,state:'open',updated_at:start,title:'private'});
+const pr = {...issue(2),pull_request:{}};
+const pull = {number:2,state:'open',head:{sha:a},draft:true};
+const batch = (rows:any,next:string|null=null) => ({rows,next});
+const refPath = 'repos/org/a/git/ref/heads/release/x';
+const ref = (sha:string) => ({ref:'refs/heads/release/x',object:{type:'commit',sha}});
+function identity(path:string,head=a) {
+  if (path === 'repos/org/a') return batch({full_name:'Org/A',id:10});
+  if (path === 'repos/org/b') return batch({full_name:'Org/B',id:20});
+  if (path === refPath) return batch(ref(head));
+}
+function next(path:string) {
+  return 'https://api.github.com/'+path.replace(/&page=(\d+)$/,(_,n)=>`&page=${Number(n)+1}`);
+}
+function initial(path:string) {
+  if (!path.includes('?')) return identity(path)!;
+  return batch(path.includes('/pulls?') ? [pull] : [issue(1),pr]);
+}
+const prior = scan(args,undefined,start,initial);
+function changed(path:string) {
+  if (!path.includes('?')) return identity(path,b)!;
+  if (path.includes('/pulls?')) return batch([{...pull,head:{sha:b},draft:false}]);
+  if (path.includes('/commits?')) return batch([{sha:b,message:'private'}]);
+  if (path.includes('state=all')) return batch([{...issue(1),state:'closed',updated_at:later},
+    {...issue(3),updated_at:later},{...issue(4),state:'closed',updated_at:later}]);
+  return batch([pr,{...issue(3),updated_at:later}]);
+}
+
+test('baseline, scoped since, new, closed including transient, changed head and draft',()=>{
+  expect(prior.since).toBeNull();
+  const calls:string[] = [];
+  const result = scan([...args].reverse(),prior,later,(path:string)=>{ calls.push(path);return changed(path); });
+  const [first,second] = result.repositories;
+  expect(result.since).toBe(start);
+  expect(first.issueChanges).toEqual([{before:null,after:{number:3,updated_at:later,pr:false}}]);
+  expect(first.closed).toEqual([1]);
+  expect(first.updated.filter((r:any)=>r.state==='closed').map((r:any)=>r.number)).toEqual([1,4]);
+  expect(first.pullChanges).toEqual([{before:{number:2,head:a,draft:true},after:{number:2,head:b,draft:false}}]);
+  expect(first.commits).toEqual([b]); expect(second.commits).toEqual([]);
+  expect(calls.filter(p=>p.includes('since='))).toHaveLength(6);
+  expect(calls.filter(p=>p.includes('since=')).every(p=>p.includes(encodeURIComponent(start)))).toBe(true);
+  expect(prior.repositories[0]).toMatchObject({id:10,head:a});
+  expect(first).toMatchObject({id:10,head:b});
+  expect(second).toMatchObject({id:20,head:null});
+  expect(calls.filter(p=>p===refPath)).toHaveLength(2);
+  expect(calls.filter(p=>p.includes(`/commits?sha=${b}&`))).toHaveLength(2);
+  expect(calls).toHaveLength(20);
+  expect(JSON.stringify(result)).not.toContain('private');
+});
+test('draft alone is a change',()=>{
+  const result = scan(args,prior,later,(p:string)=>p.includes('/pulls?') ? batch([{...pull,draft:false}]) :
+    p.includes('since=') ? batch([]) : initial(p));
+  expect(result.repositories[0].pullChanges[0].after).toEqual({number:2,head:a,draft:false});
+});
+test('every collection follows next; probe after full page even without Link',()=>{
+  const rows = Array.from({length:101},(_,i)=>({...pr,number:i+1,updated_at:later}));
+  const empty = scan(args,undefined,start,(path:string)=>identity(path) ?? batch([]));
+  const result = scan(args,empty,later,(path:string)=>{
+    if (!path.includes('?')) return identity(path)!;
+    const page = path.endsWith('&page=1') ? 1 : 2;
+    if (path.includes('/commits?')) return batch([{sha:page===1?a:b}],page===1?next(path):null);
+    if (path.includes('/pulls?')) return batch((page===1?rows.slice(0,2):rows.slice(2,100)).map(r=>({...pull,number:r.number})).concat(
+      page===2?[{...pull,number:101}]:[]),page===1?next(path):null);
+    return batch(page===1?rows.slice(0,100):rows.slice(100));
+  });
+  const first = result.repositories[0];
+  expect(first.pulls).toHaveLength(101); expect(first.updated).toHaveLength(101);
+  expect(first.commits).toEqual([a,b]);
+});
+
+function temporary(fn:(file:string)=>void) {
+  const dir = mkdtempSync(join(tmpdir(),'inventory-'));
+  try {fn(join(dir,'cursor'));} finally {rmSync(dir,{recursive:true,force:true});}
+}
+for (const kind of ['page error','duplicate','empty next','missing pull','malformed','missing closure','conflicting state','unstable','cap']) {
+  test(`${kind} in second repo preserves whole prior file`,()=>temporary(file=>{
+    const original = JSON.stringify(prior);
+    writeFileSync(file,original);
+    let pass = 0;
+    expect(()=>run(file,args,(path:string)=>{
+      if (!path.startsWith('repos/org/b/')) return changed(path);
+      if (path.includes('/pulls?')) {
+        if (kind==='missing pull') return batch([]);
+        if (kind==='malformed') return batch([{...pull,head:{sha:'ab'}}]);
+        if (kind==='unstable' && ++pass===2) return batch([pull]);
+      }
+      if (path.includes('state=all')) {
+        if (kind==='missing closure') return batch(changed(path).rows.slice(1));
+        if (kind==='conflicting state') return batch([...changed(path).rows,{...pr,state:'closed'}]);
+        if (kind==='cap') return batch([{...issue(++pass),state:'closed'}],next(path));
+        if (['duplicate','page error','empty next'].includes(kind)) {
+          if (path.endsWith('page=1')) return batch(changed(path).rows,next(path));
+          if (kind==='page error') throw Error();
+          return kind==='duplicate'?changed(path):batch([]);
+        }
+      }
+      return changed(path);
+    })).toThrow();
+    expect(readFileSync(file,'utf8')).toBe(original);
+    expect(existsSync(file+'.pending')).toBe(false);
+  }));
+}
+test('invalid cursor, scope, lock fail before reads',()=>temporary(file=>{
+  let reads = 0;
+  const get = ()=>{ reads++; return batch([]); };
+  writeFileSync(file,'{'); expect(()=>run(file,args,get)).toThrow();
+  writeFileSync(file,JSON.stringify(prior));
+  for (const names of [['org/a@main','org/b'],['org/a','ORG/A'],['org/..'],['org/a@x&bad']])
+    expect(()=>run(file,names,get)).toThrow();
+  writeFileSync(file+'.pending','busy'); expect(()=>run(file,args,get)).toThrow();
+  expect(readFileSync(file+'.pending','utf8')).toBe('busy'); expect(reads).toBe(0);
+}));
+test('real launcher through sibling wrapper, synthetic gh only; redact failures',()=>temporary(file=>{
+  const dir = join(file,'..');
+  const fake = join(dir,'gh');
+  const invoke = ()=>Bun.spawnSync([join(import.meta.dir,'bin/teneral-github-inventory'),file,'org/a'],{
+    env:{PATH:dir+':'+process.env.PATH,TENERAL_KIT_GITHUB_SETTINGS:''}});
+  writeFileSync(fake,`#!/bin/sh
+[ "$1 $2 $3 $4 $5 $6" = 'api --hostname github.com --method GET --include' ] || exit 1
+printf 'HTTP/2.0 200 OK\\r\\n'
+case "$7" in
+  repos/org/a) printf '\\r\\n{"id":10,"full_name":"Org/A"}';;
+  repos/org/a/issues*state=all*) printf '\\r\\n[]';;
+  repos/org/a/issues*page=1) printf 'Link: <https://api.github.com/repositories/10/issues?page=2&per_page=100&sort=created&direction=asc&state=open>; rel="next"\\r\\n\\r\\n[${JSON.stringify(issue(1))}]';;
+  repos/org/a/issues*"direction=asc&per_page=100&page=2") printf '\\r\\n[${JSON.stringify(issue(2))}]';;
+  *pulls*) printf '\\r\\n[]';;
+  *) exit 1;;
+esac\n`,{mode:0o755});
+  expect(invoke().exitCode).toBe(0);
+  const cursor = JSON.parse(readFileSync(file,'utf8'));
+  expect(cursor.repositories[0].issues).toHaveLength(2);
+  cursor.start = start; writeFileSync(file,JSON.stringify(cursor));
+  expect(invoke().exitCode).toBe(0);
+  writeFileSync(file,JSON.stringify(cursor));
+  const script = readFileSync(fake,'utf8');
+  writeFileSync(fake,script.replace('?page=2','?page=3'));
+  expect(invoke().exitCode).not.toBe(0);
+  expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
+  expect(existsSync(file+'.pending')).toBe(false);
+  writeFileSync(fake,'#!/bin/sh\necho private >&2; exit 1\n');
+  const failure = invoke(); expect(failure.exitCode).not.toBe(0);
+  expect(failure.stderr.toString()).not.toContain('private');
+  expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
+}));
+
+test('baseline requires stable identity and exact branch on both passes',()=>temporary(file=>{
+  for (const [path,bad] of [
+    ['repos/org/a',{id:10,full_name:'org/moved'}],
+    ['repos/org/a',{id:11,full_name:'org/a'}],
+    ...[undefined,'10',0,-1,1.2,Number.MAX_SAFE_INTEGER+1].map(id=>['repos/org/a',{id,full_name:'org/a'}]),
+    [refPath,{...ref(a),ref:'refs/tags/release/x'}],
+    [refPath,{...ref(a),ref:'refs/heads/Release/x'}],
+    [refPath,{...ref(a),object:{type:'tag',sha:a}}],
+    [refPath,ref('abc')], [refPath,ref(b)],
+  ]) {
+    let reads = 0;
+    expect(()=>run(file,args,(p:string)=>p===path && ++reads===2 ? batch(bad) : initial(p))).toThrow();
+    expect(reads).toBe(2);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(file+'.pending')).toBe(false);
+  }
+}));
+
+function preserves(get:(path:string)=>any) {
+  temporary(file=>{
+    const original = JSON.stringify(prior);
+    writeFileSync(file,original);
+    expect(()=>run(file,args,get)).toThrow();
+    expect(readFileSync(file,'utf8')).toBe(original);
+    expect(existsSync(file+'.pending')).toBe(false);
+  });
+}
+
+test('redirect, same-name replacement and moving head preserve cursor even with identical lists',()=>{
+  for (const metadata of [{full_name:'org/moved',id:20},{full_name:'org/b',id:21}]) {
+    preserves(path=>path==='repos/org/b' ? batch(metadata) : changed(path));
+  }
+  let reads = 0;
+  preserves(path=>path===refPath && ++reads===2 ? batch(ref(a)) : changed(path));
+  expect(reads).toBe(2);
+});
+
+test('invalid next links fail before page two, preserving cursor',()=>{
+  for (const [from,to] of [
+    ['page=2','page=3'],['page=2','page=1'],['page=2','page=2&page=2'],
+    ['api.github.com','invalid.example'],['https:','http:'],['repos/org/a','repos/org/b'],
+    ['repos/org/a','repositories/20'],['commits','issues'],[b,a],['since=','other='],
+    ['per_page=100','per_page=50'],['page=2','page=2#fragment'],
+  ]) {
+    let pages = 0;
+    preserves(path=>{
+      if (!path.includes('/commits?')) return changed(path);
+      if (++pages>1) return batch([{sha:a}]);
+      return batch([{sha:b}],next(path).replace(from,to));
+    });
+    expect(pages).toBe(1);
+  }
+});
+
+test('metadata and ref reads share the global call budget',()=>temporary(file=>{
+  const names = Array.from({length:8},(_,i)=>`org/r${i+1}@main`);
+  let calls = 0;
+  expect(()=>run(file,names,(path:string)=>{
+    calls++;
+    const id = Number(path.match(/org\/r(\d+)/)![1]);
+    if (path===`repos/org/r${id}`) return batch({full_name:`org/r${id}`,id});
+    if (path.endsWith('/git/ref/heads/main')) return batch({...ref(a),ref:'refs/heads/main'});
+    if (path.includes('/pulls?')) return batch([]);
+    const page = Number(path.split('&page=')[1]);
+    return batch([issue(page)],page<9?next(path):null);
+  })).toThrow();
+  expect(calls).toBe(160);
+  expect(existsSync(file)).toBe(false);
+}));
