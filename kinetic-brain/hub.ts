@@ -17,7 +17,7 @@
 //     three releases), and hub.underused when it asks (Kinetic 1.8: ask): what free agents could do next,
 //     asked again by the hub until the lead has answered each entry. A hub before 1.8 does not ask: the entries
 //     it left to the lead (not_autofilled lead-decides, overlaps or failed) wake it, each told once;
-//   - everything else is set down quietly, whatever the lead's intentions name: under https://HUB/log/...
+//   - other ready pull requests concern their GitHub URL. Routine events are logged under https://HUB/log/...
 //     (the board address it concerns, below /log), which nothing names unless the lead writes it out. New
 //     issues and pull requests (the hub triages them), checks, blockers, draft.ready on a hub that publishes it itself, tasks opened, done or
 //     released once, results, idle and low capacity, hub.underused that does not ask, hub.used, action.autofill, rules
@@ -58,7 +58,7 @@ export const FOLLOW_UPS_MS = 60 * 60_000;
 
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
-/** Woken: a line for the lead, gathered with the others of a short while (`wake`). Set down: a line and its quiet address (`about`, below /log); or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
+/** Woken: a line for the lead, gathered with the others of a short while (`wake`). Set down: a line and its quiet address (`about`, normally below /log); or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
 export interface Told { text: string; wake?: boolean; soon?: boolean; about?: string; digest?: string }
 
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -160,7 +160,7 @@ export function checked(d: Row): { result: string; text: string } {
 }
 
 /**
- * What one hub event is to the lead: woken (`wake`), set down quietly (an address below /log, or a digest
+ * What one hub event is to the lead: woken (`wake`), set down quietly (a PR URL, an address below /log, or a digest
  * entry), or null for what is not told at all. A pure reading of the event, but for the task it looks up
  * when a task stumbles, and what it remembers so as not to say one thing twice.
  */
@@ -450,7 +450,13 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           return wake(`${head(e, 'pr.status')}: ${ref} is ready to merge${sha ? ` at ${sha.slice(0, 12)}` : ''}: checks, reviews and roles pass at its head. `
             + `Read kinetic_pr_status {repo: "${repo}", number: ${n}} (its attention: what people said since the head); merge it with kinetic_merge {repo: "${repo}", number: ${n}${sha ? `, sha: "${sha}"` : ''}} if the project's norms allow, or kinetic_hold it with why while something must be settled.`);
         }
-        if (ready) return quiet(`${head(e, 'pr.status')}: ${ref} is ready to merge${sha ? ` at ${sha.slice(0, 12)}` : ''}.`, at.projects);
+        if (ready) {
+          const text = `${head(e, 'pr.status')}: ${ref} is ready to merge${sha ? ` at ${sha.slice(0, 12)}` : ''}.`;
+          // Only a valid PR identity may match open work. Never route on the display link or wrap it in /log.
+          if (!/^[A-Za-z0-9-]{1,39}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/.test(repo)
+            || (typeof d.repo === 'string' && d.repo.length > 140) || !Number.isSafeInteger(n) || n < 1) return quiet(text, at.projects);
+          return { text, about: itemUrl(repo, 'pr', n) };
+        }
         const blockers = Array.isArray(d.blockers) ? d.blockers.filter(isRow) : [];
         const detail = (k: string): string => { const b = blockers.find((x) => x.kind === k); const t = b === undefined ? '' : str(b.detail, 200); return t === '' ? k : `${k} (${t})`; };
         return quiet(`${head(e, 'pr.status')}: ${ref} is blocked${sha ? ` at ${sha.slice(0, 12)}` : ''}${was?.ready_to_merge === true ? ', no longer ready to merge' : ''}: ${added.map(detail).join('; ')}.`, at.projects);
@@ -540,7 +546,7 @@ export function connectedLine(origin: string, seq: number, name: string | null):
   return `Kinetic #${seq} hub.connected: you are now the lead of the Kinetic hub ${origin}${name === null ? '' : `, by its token "${name}"`}, and run it: every kinetic_ tool is yours. `
     + 'The hub watches every issue, pull request and CI run and does the routine itself (triage and fixes from the backlog, review rules, rounds). '
     + 'You are woken only for what needs your judgement (messages for you and answers to you, approvals, a red default branch, a pull request ready to merge, a draft out of rounds, a task that keeps failing, backlog the hub left to you), gathered into one message; no intention is needed for it. '
-    + `Everything else is set down quietly, about ${board(origin).log(origin)}/...; kinetic_events, kinetic_tasks, kinetic_prs_status and kinetic_backlog read it when you look. `
+    + `Other pull requests turning ready concern their exact GitHub URL. Everything else is set down quietly, about ${board(origin).log(origin)}/...; kinetic_events, kinetic_tasks, kinetic_prs_status and kinetic_backlog read it when you look. `
     + 'Before anything else, read kinetic_guide whole and `know` it as how you lead this hub; read it again when the hub\'s version changes.';
 }
 
