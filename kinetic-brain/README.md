@@ -182,6 +182,15 @@ every required review approves the current revision. When the rounds run out a p
 decision is a person's (scope, behaviour, compatibility, a stuck draft) the lead asks with
 `kinetic_ask`, which reaches their Needs you. A plain message is not a question.
 
+For a legacy PR, `kinetic_scope_correct` still takes `task`, `pull_url`, `scope` and `why`.
+Omit `head` and `review` unless corrections were pushed. In that case, after a person reviewed
+the whole corrected PR, use `scope: "part"` and supply both `head` (40 lowercase hex digits,
+the current head while open or the merged head) and `review` (a positive task ID string,
+e.g. `"2140"`). The hub checks for a completed, current review approving that exact head with
+RAN/CHECKED evidence after the last correction. The hub checks again at operator approval.
+If the head moves, the PR blocks again: get a new review and propose again. If the hub does
+not advertise both fields, upgrade it; never retry without the pair.
+
 Before first publication, if one writer report supersedes another's migration advice, read
 `kinetic_draft_status` with `full: true`. Give `kinetic_draft_breaking` the `repo`, issue `number`,
 latest draft `revision`, `why` (what you checked, 1–500 characters), and `replaces`: 1–10 entries
