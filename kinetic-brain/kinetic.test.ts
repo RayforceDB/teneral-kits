@@ -763,6 +763,35 @@ test('the brain reads pull requests\' merge pictures and the hub\'s metrics, and
   for (const words of ['kinetic_pr_status', 'kinetic_metrics', 'Judge by outcomes', 'not tasks run', '`force` only if the owner said']) expect(said).toContain(words);
 });
 
+test('only the canonical PR URL wakes for non-Kinetic readiness, not checks, blockers or repeated readiness', async () => {
+  const url = 'https://github.com/octo/proj/pull/4';
+  const x = brain({ watched: [url] }), { hub, b, k, quiet } = x;
+  await ready(x);
+  const pr = { repo: 'octo/proj', number: 4, title: 'Synthetic change', kinetic: false };
+  const turned = { ...pr, ready_to_merge: true, was: { ready_to_merge: false }, removed: ['checks-pending'] };
+  hub.push('item.checks', 'octo/proj#4', { ...pr, kind: 'pr', check: { name: 'build', conclusion: 'success' }, checks: 'success' });
+  hub.push('pr.status', 'octo/proj#4', { ...turned, url: 'https://other.test/changed' });
+  hub.push('pr.status', 'octo/proj#4', { ...turned, was: { ready_to_merge: true }, removed: [] });
+  hub.push('pr.status', 'octo/proj#4', { ...pr, ready_to_merge: false, was: { ready_to_merge: true }, added: ['checks-failing'] });
+  // Another PR cannot wake the lead by supplying the watched link.
+  hub.push('pr.status', 'octo/proj#5', { ...turned, number: 5, url });
+  hub.push('pr.status', 'invalid', { ...turned, repo: 'octo/..', url });
+  hub.push('pr.status', 'invalid', { ...turned, number: -4, url });
+  await until(() => k.bus.status().seq === 7);
+  await k.bus.settled();
+  await k.bus.digest();
+  expect(texts(b)).toHaveLength(1);
+  expect(texts(b)[0]).toStartWith('Kinetic #2 pr.status: pull request octo/proj#4');
+  expect(quiet().map((q) => [q.about, q.text.split(':')[0]])).toEqual([
+    ['https://hub.test/log/projects', 'Kinetic #4 pr.status'],
+    ['https://github.com/octo/proj/pull/5', 'Kinetic #5 pr.status'],
+    ['https://hub.test/log/projects', 'Kinetic #6 pr.status'],
+    ['https://hub.test/log/projects', 'Kinetic #7 pr.status'],
+    ['https://hub.test/log/projects', 'Kinetic #1 items.digest'],
+  ]);
+  expect(quiet().at(-1)?.text).toContain('#4 check build ended success');
+});
+
 test('a pull request of Kinetic\'s that turns ready to merge wakes the lead; a blocker and the rest are set down quietly', async () => {
   const x = brain({ watched: ['https://hub.test/projects'] }), { hub, b, k, quiet } = x;
   await ready(x);
@@ -788,7 +817,7 @@ test('a pull request of Kinetic\'s that turns ready to merge wakes the lead; a b
   expect(b.got[1]!.text).toStartWith('Kinetic #7 pr.status: pull request octo/proj#33 "Fix the crash on ARM" (https://github.com/octo/proj/pull/33) is ready to merge at abcdef01abcd');
   expect(quiet().map((q) => [q.about, q.text.split(' "')[0]])).toEqual([
     ['https://hub.test/log/projects', 'Kinetic #2 pr.status: pull request octo/proj#12'],
-    ['https://hub.test/log/projects', 'Kinetic #6 pr.status: pull request octo/proj#30'],
+    ['https://github.com/octo/proj/pull/30', 'Kinetic #6 pr.status: pull request octo/proj#30'],
   ]);
   expect(quiet()[0]!.text).toContain('is blocked at abcdef01abcd, no longer ready to merge: checks-failing (test (ubuntu)).');
 });

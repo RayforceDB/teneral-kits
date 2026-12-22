@@ -62,6 +62,11 @@ window forward to 5 seconds (they wait in a conversation with it, and the board 
 | `hub.idle` with follow-ups open that only the lead takes further (Kinetic 1.11.14: `lead_actions {open, new}`): when one is new, else an hour after it was last told | read `kinetic_lead_actions`, and act on each, decide it or ask a person |
 | On a hub before 1.8, the entries `hub.underused` left to the lead (`lead-decides`, `overlaps`, `failed`), each once | the same, deferring in the item's room |
 
+**Woken only for matching open work:** when a pull request Kinetic did not open turns ready to
+merge, the event concerns exactly `https://github.com/OWNER/REPO/pull/NUMBER`, built from the
+repository and number, not the event's display link. Without a match it stays quiet about that URL.
+A status marked as already ready by the hub does not notify again. Checks and blockers keep their usual routing.
+
 **Set down quietly**, whatever the agent's intentions name: everything else, as a note of
 `kit.quiet.v1` (the body's) about the board address it concerns below `https://HUB/log`
 (`https://HUB/log/t/ID`, `https://HUB/log/projects`, ...), which no intention names unless the lead
