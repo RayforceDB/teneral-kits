@@ -69,7 +69,12 @@ const REF = { type: 'string', description: 'An item (OWNER/REPO#12), a task (tas
 const GIVEN = GIVE.properties as Row;
 const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', items: REF, maxItems: 20, description: 'What the step waits for: items (open until closed or merged), tasks (until they end), planned steps (until the task they opened is done). Left out: given at once, as kinetic_give' },
   trivial: GIVEN.trivial, priority: I, requires: REQUIRES, instructions: GIVEN.instructions, context: CONTEXT, scope: GIVEN.scope }, ['repo', 'number', 'role', 'why']);
-const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose pull request it is (as kinetic_draft_status names it)' }, pull_url: { type: 'string', description: 'https://github.com/OWNER/REPO/pull/N' }, scope: { type: 'string', enum: ['tests', 'docs', 'docs-tests', 'part'] }, why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
+const scopeHead = /^[0-9a-f]{40}$/;
+const scopeReview = /^[1-9][0-9]{0,14}$/;
+const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose pull request it is (as kinetic_draft_status names it)' }, pull_url: { type: 'string', description: 'https://github.com/OWNER/REPO/pull/N' }, scope: { type: 'string', enum: ['tests', 'docs', 'docs-tests', 'part'] },
+  head: { ...S, pattern: scopeHead.source, description: 'With review only: full lowercase head SHA (current if open, merged head if merged)' },
+  review: { ...S, pattern: scopeReview.source, description: 'With head only: positive task ID of the completed approving review at that head' },
+  why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
 const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
 const POSITIVE = { ...I, minimum: 1 };
@@ -603,8 +608,24 @@ export function kinetic(o: KitOptions) {
     },
     // A legacy pull request a person confirmed is partial work (Kinetic 1.11.4): the lead proposes, an operator approves.
     {
-      spec: { name: 'kinetic_scope_correct', description: 'Propose recording a legacy pull request (kinetic_draft_status lists it as a fixed-elsewhere blocker with scope legacy) as partial work, so it no longer blocks publishing a fix of the issue (Kinetic 1.11.4). It asks the operators (#operators, their "Needs you") and is recorded when one approves; checked now and again then. A patch that changes code is recorded as part only (Kinetic 1.11.6; an older hub refuses it), never tests or docs. Only when a person or a verification confirmed it, never from a title: `why` says what confirmed it. pull_url is the task\'s pull request as you checked it. Nothing goes to GitHub.', parameters: SCOPE_CORRECT },
-      run: async (args, _ctx, signal) => shown(args, await newer('task_scope_correct', picked(args, SCOPE_CORRECT), 'Ask the operators to correct it (kinetic_ask {who: "operators"}) with the task, the pull request and the scope.', signal)),
+      spec: { name: 'kinetic_scope_correct', description: 'Propose recording a legacy pull request (kinetic_draft_status lists it as a fixed-elsewhere blocker with scope legacy) as partial work, so it no longer blocks publishing a fix of the issue (Kinetic 1.11.4). It asks the operators (#operators, their "Needs you") and is recorded when one approves; checked now and again then. A patch that changes code is recorded as part only (Kinetic 1.11.6; an older hub refuses it), never tests or docs. Only when a person or a verification confirmed it, never from a title: `why` says what confirmed it. For a PR with corrections pushed, use part and give both head and review after a person reviewed the whole corrected PR. The review must be current, after the last correction, approving with RAN/CHECKED evidence. A moved head needs a new review and proposal. Otherwise omit both fields. pull_url is the task\'s pull request as you checked it. Nothing goes to GitHub.', parameters: SCOPE_CORRECT },
+      run: async (args, _ctx, signal) => {
+        // Check presence before picked can drop nulls or stringify a numeric review.
+        if (!isRow(args) || !('head' in args || 'review' in args))
+          return shown(args, await newer('task_scope_correct', picked(args, SCOPE_CORRECT), 'Ask the operators to correct it (kinetic_ask {who: "operators"}) with the task, the pull request and the scope.', signal));
+        if (!('head' in args && 'review' in args)) throw new Error('head and review go together');
+        if (args.scope !== 'part') throw new Error('head and review require scope part');
+        if (typeof args.head !== 'string' || !scopeHead.test(args.head)) throw new Error('head must be 40 lowercase hex digits');
+        if (typeof args.review !== 'string' || !scopeReview.test(args.review)) throw new Error('review must be a positive task ID string (1–15 digits)');
+        const proposal = picked(args, SCOPE_CORRECT);
+        // Older hubs may ignore extra arguments. Never try an unpinned proposal instead.
+        const list = await hub.rpc('tools/list', {}, signal);
+        const tool = Array.isArray(list.tools) && list.tools.find(t => isRow(t) && t.name === 'task_scope_correct');
+        const props = tool?.inputSchema?.properties;
+        if (props?.head?.type !== 'string' || props?.review?.type !== 'string')
+          throw new Error('this hub does not advertise task_scope_correct with head and review; upgrade the hub first');
+        return shown(args, await hub.call('task_scope_correct', proposal, signal));
+      },
     },
     // The work graph (Kinetic 1.10, planned steps 1.11): what waits for what, and the next steps kept in it instead of remembered.
     {

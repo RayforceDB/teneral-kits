@@ -901,6 +901,42 @@ test('the lead reads the playbook and drafts, publishes a ready draft with why, 
   for (const name of ['kinetic_draft_publish', 'kinetic_ask']) expect(tool(name).scripted).toBeUndefined();
 });
 
+test('scope correction checks the raw pair before contacting the hub and forwards it intact', async () => {
+  const { hub, tool } = brain();
+  const t = tool('kinetic_scope_correct');
+  expect(t.spec.parameters).toMatchObject({ required: ['task', 'pull_url', 'scope', 'why'],
+    properties: { head: { type: 'string' }, review: { type: 'string' } } });
+  const base = { task: '542', pull_url: 'https://github.com/octo/proj/pull/2905', scope: 'part', why: 'Review confirmed partial work.' };
+  const head = 'ab'.repeat(20), review = '2140';
+  const proposal = { ...base, head, review };
+  for (const fields of [{ head }, { review }, { head: null, review: null }, { head: undefined, review: undefined }])
+    await expect(t.run({ ...base, ...fields })).rejects.toThrow();
+  for (const scope of ['tests', 'docs', 'docs-tests']) await expect(t.run({ ...proposal, scope })).rejects.toThrow('part');
+  for (const bad of [null, 1, head.toUpperCase(), head.slice(1), head + '0', 'z'.repeat(40)])
+    await expect(t.run({ ...proposal, head: bad })).rejects.toThrow('head');
+  for (const bad of [null, 2140, '', '0', '-1', '01', '1.2', ' 1', '1'.repeat(16)])
+    await expect(t.run({ ...proposal, review: bad })).rejects.toThrow('review');
+  const calls = () => hub.calls.filter(c => ['tools/list', 'task_scope_correct'].includes(c.tool));
+  expect(calls()).toEqual([]);
+  expect(await t.run({ ...proposal, full: true })).toContain('proposed');
+  expect(calls().map(c => c.tool)).toEqual(['tools/list', 'task_scope_correct']);
+  expect(calls()[1]?.args).toEqual(proposal);
+});
+
+test('an older scope tool can still take ordinary proposals but never receives a downgraded pair', async () => {
+  for (const missing of ['head', 'review', 'task_scope_correct']) {
+    const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: [missing] });
+    cleanup.push(hub.stop);
+    const t = brain({ hub }).tool('kinetic_scope_correct');
+    const base = { task: '542', pull_url: 'https://github.com/octo/proj/pull/2905', scope: 'part', why: 'Verified partial work.' };
+    await expect(t.run({ ...base, head: 'a'.repeat(40), review: '2140' })).rejects.toThrow('upgrade');
+    expect(lastCall(hub, 'task_scope_correct')).toBeUndefined();
+    if (missing === 'task_scope_correct') continue;
+    expect(await t.run(base)).toContain('proposed: true');
+    expect(lastCall(hub, 'task_scope_correct')?.args).toEqual(base);
+  }
+});
+
 /** The last call of one hub tool: giving work pushes item events, whose reading looks tasks up meanwhile. */
 const lastCall = (hub: ReturnType<typeof fakeHub>, tool: string) => hub.calls.filter((c) => c.tool === tool).at(-1);
 
