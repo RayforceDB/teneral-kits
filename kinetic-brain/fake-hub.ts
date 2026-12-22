@@ -294,6 +294,9 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         if (a.number !== 3) throw new Refusal(`${a.repo}#${a.number} has no draft`);
         return { repo: a.repo, number: 3, current: 2, revisions: [{ n: 1, task: '7' }, { n: 2, task: '9' }], required: ['review'], verdicts: [{ role: 'review', verdict: 'approve', revision: 2 }], blockers: [], ready: true, rounds: { budget: 3, granted: 0, used: 2, left: 1 }, overlaps: [] };
       }
+      case 'draft_breaking':
+        if (a.revision !== 2) throw new Refusal('stale draft revision');
+        return { corrected: true, revision: a.revision, replaces: a.replaces };
       case 'draft_publish': {
         if (typeof a.why !== 'string' || a.why.trim() === '') throw new Refusal('why is 1 to 500 characters: why the draft is ready to go out');
         return { repo: a.repo, number: a.number, revision: 2, published: true, pull_url: `https://github.com/${a.repo}/pull/40` };
@@ -376,7 +379,17 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       const m = await req.json() as Row;
       const ok = (result: unknown) => Response.json({ jsonrpc: '2.0', id: m.id, result });
       const params = (m.params ?? {}) as Row;
-      if (m.method === 'tools/list') return ok({ tools: ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'hub_update_status', 'hub_update', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n })) });
+      if (m.method === 'tools/list') {
+        calls.push({ tool: 'tools/list', args: {}, auth: brain });
+        const pins = { revision: { type: 'integer' }, index: { type: 'integer' }, digest: { type: 'string' } };
+        const correction = { revision: pins.revision, replaces: { type: 'array', items: { type: 'object', properties: { ...pins, superseded_by: { type: 'object', properties: pins } } } } };
+        const legacy = o.lacks?.includes('correction');
+        if (o.lacks?.includes('superseded_by')) Reflect.deleteProperty(correction.replaces.items.properties, 'superseded_by');
+        const breaking = { name: 'draft_breaking', inputSchema: { required: ['repo', 'number', 'why', ...(legacy ? ['text'] : [])],
+          properties: { text: { type: 'string' }, ...(!legacy && correction) } } };
+        const tools = ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'hub_update_status', 'hub_update', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n }));
+        return ok({ tools: o.older || o.lacks?.includes('draft_breaking') ? tools : [...tools, breaking] });
+      }
       if (m.method === 'resources/read') {
         calls.push({ tool: `read ${params.uri}`, args: {}, auth: brain });
         const value = params.uri === 'kinetic://projects' ? projects : params.uri === 'kinetic://roles' ? roles : null;

@@ -72,6 +72,47 @@ const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', 
 const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose pull request it is (as kinetic_draft_status names it)' }, pull_url: { type: 'string', description: 'https://github.com/OWNER/REPO/pull/N' }, scope: { type: 'string', enum: ['tests', 'docs', 'docs-tests', 'part'] }, why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
 const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
+const POSITIVE = { ...I, minimum: 1 };
+const LINE = { revision: POSITIVE, index: POSITIVE, digest: { ...S, pattern: '^[0-9a-f]{64}$' } };
+const RETIRED = { ...LINE, superseded_by: obj(LINE, Object.keys(LINE)) };
+const BREAKING = { repo, number: POSITIVE, revision: POSITIVE, why: { ...why, minLength: 1, maxLength: 500 },
+  replaces: { type: 'array', minItems: 1, maxItems: 10, items: obj(RETIRED, Object.keys(RETIRED)) } };
+
+// No picked(): dropping a field (especially text) would change which correction was requested.
+function breakingArgs(args: unknown): Row {
+  const positive = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+  function fields(v: unknown, allowed: Row): asserts v is Row {
+    if (!isRow(v) || Object.keys(v).some(k => !Object.hasOwn(allowed, k))) throw new Error('unexpected arguments for draft_breaking');
+  }
+  function pins(v: unknown, allowed: Row) {
+    fields(v, allowed);
+    if (!positive(v.revision) || !positive(v.index) || typeof v.digest !== 'string' || !/^[0-9a-f]{64}$/.test(v.digest))
+      throw new Error('replaces and superseded_by need positive revision and index and a 64-digit lowercase hex digest');
+    return { revision: v.revision, index: v.index, digest: v.digest };
+  }
+  fields(args, { ...BREAKING, full: FULL });
+  if ('full' in args && typeof args.full !== 'boolean') throw new Error('full must be a boolean');
+  const { repo, number, revision, why, replaces } = args;
+  if (typeof repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) throw new Error('repo is OWNER/NAME');
+  if (!positive(number) || !positive(revision)) throw new Error('number and revision must be positive integers');
+  if (typeof why !== 'string' || !why.trim() || why.length > 500) throw new Error('why is required (1 to 500 characters)');
+  if (!Array.isArray(replaces) || !replaces.length || replaces.length > 10) throw new Error('replaces needs 1 to 10 lines');
+  return { repo, number, revision, why, replaces: Array.from(replaces, line => ({
+    ...pins(line, RETIRED), superseded_by: pins(line.superseded_by, LINE),
+  })) };
+}
+
+// Older hubs have the same tool name for a commit on a published branch. Never probe with a write.
+function supportsCorrection(list: Row): boolean {
+  const tool = Array.isArray(list.tools) && list.tools.find(t => isRow(t) && t.name === 'draft_breaking');
+  const schema = tool?.inputSchema;
+  const props = schema?.properties;
+  const line = props?.replaces?.items?.properties;
+  const successor = line?.superseded_by?.properties;
+  return Array.isArray(schema?.required) && !schema.required.includes('text') && props?.revision?.type === 'integer'
+    && props.replaces?.type === 'array' && Object.entries(LINE).every(([k, spec]) => line?.[k]?.type === spec.type && successor?.[k]?.type === spec.type);
+}
+
 const DRAFT_ROUND = obj({ repo, number: { type: 'integer', description: 'The issue\'s number, or its draft\'s pull request\'s' }, from: { type: 'string', enum: ['checks', 'review'] }, why: { type: 'string', description: 'What the round answers (up to 500 characters)' },
   threads: { type: 'array', items: S, description: 'With from review: only these threads (id, comment id or URL)' }, role: { type: 'string', description: 'The writer role; fix by default' } }, ['repo', 'number', 'from', 'why']);
 const INSTRUCT = obj({ task: taskId, instructions: { type: 'string', description: INSTRUCTIONS_HOW }, append: { type: 'boolean', description: 'Add to the instructions instead of replacing them' }, requires: REQUIRES,
@@ -608,6 +649,15 @@ export function kinetic(o: KitOptions) {
       spec: { name: 'kinetic_draft_status', description: 'An issue\'s draft: its revisions (who wrote each and the files it changes), the current one, the roles the project\'s rules require on it with their verdicts there, what runs, the blockers to publishing it, `ready`, whether and where it is published, its writer rounds (budget, granted, used, left; past them a person decides), and `overlaps` with other live drafts or writers in the project. Read it before kinetic_draft_publish and before giving another writer.', parameters: obj({ repo, number }, ['repo', 'number']) },
       idempotent: true, scripted: true,
       run: async (args, _ctx, signal) => shown(args, await newer('draft_status', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'There work goes out as pull requests directly: kinetic_pr_status shows them.', signal)),
+    },
+    {
+      spec: { name: 'kinetic_draft_breaking', description: 'Before first publication only: retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text, publication or GitHub writes.', parameters: obj(BREAKING, Object.keys(BREAKING)) },
+      run: async (args, _ctx, signal) => {
+        const correction = breakingArgs(args);
+        if (!supportsCorrection(await hub.rpc('tools/list', {}, signal)))
+          throw new Error('this hub does not advertise draft_breaking with superseded_by; upgrade the hub before correcting migration lines');
+        return shown(args, await hub.call('draft_breaking', correction, signal));
+      },
     },
     {
       spec: { name: 'kinetic_draft_publish', description: 'Publish an issue\'s draft to GitHub once it is ready (the hub tells draft.ready; kinetic_draft_status says so too) (every role the rules require approved its current revision, nothing writing or reviewing it). The first time it opens one pull request; later revisions go to that pull request as one commit each. Refused with the blockers when not ready. `why` says why it is ready to go out now; it is kept with the publication and said in the draft\'s room. `supersedes` (a consolidation\'s first publication, Kinetic 1.8.3): Kinetic\'s own open pull requests in the same repository whose work it carries (a review checked it): they no longer block it as the issue\'s pull request, and the hub closes each with a link to the new one.', parameters: obj({ repo, number, why: { type: 'string', description: 'Why it is ready to go out now (up to 500 characters)' }, supersedes: { type: 'array', items: I, description: 'Kinetic pull requests this consolidation replaces' } }, ['repo', 'number', 'why']) },
