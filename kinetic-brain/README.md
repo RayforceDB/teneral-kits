@@ -177,8 +177,8 @@ answers each backlog entry the hub asks about); no work for work's sake (idle ag
 more goes to items in flight); and each task gets the best role and brief, its instructions saying why
 this way and its context the work it builds on. Under it the hub's
 auto-fill is a net: `triage` and `fix` after a triage with acceptance lines, when the lead has not
-answered for long. The lead chooses what comes next and handles exceptions, priorities, people, scope and roles, and never writes,
-pushes or fixes code itself: a conflict, a red check or a finding is a round for an executor.
+answered for long. The lead chooses what comes next and handles exceptions, priorities, people, scope and roles. Unless its owner
+lets it, it does not write, push or fix code itself: a conflict, a red check or a finding is a round for an executor.
 
 An issue's work stays inside Kinetic as a draft until it is ready. One writer per item; its result is the
 draft's next revision, which the project's rules review (`draft.revised`). `kinetic_draft_status` shows

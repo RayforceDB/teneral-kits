@@ -233,6 +233,8 @@ test('the kit loads as the body loads it, and says the hub in its prompt within 
   for (const t of made.tools) expect((t.spec.parameters as { properties: Record<string, unknown> }).properties.full).toBeDefined();
   const said = readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').trim();
   expect(`${said}\n\n${made.prompt}`.length).toBeLessThanOrEqual(2000);
+  // Leaving the code to executors is how the lead works unless its owner says otherwise, not a ban that stands over the owner's word.
+  expect(said).toMatch(/Write, push or fix code only if the owner lets you/);
   // A hub of a long name still fits: the body refuses a kit whose prompt does not.
   for (const long of [`https://${'k'.repeat(14)}.org`, `https://${'k'.repeat(15)}.org`, `https://${'k'.repeat(32)}.org`, `https://${'k'.repeat(33)}.org`, `https://${'k'.repeat(84)}.org`, `https://${'k'.repeat(240)}.org`]) {
     const prompt = kinetic({ core: { ...b.core, setting: (n: string) => (n === 'hub' ? long : b.core.setting(n)) } }).prompt;
