@@ -59,6 +59,7 @@ window forward to 5 seconds (they wait in a conversation with it, and the board 
 | A pull request Kinetic opened turning ready to merge (`pr.status`) | merge it if the norms allow, or hold it |
 | A task that failed twice or was released three times, or was abandoned | instructions, requires, role, or cancel |
 | `hub.underused` when it asks (Kinetic 1.8: `ask`): free agents and the backlog entries nobody answered, all at once, asked again by the hub (10, 20, 40, then every 60 minutes) until each is answered | give each its next step (`kinetic_give` with `next_role` and why; a round with `kinetic_draft_round`), let a person decide (`kinetic_ask`), or `kinetic_backlog_decide`: defer until something, or skip. The hub keeps the answer and brings the entry back when its time comes |
+| `hub.idle` with follow-ups open that only the lead takes further (Kinetic 1.11.14: `lead_actions {open, new}`): when one is new, else an hour after it was last told | read `kinetic_lead_actions`, and act on each, decide it or ask a person |
 | On a hub before 1.8, the entries `hub.underused` left to the lead (`lead-decides`, `overlaps`, `failed`), each once | the same, deferring in the item's room |
 
 **Set down quietly**, whatever the agent's intentions name: everything else, as a note of
@@ -67,7 +68,7 @@ window forward to 5 seconds (they wait in a conversation with it, and the board 
 writes it out. Among them: new issues and pull requests (the hub triages them), tasks opened, started,
 done, released once, results merged or closed, failing checks, `pr.status` blockers, holds, `draft.ready`
 (publish ready drafts with `kinetic_draft_publish` where the hub does not), drafts published or closed,
-rules that fired, `hub.idle` (once an idle spell), `hub.low`, `hub.underused` that does not ask and talk in rooms
+rules that fired, `hub.idle` with no follow-up to tell (once an idle spell), `hub.low`, `hub.underused` that does not ask and talk in rooms
 that is not for the lead. Updates, closings and checks no task waits on, and talk on items no task
 names, are gathered for two minutes (or thirty of them) into one digest line a project,
 `Kinetic #FIRST-LAST items.digest`, set down the same way. `hub.used`, journal entries, checkpoints,

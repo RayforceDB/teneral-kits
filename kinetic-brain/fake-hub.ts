@@ -77,6 +77,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
   /** What a tool answers, when the test says; otherwise what the hub would. */
   const answers = new Map<string, (args: Row, name: string) => unknown>();
   /** What capacity answers, and the nodes. */
+  const leadActions: Row[] = [];
   const capacity: Row = { free: 0, running: 0, queue: { open: 0, takeable: 0 }, idle: false };
   const nodes: Row[] = [];
   const previews = new Map<Row, string>();
@@ -309,6 +310,10 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       }
       case 'waiting_list': return waiting;
       case 'capacity': return capacity;
+      case 'lead_actions': {
+        for (const row of leadActions) if (row.id === a.ack) row.acknowledged = true;
+        return { actions: leadActions };
+      }
       case 'hub_update_status': return update;
       case 'hub_update': return Object.assign(update, { running: '1.0', phase: 'updating', target: '1.1', detail: 'Requested', at: 200 });
       case 'nodes_list': return { nodes };
@@ -451,7 +456,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, statuses, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, nodes, rules, prs, holds,
+    events, calls, auths, subscribes, statuses, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, leadActions, nodes, rules, prs, holds,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */

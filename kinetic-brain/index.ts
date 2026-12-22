@@ -1,4 +1,4 @@
-import { backlogBrief, brief, decisionsBrief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
+import { actionsBrief, backlogBrief, brief, decisionsBrief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
 import { board, connection, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
 import { watchJournal } from './health';
 
@@ -36,6 +36,7 @@ const SINCE: Record<string, [string, string]> = {
   node_cleanup: ['1.1', 'cleaning a node\'s scratch'],
   hub_update_status: ['1.1', 'updates of the hub'],
   hub_update: ['1.1', 'updates of the hub'],
+  lead_actions: ['1.11.11', 'the lead\'s follow-ups'],
   link: ['1.10', 'the work graph'], unlink: ['1.10', 'the work graph'], graph: ['1.10', 'the work graph'],
   item_plan: ['1.11', 'planned steps in the work graph'], plans: ['1.11', 'planned steps in the work graph'], plan_cancel: ['1.11', 'planned steps in the work graph'],
   decisions: ['1.11', 'decisions recorded with people'],
@@ -430,6 +431,15 @@ export function kinetic(o: KitOptions) {
         if (a.limit === undefined && !(isRow(args) && args.full === true)) a.limit = 10;
         return shown(args, await newer('backlog', a, 'kinetic_capacity and kinetic_items {live: false} show what waits.', signal), backlogBrief);
       },
+    },
+    {
+      spec: {
+        name: 'kinetic_lead_actions',
+        description: 'What only you take further (Kinetic 1.11.11), whatever the backlog holds: a draft out of rounds, an undecided last result, an approved draft held or blocked that a merge overtook, a possible fix elsewhere, a refused plan, a task no node may take. Each with why, evidence, what it waits on and its next step. Read it when agents are free and the backlog is empty, and where the hub says "see lead_actions". Settle each: kinetic_draft_round, kinetic_give, kinetic_plan, kinetic_backlog_decide, kinetic_release or kinetic_ask. `ack` (an id) records only that you saw it; it stays until it is settled.',
+        parameters: obj({ ack: { ...I, minimum: 1, description: 'The id of one of them, to record that you have seen it' } }),
+      },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => shown(args, await newer('lead_actions', picked(args, obj({ ack: I })), 'kinetic_backlog and kinetic_prs_status show what waits.', signal), actionsBrief),
     },
     {
       spec: {

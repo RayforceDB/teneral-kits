@@ -564,6 +564,51 @@ test('agents idle with nothing to take are set down quietly, once until they are
   expect(quiet().map((q) => q.text).join('\n')).not.toMatch(/give work|replenish|keep .* busy/i);
 });
 
+test('agents idle beside follow-ups only the lead takes further wake it: new ones at once, the same ones again after an hour', async () => {
+  const read = reader({ origin: HUB, self: () => 'brain', posted: new Set(), requests: new Set(), task: async () => null, idleQuietMs: 10 * 60_000 });
+  let seq = 0;
+  const idle = (minute: number, open: number, fresh: number) => read({ seq: ++seq, ts: minute * 60_000, type: 'hub.idle', subject: 'hub', data: { free: 14, queue_open: 0, agents: { claude: 14 }, projects_with_free_agents: ['o/r'], lead_actions: { open, new: fresh } } });
+  const busy = (minute: number) => read({ seq: ++seq, ts: minute * 60_000, type: 'hub.busy', subject: 'hub', data: {} });
+  // Followed for the first time: what is open is told although the hub told it before.
+  const first = await idle(0, 7, 0);
+  expect(first?.wake).toBe(true);
+  expect(first?.text).toBe('Kinetic #1 hub.idle: 14 agents free (claude 14 on nodes choosing o/r), queue empty, nothing in the backlog for them, but 7 follow-ups only you take further. '
+    + 'kinetic_lead_actions lists each with why and its next step: act on it or decide it now, or put it to a person with kinetic_ask. An empty backlog does not mean there is nothing to do.');
+  // Free again soon after, with nothing new: no second wake.
+  await busy(1);
+  expect((await idle(20, 7, 0))?.wake).toBeUndefined();
+  // A new one wakes, also within the time an idle line is held back.
+  await busy(21);
+  const fresh = await idle(22, 1, 1);
+  expect(fresh?.wake).toBe(true);
+  expect(fresh?.text).toContain('but 1 follow-up (1 new) only you take further');
+  // Still open an hour after the lead was last told.
+  await busy(23);
+  expect((await idle(81, 1, 0))?.wake).toBeUndefined();
+  await busy(82);
+  expect((await idle(83, 1, 0))?.wake).toBe(true);
+  // None open: idle is fine, set down quietly.
+  await busy(150);
+  const none = await idle(151, 0, 0);
+  expect(none?.wake).toBeUndefined();
+  expect(none?.text).toEndWith('nothing real in the backlog for them. Idle is fine.');
+});
+
+test('the lead reads its follow-ups in brief or whole, and acknowledges one', async () => {
+  const x = brain(), { hub, tool } = x;
+  await ready(x);
+  expect(await tool('kinetic_lead_actions').run({})).toBe('no follow-ups: nothing waits on you alone.');
+  hub.leadActions.push({ id: 492297, repo: 'o/r', number: 87, reason: 'out-of-rounds', detail: 'the draft used its writer rounds (3)', next: 'Review the findings and decide whether another round is justified.', upstream: [{ path: ['item:o/r#87', 'item:o/r#90'], state: 'open' }], evidence: { merged: [90] }, acknowledged: false, age_ms: 7_200_000 });
+  const said = await tool('kinetic_lead_actions').run({});
+  expect(said).toContain('1 follow-up only you take further');
+  expect(said).toContain('- o/r#87 out-of-rounds (id 492297): the draft used its writer rounds (3). Next: Review the findings and decide whether another round is justified.');
+  expect(said).toContain('Waits on: item:o/r#90 (open).');
+  expect(said).toContain('{"merged":[90]}');
+  expect(JSON.parse(await tool('kinetic_lead_actions').run({ full: true })).actions[0].id).toBe(492297);
+  expect(await tool('kinetic_lead_actions').run({ ack: 492297 })).toContain('acknowledged');
+  expect(hub.calls.at(-1)).toEqual({ tool: 'lead_actions', args: { ack: 492297 }, auth: 'brain' });
+});
+
 test('an idle line is held back for a while after the last, by the events\' time; a hub without the topic is followed without it', async () => {
   const read = reader({ origin: HUB, self: () => 'brain', posted: new Set(), requests: new Set(), task: async () => null, idleQuietMs: 60_000 });
   const idle = (seq: number, ts: number) => read({ seq, ts, type: 'hub.idle', subject: 'hub', data: { free: 1, queue_open: 0, projects_with_free_agents: ['o/r'] } });
