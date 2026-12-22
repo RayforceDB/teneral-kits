@@ -74,3 +74,67 @@ Add `"ciRunId":42` (a positive safe integer, not a workflow number) to the examp
 The extra requests use the same sign-in and fixed GitHub REST GET paths. A completed run must identify exactly this PR, repository, head repository and reviewed head. Each attempt must have a valid UTC `updated_at` (`YYYY-MM-DDTHH:mm:ssZ`) and positive repository IDs matching the associated PR’s base and head repository IDs, respectively. Missing associations (including some forks), unfinished runs, ambiguous required checks, inconsistent totals, partial reads and observed changes return `unknown` without CI evidence. For example, the historical run for #3107 returns `pull_requests: []`, so even a matching head SHA cannot establish that association. An initially different head still returns `changed-head`. Two full reads are compared between PR snapshots; they are not atomic. Ordered annotation classifications are compared before counting, but this cannot prove uniqueness or detect swaps among indistinguishable annotations. This doesn't discover which workflow is required or prove the supplied run is the newest workflow run.
 
 Limits: 100 requested checks, 160 characters per name, 10 attempts, 100 jobs total (25 per page), 500 annotations per cancelled job (100 per page), 120 REST calls per pass and 16,000 serialized characters of evidence. Excess or clipped reads fail closed rather than returning a sample. Offline tests (`bun test github/pr-snapshot.test.ts` from the repository root) use local `jq` to exercise the projections; runtime uses only `gh`.
+
+## Compare repository inventories
+
+Run this on demand with Bun and the kit's existing `gh` sign-in. The command
+uses only REST GETs on github.com. It does not subscribe, dispatch, merge,
+change intake, or request credentials.
+
+```sh
+teneral-github-inventory ./inventory.json example/project@main example/library
+```
+
+`FILE OWNER/REPO[@BRANCH] ...` takes one to eight distinct repositories.
+Use a new path in a trusted private directory, then repeat with the same set
+and branches (order doesn't matter). Branches are case-sensitive simple ASCII
+names, including `release/1.x`. Use a separate file for a different scope.
+
+**Read FILE only after exit 0.** It's both the JSON report and the next cursor;
+there's no stdout report. The first run records a baseline (`since: null`).
+`start` is the UTC second before collection. Each `repositories` entry has
+`repo`, numeric repository `id`, `branch` and its commit SHA `head` (both null
+without a branch), `issues` (all open threads, including PRs, as
+`{number,updated_at,pr}`), and `pulls` (`{number,head,draft}` with full SHA).
+
+On each pass, even on baseline, the command checks the repository metadata
+`full_name` against the requested name (case-insensitive) and requires a
+positive safe integer `id` matching the other pass and any prior cursor.
+This catches redirects to renamed repositories and reuse of a name. Cursors
+without identity information require a new baseline. For a branch, both
+`git/ref/heads/<branch>` reads must return that exact `refs/heads/` ref and
+the same commit SHA. The head may change between successful runs.
+
+Subsequent reports use the **previous successful start** as `since` and report:
+
+- `issueChanges` and `pullChanges`: new or different open records, as
+  `{before,after}` with null before for new entries. Draft and head changes
+  count independently of issue timestamps.
+- `closed`: previously open thread numbers now confirmed closed. `updated`
+  contains the all-state issues query since the cursor, including `state`,
+  so a thread opened and closed between scans can also appear here.
+- `commits`: full SHAs from the commits query pinned to that head since the
+  cursor. Both time-window arrays are empty on baseline.
+
+This is a comparison, not an event log. GitHub's timestamp filters, visibility,
+clock skew and indexing delays can cause repeats or omissions; commits are
+not push events. Two matching reads of projected fields and page boundaries
+reduce races but cannot guarantee a point-in-time snapshot. Allow at least
+one second between starts. A disappearance without closure evidence (including
+transfers/deletions), conflicting issue/PR sets, duplicate IDs, unstable reads,
+bad responses, or an exhausted budget fail the entire set. Retry on nonzero
+exit; the prior file remains unchanged. If reconciliation stays impossible,
+investigate before explicitly starting another baseline. One local rename
+replaces the file. A `.pending` sibling excludes concurrent writers; after a
+crash remove it only once no writer remains.
+
+Bounds: 100 rows/page, 21 pages and 2,000 rows per collection per pass,
+160 `gh` calls total (including one metadata call and, if a branch is set,
+one ref call per repository per pass), 20 seconds and 16 MiB per call,
+180 seconds for collection,
+12 MiB report. The CLI builds each page request locally and
+probes after a full page even without a link. A next link must identify the
+immediately following page on `https://api.github.com`, with the same collection,
+repository (`/repos/owner/name` or `/repositories/ID`), page size and filters;
+query order may differ. Raw GitHub bodies and diagnostics
+aren't included in reports. Offline tests: `bun test github/inventory.test.ts`.
