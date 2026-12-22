@@ -53,6 +53,8 @@ export const WAKE_MS = 90_000;
 export const SOON_MS = 5_000;
 /** How long after an idle line the next is held back, by the events' time. */
 export const IDLE_QUIET_MS = 10 * 60_000;
+/** How long after the lead was told of open follow-ups beside free agents it is told of the same ones again, by the events' time: as the hub asks again about its backlog. */
+export const FOLLOW_UPS_MS = 60 * 60_000;
 
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
@@ -168,7 +170,7 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
   const wake = (text: string): Told => ({ text, wake: true });
   const quiet = (text: string, about: string): Told => ({ text, about: at.log(about) });
   /** Whether agents sit idle as last told (until hub.busy), and when that was last told. */
-  let idle = false, idleTold = -Infinity;
+  let idle = false, idleTold = -Infinity, followUpsTold = -Infinity;
   const idleQuietMs = o.idleQuietMs ?? IDLE_QUIET_MS;
   /** hub.underused entries the lead was woken for, by OWNER/REPO#N step: each once. */
   const woken = new Set<string>();
@@ -346,19 +348,30 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         if (e.type === 'result.reviewed') return quiet(`${head(e, 'result.reviewed')}: ${author === '' ? 'someone' : `@${author}`} reviewed ${whose}: ${str(d.state, 40).toLowerCase().replace(/_/g, ' ') || 'reviewed'}.${text === '' ? '' : `\n${quoted(text, 1500)}`}`, at.task(task));
         return quiet(`${head(e, 'result.checks')}: ${whose}: ${checked(d).text}.`, at.task(task));
       }
-      // Agents free with nothing to take: fine, and set down once until they are busy again, not too often.
+      // Agents free with nothing to take. With follow-ups open that only the lead takes further (Kinetic 1.11.14: `lead_actions`) it wakes the
+      // lead, when one is new or an hour after it was last told; without any it is fine, and set down once until they are busy again, not too often.
       case 'hub.busy': idle = false; return null;
       case 'hub.idle': {
         if (idle) return null;
         idle = true;
-        if (e.ts - idleTold < idleQuietMs) return null;
+        const actions = isRow(d.lead_actions) ? d.lead_actions : {};
+        const due = typeof actions.open === 'number' ? actions.open : 0, fresh = typeof actions.new === 'number' ? actions.new : 0;
+        const tell = due > 0 && (fresh > 0 || e.ts - followUpsTold >= FOLLOW_UPS_MS);
+        if (!tell && e.ts - idleTold < idleQuietMs) return null;
         idleTold = e.ts;
         const free = typeof d.free === 'number' ? d.free : 0, open = typeof d.queue_open === 'number' ? d.queue_open : 0;
         const kinds = isRow(d.agents) ? Object.entries(d.agents).filter(([, n]) => typeof n === 'number' && n > 0).map(([k, n]) => `${str(k, 32)} ${n}`) : [];
         const projects = Array.isArray(d.projects_with_free_agents) ? d.projects_with_free_agents.filter((p): p is string => typeof p === 'string').slice(0, 12).map((p) => str(p, 140)) : [];
         const where = d.any_project === true ? 'on nodes taking any project' : projects.length > 0 ? `on nodes choosing ${projects.join(', ')}` : 'on nodes choosing no project of the hub';
         const notes = Array.isArray(d.notes) ? d.notes.filter((n): n is string => typeof n === 'string').slice(0, 4).map((n) => str(n, 120)) : [];
-        return quiet(`${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${kinds.length > 0 ? `${kinds.join(', ')} ` : ''}${where}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}${notes.length ? ` (${notes.join('; ')})` : ''}, nothing real in the backlog for them. Idle is fine.`, at.tasks);
+        const said = `${head(e, 'hub.idle')}: ${free} agent${free === 1 ? '' : 's'} free (${kinds.length > 0 ? `${kinds.join(', ')} ` : ''}${where}), ${open === 0 ? 'queue empty' : `${open} open task${open === 1 ? '' : 's'} none of them may take`}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+        const left = `${due} follow-up${due === 1 ? '' : 's'}`;
+        if (tell) {
+          followUpsTold = e.ts;
+          return wake(`${said}, nothing in the backlog for them, but ${left}${fresh > 0 ? ` (${fresh} new)` : ''} only you take further. `
+            + 'kinetic_lead_actions lists each with why and its next step: act on it or decide it now, or put it to a person with kinetic_ask. An empty backlog does not mean there is nothing to do.');
+        }
+        return quiet(due > 0 ? `${said}, nothing in the backlog for them; ${left} still open, told before (kinetic_lead_actions).` : `${said}, nothing real in the backlog for them. Idle is fine.`, at.tasks);
       }
       // Open work that waits on what free agents lack (a toolchain, a project nobody free chose). Set down.
       case 'hub.low': {

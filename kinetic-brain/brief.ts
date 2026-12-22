@@ -135,6 +135,20 @@ export function backlogBrief(v: unknown): string {
   return capped([head, ...all.slice(0, LIST_MAX).map((e) => `- ${entryLine(e)}`), ...more(all, LIST_MAX), ...(decided.length ? ['decided by you, left out while it stands:', ...decided.slice(0, LIST_MAX).map((d) => `- ${clipped(d.repo, 140)}#${clipped(d.number, 20)} ${clipped(d.next_role, 32)}, ${decidedLine(d)}`), ...more(decided, LIST_MAX)] : [])].join('\n'));
 }
 
+/** lead_actions: what only the lead takes further, each with why, the evidence and its next step. */
+export function actionsBrief(v: unknown): string {
+  if (!isRow(v) || !Array.isArray(v.actions)) return brief(v);
+  const all = v.actions.filter(isRow);
+  if (all.length === 0) return 'no follow-ups: nothing waits on you alone.';
+  const line = (a: Row): string => {
+    const ups = list(a.upstream).filter(isRow).map((u) => `${clipped(list(u.path).at(-1), 160)} (${clipped(u.state, 20)})`);
+    const evidence = isRow(a.evidence) ? clipped(JSON.stringify(a.evidence), 300) : '';
+    return `- ${clipped(a.repo, 140)}#${clipped(a.number, 20)} ${clipped(a.reason, 40)} (id ${clipped(a.id, 20)}${a.acknowledged === true ? ', acknowledged' : ''}): ${clipped(a.detail, 300)}. Next: ${clipped(a.next, 400)}`
+      + `${evidence === '' ? '' : ` Evidence: ${evidence}.`}${ups.length ? ` Waits on: ${ups.slice(0, 5).join(', ')}${ups.length > 5 ? ` and ${ups.length - 5} more` : ''}.` : ''}`;
+  };
+  return capped([`${all.length} follow-up${all.length === 1 ? '' : 's'} only you take further:`, ...all.slice(0, LIST_MAX).map(line), ...more(all, LIST_MAX)].join('\n'));
+}
+
 /** backlog_decide: what stands now, and what was refused with why. */
 export function decisionsBrief(v: unknown): string {
   const all = isRow(v) ? list(v.decisions).filter(isRow) : [];
