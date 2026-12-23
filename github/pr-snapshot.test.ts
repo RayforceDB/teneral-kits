@@ -169,6 +169,7 @@ test('oversize evidence is not silently sampled',async()=>{
 test('historical #3107: empty run association remains unknown even with matching SHA',async()=>{
   const f=evidence();f.run.pull_requests=[];
   const r=await inspect(f.input,f.read);
+  expect(r.reason).toBe("missing-run-pr-association");
   expect(r.status).toBe('unknown');expect(r.ci).toBeUndefined();
 });
 for(const side of ['base','head'] as const) {

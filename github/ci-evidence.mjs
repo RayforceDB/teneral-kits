@@ -17,8 +17,21 @@ const annotationFields = `if type=="array" then map(if (.message|type)!="string"
 
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const validName = s => typeof s === 'string' && s.trim() && s.length <= 160 && !/[\x00-\x1f\x7f]/.test(s);
+// Brand by identity, not by a message, code or prototype supplied by a reader.
+const reasons = new WeakMap();
+function failure(reason = 'incomplete-or-inconsistent-evidence') {
+  const error = new Error(reason);
+  reasons.set(error, reason);
+  return error;
+}
+export function evidenceReason(error) {
+  return reasons.get(error);
+}
+function requireCapacity(ok) {
+  if (!ok) throw failure('evidence-budget-exceeded');
+}
 function requireData(ok) {
-  if (!ok) throw Error();
+  if (!ok) throw failure();
 }
 function githubTimestamp(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value) &&
@@ -39,8 +52,9 @@ async function pages(get, path, jobs, limit) {
     const data = await get(`${path}?per_page=${size}&page=${page}`, jobs ? jobFields : annotationFields);
     const batch = jobs ? data.jobs : data;
     if (page === 1) count = jobs ? data.total_count : limit;
-    requireData(positive(count) && count <= limit && (!jobs || data.total_count === count) &&
-      Array.isArray(batch) && batch.length === Math.min(size, count - rows.length));
+    requireData(positive(count) && (!jobs || data.total_count === count));
+    requireCapacity(count <= limit);
+    requireData(Array.isArray(batch) && batch.length === Math.min(size, count - rows.length));
     rows.push(...batch);
     if (rows.length === count) return rows;
   }
@@ -54,7 +68,8 @@ async function cancellation(get, root, job, seen) {
   seen.add(id);
   const check = await get(path, checkFields);
   requireData(check.id === id && check.head_sha === job.head_sha && check.conclusion === 'cancelled' &&
-    Number.isSafeInteger(check.count) && check.count >= 0 && check.count <= 500);
+    Number.isSafeInteger(check.count) && check.count >= 0);
+  requireCapacity(check.count <= 500);
   const kinds = check.count ? await pages(get, `${path}/annotations`, false, check.count) : [];
   return {checkRunId:id,kinds};
 }
@@ -75,11 +90,21 @@ export function summarizeCI({ci}) {
   return ci;
 }
 
-export async function ciEvidence({repo,pr,reviewedSha}, headRepo, runId, read) {
+export async function ciEvidence(base, headRepo, runId, read) {
+  try {
+    return await collect(base, headRepo, runId, read);
+  } catch (error) {
+    // Discard transport errors and malformed-response exceptions, including causes.
+    if (evidenceReason(error)) throw error;
+    throw failure();
+  }
+}
+
+async function collect({repo,pr,reviewedSha}, headRepo, runId, read) {
   const root = `repos/${repo}`;
-  let budget = 120;
+  let budget = 98; // Two passes plus two bracketing GraphQL reads: 198 calls.
   const get = (path, fields) => {
-    requireData(--budget >= 0);
+    requireCapacity(--budget >= 0);
     return read(['api','--hostname','github.com','--method','GET',`${root}/${path}`,'--jq',fields]);
   };
   const path = `actions/runs/${runId}`;
@@ -89,13 +114,15 @@ export async function ciEvidence({repo,pr,reviewedSha}, headRepo, runId, read) {
   function verify(run, attempt) {
     requireData(run.id === runId && run.repository.toLowerCase() === repo.toLowerCase() &&
       run.head_repository.toLowerCase() === headRepo.toLowerCase() && run.head_sha === reviewedSha &&
-      Array.isArray(run.pull_requests) && run.pull_requests.length === 1 &&
+      run.baseId === baseId && run.headId === headId && completed(run) &&
+      run.run_attempt === attempt && githubTimestamp(run.updated_at) && Array.isArray(run.pull_requests));
+    if (!run.pull_requests.length) throw failure('missing-run-pr-association');
+    requireData(run.pull_requests.length === 1 &&
       run.pull_requests[0].number === pr && run.pull_requests[0].sha === reviewedSha &&
-      run.baseId === baseId && run.headId === headId &&
-      run.pull_requests[0].baseId === baseId && run.pull_requests[0].headId === headId &&
-      completed(run) && run.run_attempt === attempt && githubTimestamp(run.updated_at));
+      run.pull_requests[0].baseId === baseId && run.pull_requests[0].headId === headId);
   }
-  requireData(positive(run.run_attempt) && run.run_attempt <= 10);
+  requireData(positive(run.run_attempt));
+  requireCapacity(run.run_attempt <= 10);
   verify(run, run.run_attempt);
 
   const initial = JSON.stringify(run);

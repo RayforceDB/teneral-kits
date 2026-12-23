@@ -63,9 +63,17 @@ Run `bun test` for offline fixtures. At runtime the kit calls the body’s `bash
 
 `clean` is a point-in-time observation, not approval. A null review decision does not establish that anyone reviewed the PR. `not-clean` may also mean that GitHub has not determined a gate yet.
 
+### Optional integration evidence
+
+Add `"integrationEvidence":true` to compare the live base branch tip with the PR's recorded base and the ordered parents of GitHub's potential merge commit. The metadata can be stale even when the candidate has current parents, or match the branch when the candidate does not. Inspect the tree and **both** parents: a direct candidate should have the live base first and the reviewed head second. A missing candidate does not establish a conflict or a successful integration.
+
+The queue entry is separate. Its head can change without a change in position, and a group may contain other PRs. Neither the queue position nor a green PR rollup proves which tree ran or passed. The tool compares two observations, not an atomic snapshot. A stable observation is reported as `observed`, not merge approval.
+
+Use this option alone to inspect integration when Actions lacks a PR association. Combining it with `ciRunId` requires both sets of evidence; an unassociated run is not evidence about the PR, even if the SHA matches.
+
 ### Optional Actions evidence
 
-Add `"ciRunId":42` (a positive safe integer, not a workflow number) to the example above. Omit it for the original one-query result. With it, `status:"observed"` reports evidence only:
+Add `"ciRunId":42` (a positive safe integer, not a workflow number) to the example above. Omit both options for the original one-query result. With it, `status:"observed"` reports evidence only:
 
 - `baseSha` is the current **base branch tip**, not the base recorded when a run started. `queuePosition` is GitHub's merge queue position, or `null` for no entry. `rollupStatus`, `gates` and `checks` describe the PR separately from that run.
 - `ci` contains `runId`, latest `attempt`, `conclusion`, `updatedAt` and `attempts` in order. Each attempt has its own jobs, with ID, name, conclusion, runner ID/name and step count. A retry doesn't erase a cancelled attempt. A green aggregate can coexist with a cancelled job. Neither this evidence nor `clean` authorizes merging.
@@ -73,7 +81,9 @@ Add `"ciRunId":42` (a positive safe integer, not a workflow number) to the examp
 
 The extra requests use the same sign-in and fixed GitHub REST GET paths. A completed run must identify exactly this PR, repository, head repository and reviewed head. Each attempt must have a valid UTC `updated_at` (`YYYY-MM-DDTHH:mm:ssZ`) and positive repository IDs matching the associated PR’s base and head repository IDs, respectively. Missing associations (including some forks), unfinished runs, ambiguous required checks, inconsistent totals, partial reads and observed changes return `unknown` without CI evidence. For example, the historical run for #3107 returns `pull_requests: []`, so even a matching head SHA cannot establish that association. An initially different head still returns `changed-head`. Two full reads are compared between PR snapshots; they are not atomic. Ordered annotation classifications are compared before counting, but this cannot prove uniqueness or detect swaps among indistinguishable annotations. This doesn't discover which workflow is required or prove the supplied run is the newest workflow run.
 
-Limits: 100 requested checks, 160 characters per name, 10 attempts, 100 jobs total (25 per page), 500 annotations per cancelled job (100 per page), 120 REST calls per pass and 16,000 serialized characters of evidence. Excess or clipped reads fail closed rather than returning a sample. Offline tests (`bun test github/pr-snapshot.test.ts` from the repository root) use local `jq` to exercise the projections; runtime uses only `gh`.
+For `unknown`, `missing-run-pr-association` means GitHub returned an empty PR list. `evidence-budget-exceeded` means a collection or output limit stopped the observation; `incomplete-or-inconsistent-evidence` indicates invalid or incomplete CI data. Other read failures can still return a generic reason.
+
+Limits: 100 requested checks, 160 characters per name, 10 attempts, 100 jobs total (25 per page), 500 annotations per cancelled job (100 per page), 98 REST calls per pass (at most 198 calls including both GraphQL reads) and 16,000 serialized characters of evidence. Excess or clipped reads fail closed rather than returning a sample. Offline tests (`bun test github/pr-snapshot.test.ts` from the repository root) use local `jq` to exercise the projections; runtime uses only `gh`.
 
 ## Compare repository inventories
 
