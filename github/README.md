@@ -115,6 +115,18 @@ Subsequent reports use the **previous successful start** as `since` and report:
   so a thread opened and closed between scans can also appear here.
 - `commits`: full SHAs from the commits query pinned to that head since the
   cursor. Both time-window arrays are empty on baseline.
+- `range`: null on baseline, without a branch, or when the head is unchanged
+  (no compare requests). Otherwise both passes page GitHub's compare endpoint
+  at the immutable `previousHead...head` SHAs. The object contains `previousHead`,
+  `head`, `mergeBase`, `status`, `ahead`, `behind`, `rewrite` and `commits`.
+  `range.commits` lists the full SHAs newly reachable from the head, in GitHub
+  compare order, including older commits brought in by a merge that the separate
+  time-window `commits` may miss. `ahead` status means a normal advance;
+  `diverged` and `behind` set `rewrite: true`. A rewind (`behind`) has an empty
+  range list. The `behind` count does not enumerate lost commits. Missing or
+  inconsistent comparison data (including unavailable history, mismatched totals
+  or a nonempty range not ending at the new head) fails the whole scan rather
+  than falling back to timestamps. The reported graph must connect the head to the merge base and all listed commits. Parents outside the range may belong to older history; this does not prove the server returned every side branch.
 
 For a read-only comparison against an **existing** checkpoint:
 
@@ -126,7 +138,7 @@ This reads FILE once without taking the writer lock or touching `.pending`.
 It compares against that snapshot even if a writer advances FILE meanwhile.
 The same scope, checks, two passes and budgets apply. On success stdout is
 one JSON object with `version`, `start`, `since` and `repositories`. Each
-entry retains `repo`, `id`, `branch`, `head` and all five change arrays above,
+entry retains `repo`, `id`, `branch`, `head`, `range` and all five change arrays above,
 adds `previousHead`, and replaces the full open lists with counts `openIssues`
 (excludes PRs) and `openPulls`. This is not a checkpoint; never redirect it
 onto FILE. A missing checkpoint fails with `LOCK_STORAGE`. Only default mode
