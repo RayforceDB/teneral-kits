@@ -1,6 +1,6 @@
 {
   "name": "github",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "api": 2,
   "family": "acct",
   "description": "Work with GitHub: inspect pull requests and their checks, use git and gh as the signed-in account, and follow repositories, reviews and notifications. Primal: every agent has it.",

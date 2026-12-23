@@ -90,7 +90,7 @@ Use a new path in a trusted private directory, then repeat with the same set
 and branches (order doesn't matter). Branches are case-sensitive simple ASCII
 names, including `release/1.x`. Use a separate file for a different scope.
 
-**Read FILE only after exit 0.** It's both the JSON report and the next cursor;
+**Default mode: read FILE only after exit 0.** It's both the JSON report and the next cursor;
 there's no stdout report. The first run records a baseline (`since: null`).
 `start` is the UTC second before collection. Each `repositories` entry has
 `repo`, numeric repository `id`, `branch` and its commit SHA `head` (both null
@@ -116,6 +116,22 @@ Subsequent reports use the **previous successful start** as `since` and report:
 - `commits`: full SHAs from the commits query pinned to that head since the
   cursor. Both time-window arrays are empty on baseline.
 
+For a read-only comparison against an **existing** checkpoint:
+
+```sh
+teneral-github-inventory --compare ./inventory.json example/project@main example/library
+```
+
+This reads FILE once without taking the writer lock or touching `.pending`.
+It compares against that snapshot even if a writer advances FILE meanwhile.
+The same scope, checks, two passes and budgets apply. On success stdout is
+one JSON object with `version`, `start`, `since` and `repositories`. Each
+entry retains `repo`, `id`, `branch`, `head` and all five change arrays above,
+adds `previousHead`, and replaces the full open lists with counts `openIssues`
+(excludes PRs) and `openPulls`. This is not a checkpoint; never redirect it
+onto FILE. A missing checkpoint fails with `LOCK_STORAGE`. Only default mode
+creates or advances FILE.
+
 This is a comparison, not an event log. GitHub's timestamp filters, visibility,
 clock skew and indexing delays can cause repeats or omissions; commits are
 not push events. Two matching reads of projected fields and page boundaries
@@ -131,7 +147,7 @@ crash remove it only once no writer remains.
 Failures print one fixed code on stderr, never response or exception text:
 `UNSTABLE_SNAPSHOT` (two valid passes differ), `CURSOR_IDENTITY`,
 `CURSOR_TIMESTAMP`, `REQUEST` (including subprocess failures), `VALIDATION`,
-`RECONCILIATION` (open/updated/prior conflict), `LOCK_STORAGE`, `BUDGET`,
+`RECONCILIATION` (open/updated/prior conflict), `LOCK_STORAGE`, `OUTPUT` (comparison delivery failed; discard partial output), `BUDGET`,
 or `USAGE` (bad arguments). There is no automatic retry.
 
 Bounds: 100 rows/page, 21 pages and 2,000 rows per collection per pass,
