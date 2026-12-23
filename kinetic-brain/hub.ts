@@ -70,6 +70,35 @@ const quoted = (text: unknown, max = 2000): string => {
   return clipped.split('\n').map((l) => `> ${l}`).join('\n');
 };
 
+// lead-actions.ts emits an opening, optionally creates the item room, then posts
+// the note in the same write. Never infer the episode from wording or task alone.
+interface NodeOpening { id: number; noteSeq: number; key: string; room: string; text: string }
+function nodeOpening(e: HubEvent): NodeOpening | undefined {
+  const { reason, owner, key, repo, number, next, task } = e.data;
+  if (e.type !== 'hub.actionable' || (reason !== 'update-stalled' && reason !== 'no-eligible-node')
+    || owner !== 'lead' || typeof key !== 'string' || !key || typeof next !== 'string' || !next
+    || !Number.isSafeInteger(e.seq) || e.seq <= 0 || typeof repo !== 'string'
+    || typeof task !== 'number' || !Number.isSafeInteger(task) || task <= 0
+    || typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0
+    || e.subject !== `item:${repo.toLowerCase()}#${number}`) return;
+  // [item, reason, head, draft, revision, task, plan, stamp] in lead-actions.ts.
+  let parts: unknown;
+  try { parts = JSON.parse(key); } catch { return; }
+  if (!Array.isArray(parts) || parts.length !== 8 || parts[0] !== e.subject || parts[1] !== reason || parts[5] !== task) return;
+  const room = roomOfItem(repo, number);
+  if (!itemOfRoom(room)) return;
+  return { id: e.seq, noteSeq: e.seq + 1, key, room, text: `@lead ${repo}#${number}: ${reason}. ${next} See lead_actions #${e.seq}.` };
+}
+
+function nodeNote(e: HubEvent, opening: NodeOpening): boolean {
+  const d = e.data;
+  return e.seq === opening.noteSeq && e.type === 'room.message' && e.subject === opening.room && d.action === opening.id
+    && isRow(d.from) && d.from.kind === 'brain' && d.from.name === 'hub' && Object.keys(d.from).length === 2
+    && d.kind === 'note' && d.for === 'brain' && d.text === opening.text
+    && Array.isArray(d.mentions) && d.mentions.length === 1 && d.mentions[0] === 'lead'
+    && Object.keys(d).every(k => ['from', 'kind', 'mentions', 'for', 'action', 'text'].includes(k));
+}
+
 interface CapacityAsk { free: number; top: Row[]; again: number }
 
 function capacityText(seq: number, { free, top, again }: CapacityAsk): string {
@@ -650,12 +679,14 @@ export function connection(o: ConnectionOptions) {
   let gatheredFrom = 0, gatheredCount = 0;
   let digestTimer: ReturnType<typeof setTimeout> | undefined;
   /** What wakes the lead, not told yet: told as one line when the window after the first is over. */
-  const waking: { seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
+  let opening: NodeOpening | undefined;
+  const waking: { node?: { id: number; key: string; ended: boolean }; seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
   let wakeTimer: ReturnType<typeof setTimeout> | undefined, wakeAt = 0;
 
   /** Where this hub was read to, and what of it was told: from the journal, at each start and at a change of hub. */
   function recall(origin: string): void {
     hub = origin;
+    opening = undefined;
     queued = done = noted = 0; looked = false;
     for (const c of cursors.all()) if (isRow(c) && c.hub === origin && typeof c.seq === 'number') { queued = done = noted = c.seq; looked = true; }
     posted.clear(); requests.clear();
@@ -680,7 +711,8 @@ export function connection(o: ConnectionOptions) {
     if (settle !== undefined) { clearTimeout(settle); settle = undefined; }
     // What is gathered and not told yet is read again after a restart: the cursor stays before it.
     let safe = gatheredCount > 0 ? Math.min(done, gatheredFrom - 1) : done;
-    if (waking.length > 0) safe = Math.min(safe, waking[0]!.seq - 1);
+    if (opening) safe = Math.min(safe, opening.id - 1);
+    if (waking.length > 0) safe = Math.min(safe, (waking[0]!.node?.id ?? waking[0]!.seq) - 1);
     if (safe <= noted || hub === '') return;
     try { cursors.put({ hub, seq: safe }); noted = safe; } catch { /* set down at the next one */ }
   }
@@ -704,7 +736,7 @@ export function connection(o: ConnectionOptions) {
   function wakeNow(): void {
     if (wakeTimer !== undefined) { clearTimeout(wakeTimer); wakeTimer = undefined; }
     if (waking.length === 0) return;
-    const lines = waking.map((w) => w.text).filter(Boolean);
+    const lines = waking.filter(w => !w.node?.ended).map((w) => w.text).filter(Boolean);
     if (lines.length > 0) line.emit(lines.join('\n\n'));
     for (const w of waking) told.add(w.seq);
     waking.length = 0;
@@ -718,6 +750,23 @@ export function connection(o: ConnectionOptions) {
   async function deal(e: HubEvent): Promise<void> {
     if (e.seq <= done || read === null) return;
     const wasPosted = posted.size;
+    // Pin the opening through the optional room creation and then through flush.
+    // Keep the original text: a second note makes even an ended match ambiguous.
+    const node = opening && nodeNote(e, opening) ? { id: opening.id, key: opening.key, ended: false } : undefined;
+    if (opening && e.type === 'room.created' && e.subject === opening.room && e.seq === opening.id + 1
+      && e.data.public === false && Object.keys(e.data).length === 1) {
+      opening.noteSeq++;
+    } else {
+      opening = nodeOpening(e);
+    }
+    if ((e.type === 'room.message' && e.data.action !== undefined) || e.type === 'hub.action_end') for (const w of waking) {
+      if (!w.node) continue;
+      if (e.type === 'room.message') {
+        if (e.data.action === w.node.id) delete w.node;
+      } else if (e.data.id === w.node.id && e.subject === String(w.node.id) && e.data.key === w.node.key) {
+        w.node.ended = true;
+      }
+    }
     // A quiet opening may already be journalled on replay, while the ask was still pending.
     // Keep even a fully answered slot until flush: it pins the cursor and the window.
     if (e.type === 'task.opened') for (const w of waking) {
@@ -753,7 +802,7 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount++ === 0) { gatheredFrom = e.seq; digestTimer = setTimeout(() => { chain = chain.then(digest); }, digestMs); }
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null && said.wake === true) {
-        waking.push({ seq: e.seq, text: said.text, ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
+        waking.push({ seq: e.seq, text: said.text, ...(node ? { node } : {}), ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
         // The window opens with the first; a person waiting brings it forward to soonMs from now.
         const due = Date.now() + (said.soon === true ? Math.min(soonMs, wakeMs) : wakeMs);
         if (waking.length === 1 || due < wakeAt) {
@@ -841,7 +890,8 @@ export function connection(o: ConnectionOptions) {
       if (m.method === 'event' && isRow(m.params)) {
         const p = m.params;
         if (typeof p.seq !== 'number' || typeof p.type !== 'string' || p.seq <= queued) return;
-        const e: HubEvent = { seq: p.seq, ts: typeof p.ts === 'number' ? p.ts : 0, type: p.type, subject: str(p.subject, 300), data: isRow(p.data) ? p.data : {} };
+        const subject = p.type === 'hub.action_end' && typeof p.subject !== 'string' ? '' : str(p.subject, 300);
+        const e: HubEvent = { seq: p.seq, ts: typeof p.ts === 'number' ? p.ts : 0, type: p.type, subject, data: isRow(p.data) ? p.data : {} };
         queued = e.seq;
         chain = chain.then(() => deal(e)).catch((err) => { trouble(`event ${e.seq} was not told: ${err instanceof Error ? err.message : String(err)}`); });
         return;
@@ -888,7 +938,7 @@ export function connection(o: ConnectionOptions) {
         void chain.then(() => {
           note();
           // What was gathered is not told now: the cursor stayed before it, and a start reads it again from there.
-          if (gatheredCount > 0 || waking.length > 0) { gathered.clear(); gatheredCount = 0; gatheredFrom = 0; waking.length = 0; hub = ''; }
+          if (opening || gatheredCount > 0 || waking.length > 0) { gathered.clear(); gatheredCount = 0; gatheredFrom = 0; waking.length = 0; hub = ''; }
         });
       };
     },

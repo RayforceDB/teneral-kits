@@ -44,6 +44,7 @@ answer; only what the lead leaves unanswered for half an hour does it give itsel
 kit wakes it only for what needs its judgement, and sets everything else down where it can be read back.
 
 Within a pending wake, a later root task opening can answer an exact triage or fix request. Other entries still reach the lead. Lost attempts distinguish observed handoffs from unverified recovery: a new assignment alone does not establish what the next agent saw.
+A pending hub note about a stalled update or no eligible node is retired only when its exact action ends before delivery. Unrelated questions, replacement actions and ambiguous matches still wake the lead.
 
 **Woken**, whatever the agent's intentions name, gathered for `wake_seconds` (90 by default) after the
 first and told as one line, so that a burst is one turn; a person's message for the lead brings the
