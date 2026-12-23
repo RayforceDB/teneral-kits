@@ -30,7 +30,7 @@ function utc(value,code='VALIDATION') {
   return value;
 }
 function sha(value) {
-  check(typeof value === 'string' && /^[a-f0-9]{40}$/.test(value));
+  check(typeof value === 'string' && value !== '0'.repeat(40) && /^[a-f0-9]{40}$/.test(value));
   return value;
 }
 function target(arg) {
@@ -82,7 +82,7 @@ function checkNext(link,expected,scope,id) {
 function pages(get,scope,id,path,project) {
   const result = [], seen = new Set();
   let promised = false;
-  const request = n => `${path}&per_page=100&page=${n}`;
+  const request = n => `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${n}`;
   for (let page=1; page<=21; page++) {
     const {rows,next} = get(request(page));
     if (next !== null) checkNext(next,request(page+1),scope,id);
@@ -126,6 +126,54 @@ function validate({issues,pulls}) {
   for (const row of issues) check(row.pr === prs.delete(row.number));
   check(!prs.size);
 }
+// Compare immutable endpoints independently of the time-filtered commits list.
+function branchRange(get,scope,id,previousHead,head) {
+  const path = `repos/${scope.repo}/compare/${previousHead}...${head}`;
+  const parents = new Map();
+  let range;
+  function readPage(request) {
+    const {rows,next} = get(request);
+    const {status,ahead_by:ahead,behind_by:behind,total_commits:total} = rows;
+    check(sha(rows.base_commit.sha) === previousHead);
+    const mergeBase = sha(rows.merge_base_commit.sha);
+    check([ahead,behind,total].every(n => Number.isSafeInteger(n) && n >= 0));
+    check(total === ahead && (ahead || behind));
+    check(total <= limit,'BUDGET');
+    check(status === (!behind ? 'ahead' : !ahead ? 'behind' : 'diverged'));
+    check((mergeBase === previousHead) === !behind && (mergeBase === head) === !ahead);
+    const metadata = {previousHead,head,status,mergeBase,ahead,behind,rewrite:behind > 0};
+    if (range) check(same(range,metadata));
+    else range = metadata;
+    return {rows:rows.commits,next};
+  }
+  const commits = pages(readPage,scope,id,path,row => {
+    const key = sha(row.sha);
+    check(Array.isArray(row.parents));
+    const ids = row.parents.map(p => sha(p.sha));
+    if (parents.has(key)) check(same(parents.get(key),ids));
+    parents.set(key,ids);
+    return key;
+  });
+  check(commits.length === range.ahead && !commits.includes(previousHead) && !commits.includes(range.mergeBase));
+  if (range.ahead) {
+    check(commits.at(-1) === head);
+    // Walk the returned graph, not the timestamp order. Merge parents on
+    // the base side may be absent, but the merge base must be reachable.
+    const seen = new Set(), active = new Set();
+    function visit(id) {
+      check(!active.has(id));
+      if (seen.has(id)) return;
+      seen.add(id);
+      active.add(id);
+      for (const parent of parents.get(id) ?? []) visit(parent);
+      active.delete(id);
+    }
+    visit(head);
+    check(seen.has(range.mergeBase) && commits.every(id => seen.has(id)));
+    if (range.rewrite) check(!seen.has(previousHead));
+  }
+  return {...range,commits};
+}
 function observe(get,scope,since,previous) {
   const root = `repos/${scope.repo}`;
   function single(path) {
@@ -167,7 +215,8 @@ function observe(get,scope,since,previous) {
   });
   const commits = !since || !scope.branch ? [] : list(
     `${root}/commits?sha=${head}&since=${from}`,row => sha(row.sha));
-  return {...scope,id,head,issues,pulls,updated,commits};
+  const range = previous && head && previous.head !== head ? branchRange(get,scope,id,previous.head,head) : null;
+  return {...scope,id,head,issues,pulls,updated,commits,range};
 }
 
 function compare(previous,current,since) {
@@ -214,7 +263,8 @@ export function scan(args,previous,start,get) {
     const layout = [];
     function read(path) {
       const page = guard('REQUEST',() => get(path));
-      if (Array.isArray(page.rows)) layout.push([page.rows.length,page.next !== null]);
+      const rows = Array.isArray(page.rows) ? page.rows : page.rows?.commits;
+      if (Array.isArray(rows)) layout.push([rows.length,page.next !== null]);
       return page;
     }
     return {rows:scopes.map((scope,i) =>
@@ -247,10 +297,10 @@ function report(file,args,read,readOnly) {
   if (!readOnly) return json;
   // Project only reconciled fields; never echo arbitrary cursor or API data.
   const repositories = result.repositories.map(({repo,id,branch,head,issues,pulls,
-    issueChanges,pullChanges,closed,updated,commits},i) => ({
+    issueChanges,pullChanges,closed,updated,commits,range},i) => ({
     repo,id,branch,previousHead:previous.repositories[i].head,head,
     openIssues:issues.length-pulls.length,openPulls:pulls.length,
-    issueChanges,pullChanges,closed,updated,commits,
+    issueChanges,pullChanges,closed,updated,commits,range,
   }));
   const summary = JSON.stringify({...result,repositories})+'\n';
   check(summary.length <= fileLimit && performance.now() <= deadline,'BUDGET');

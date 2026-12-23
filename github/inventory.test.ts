@@ -26,7 +26,13 @@ function initial(path:string) {
   return batch(path.includes('/pulls?') ? [pull] : [issue(1),pr]);
 }
 const prior = scan(args,undefined,start,initial);
+const rangePath = `repos/org/a/compare/${a}...${b}?per_page=100&page=1`;
+const commit = (sha:string,...parents:string[])=>({sha,parents:parents.map(sha=>({sha}))});
+const advance = {base_commit:{sha:a},merge_base_commit:{sha:a},status:'ahead',ahead_by:1,behind_by:0,
+  total_commits:1,commits:[{...commit(b,a),message:'private'}]};
+const expectedRange = {previousHead:a,head:b,status:'ahead',mergeBase:a,ahead:1,behind:0,rewrite:false,commits:[b]};
 function changed(path:string) {
+  if (path===rangePath) return batch(advance);
   if (!path.includes('?')) return identity(path,b)!;
   if (path.includes('/pulls?')) return batch([{...pull,head:{sha:b},draft:false}]);
   if (path.includes('/commits?')) return batch([{sha:b,message:'private'}]);
@@ -53,7 +59,8 @@ test('baseline, scoped since, new, closed including transient, changed head and 
   expect(second).toMatchObject({id:20,head:null});
   expect(calls.filter(p=>p===refPath)).toHaveLength(2);
   expect(calls.filter(p=>p.includes(`/commits?sha=${b}&`))).toHaveLength(2);
-  expect(calls).toHaveLength(20);
+  expect(calls.filter(p=>p===rangePath)).toHaveLength(2);
+  expect(calls).toHaveLength(22);
   expect(JSON.stringify(result)).not.toContain('private');
 });
 test('draft alone is a change',()=>{
@@ -165,7 +172,7 @@ esac\n`,{mode:0o755});
   const summary = JSON.parse(preview.stdout.toString());
   expect(summary.since).toBe(start);
   expect(summary.repositories[0]).toEqual({repo:'org/a',id:10,branch:null,previousHead:null,head:null,
-    openIssues:2,openPulls:0,issueChanges:[],pullChanges:[],updated:[],closed:[],commits:[]});
+    openIssues:2,openPulls:0,issueChanges:[],pullChanges:[],updated:[],closed:[],commits:[],range:null});
   expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
   writeFileSync(fake,script.replace('?page=2','?page=3'));
   function fails(code:string) {
@@ -293,7 +300,7 @@ test('--compare retains all deltas without taking a lock or replacing the cursor
   expect(text).not.toContain('private');
   expect(result.since).toBe(start);
   expect(result.repositories[0]).toEqual({repo:'org/a',id:10,branch:'release/x',previousHead:a,head:b,
-    openIssues:1,openPulls:1,commits:[b,middle],closed:[1],
+    openIssues:1,openPulls:1,commits:[b,middle],closed:[1],range:expectedRange,
     issueChanges:[{before:null,after:{number:3,updated_at:later,pr:false}}],
     pullChanges:[{before:{number:2,head:a,draft:true},after:{number:2,head:b,draft:false}}],
     updated:[1,3,4].map(number=>({number,pr:false,updated_at:later,state:number===3?'open':'closed'}))});
@@ -320,3 +327,113 @@ test('--compare requires a valid baseline and fails closed on second-pass drift'
   expect(readFileSync(file,'utf8')).toBe(original);
   expect(existsSync(file+'.pending')).toBe(false);
 }));
+
+test('backdated advance is visible in both modes even with no since commits',()=>temporary(file=>{
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  const get = (path:string)=>path.includes('/commits?') ? batch([]) : changed(path);
+  const preview = JSON.parse(compareFile(file,args,get));
+  expect(readFileSync(file,'utf8')).toBe(original);
+  run(file,args,get);
+  for (const result of [preview,JSON.parse(readFileSync(file,'utf8'))]) {
+    expect(result.repositories[0]).toMatchObject({commits:[],range:expectedRange});
+    expect(result.repositories[1].range).toBeNull();
+  }
+}));
+
+test('baseline and unchanged head skip compare, keeping since reads',()=>{
+  expect(prior.repositories[0].range).toBeNull();
+  const calls:string[] = [];
+  const result = scan(args,prior,later,(path:string)=>{
+    calls.push(path);
+    return path.includes('since=') ? batch([]) : initial(path);
+  });
+  expect(calls).toHaveLength(20);
+  expect(calls.filter(p=>p.includes('/compare/'))).toEqual([]);
+  expect(result.repositories[0].range).toBeNull();
+});
+
+test('rewinds and divergence are rewrites; only head-side commits are listed',()=>{
+  for (const rewind of [true,false]) {
+    const mergeBase = rewind ? b : 'c'.repeat(40);
+    const status = rewind ? 'behind' : 'diverged';
+    const ahead = rewind ? 0 : 1;
+    const commits = rewind ? [] : [b];
+    const result = scan(args,prior,later,(path:string)=>path===rangePath ? batch({...advance,status,
+      merge_base_commit:{sha:mergeBase},behind_by:2,ahead_by:ahead,total_commits:ahead,commits:commits.map(sha=>commit(sha,mergeBase))}) : changed(path));
+    expect(result.repositories[0].range).toEqual({...expectedRange,rewrite:true,status,mergeBase,behind:2,ahead,commits});
+  }
+});
+
+const middle = 'c'.repeat(40);
+const two = {...advance,total_commits:2,ahead_by:2,commits:[commit(middle,a),commit(b,middle)]};
+test('compare validates numeric next links and compares page layout on both passes',()=>{
+  let passes = 0;
+  function get(path:string) {
+    if (!path.includes('/compare/')) return changed(path);
+    if (path===rangePath) {
+      passes++;
+      return batch({...two,commits:two.commits.slice(0,1)},next(path).replace('repos/org/a','repositories/10'));
+    }
+    return batch({...two,commits:two.commits.slice(1)});
+  }
+  expect(scan(args,prior,later,get).repositories[0].range.commits).toEqual([middle,b]);
+  expect(passes).toBe(2);
+  preserves(path=>path===rangePath && passes===3 ? batch(two) : get(path));
+  preserves(path=>path===rangePath ? batch({...two,commits:two.commits.slice(0,1)},next(path).replace(a,b)) : get(path));
+  preserves(path=>path.endsWith('&page=2') ? batch(advance) : get(path));
+});
+
+test('incomplete or contradictory comparisons never advance the checkpoint',()=>temporary(file=>{
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  for (const bad of [null,{}, {...advance,base_commit:{sha:b}}, {...advance,merge_base_commit:{sha:middle}},
+    {...advance,status:'identical'}, {...advance,behind_by:1}, {...advance,total_commits:2},
+    {...advance,ahead_by:'1'}, {...advance,commits:[{sha:middle}]}, {...two,commits:[{sha:b}]},
+    {...two,commits:[{sha:b},{sha:b}]}, {...two,commits:[{sha:a},{sha:b}]},
+    {...two,commits:[{sha:'abc'},{sha:b}]}, {...two,total_commits:2001,ahead_by:2001}]) {
+    const get = (path:string)=>path===rangePath ? batch(bad) : changed(path);
+    for (const fn of [compareFile,run]) {
+      expect(()=>fn(file,args,get)).toThrow();
+      expect(readFileSync(file,'utf8')).toBe(original);
+      expect(existsSync(file+'.pending')).toBe(false);
+    }
+  }
+}));
+
+test('full compare page without Link is probed on both passes',()=>{
+  const older = Array.from({length:100},(_,i)=>(i+1).toString(16).padStart(40,'0'));
+  const calls:string[] = [];
+  const result = scan(args,prior,later,(path:string)=>{
+    if (!path.includes('/compare/')) return changed(path);
+    calls.push(path);
+    const commits = (path===rangePath ? older : [b]).map((sha,i)=>commit(sha,sha===b ? older[99]! : i ? older[i-1]! : a));
+    return batch({...advance,total_commits:101,ahead_by:101,commits});
+  });
+  const second = rangePath.replace('&page=1','&page=2');
+  expect(calls).toEqual([rangePath,second,rangePath,second]);
+  expect(result.repositories[0].range.commits).toEqual([...older,b]);
+  expect(result.repositories[0].commits).toEqual([b]);
+});
+
+for(const [name,commits] of Object.entries({
+  'omitted linear parent':[commit(b,middle)],
+  'null object ID':[commit('0'.repeat(40),a),commit(b,'0'.repeat(40))],
+  'unreachable row':[commit(middle,a),commit(b,a)],
+  'cycle':[commit(middle,b),commit(b,middle,a)],
+  'missing parents':[{sha:b}],
+})) test('range refuses '+name+' without moving either cursor',()=>temporary(file=>{
+  const original=JSON.stringify(prior);
+  writeFileSync(file,original);
+  const get=(path:string)=>path===rangePath ? batch({...advance,total_commits:commits.length,ahead_by:commits.length,commits}) : changed(path);
+  for(const fn of [compareFile,run]) {
+    expect(()=>fn(file,args,get)).toThrow();
+    expect(readFileSync(file,'utf8')).toBe(original);
+    expect(existsSync(file+'.pending')).toBe(false);
+  }
+}));
+test('range allows merge parents already in base history',()=>{
+  const commits=[commit(middle,'d'.repeat(40)),commit(b,a,middle)];
+  const get=(path:string)=>path===rangePath ? batch({...two,commits}) : changed(path);
+  expect(scan(args,prior,later,get).repositories[0].range.commits).toEqual([middle,b]);
+});
