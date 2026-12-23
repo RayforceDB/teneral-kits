@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {run,scan} from './inventory.mjs';
+import {compareFile,run,scan} from './inventory.mjs';
 
 const start = '2025-01-02T00:00:00Z', later = '2025-01-03T00:00:00Z';
 const args = ['org/a@release/x','org/b'];
@@ -133,7 +133,7 @@ test('invalid cursor, scope, lock fail before reads',()=>temporary(file=>{
 test('real launcher through sibling wrapper, synthetic gh only; redact failures',()=>temporary(file=>{
   const dir = join(file,'..');
   const fake = join(dir,'gh');
-  const invoke = ()=>Bun.spawnSync([join(import.meta.dir,'bin/teneral-github-inventory'),file,'org/a'],{
+  const invoke = (...flags:string[])=>Bun.spawnSync([join(import.meta.dir,'bin/teneral-github-inventory'),...flags,file,'org/a'],{
     env:{PATH:dir+':'+process.env.PATH,TENERAL_KIT_GITHUB_SETTINGS:''}});
   writeFileSync(fake,`#!/bin/sh
 [ "$1 $2 $3 $4 $5 $6" = 'api --hostname github.com --method GET --include' ] || exit 1
@@ -153,6 +153,20 @@ esac\n`,{mode:0o755});
   expect(invoke().exitCode).toBe(0);
   writeFileSync(file,JSON.stringify(cursor));
   const script = readFileSync(fake,'utf8');
+  const preview = invoke('--compare');
+  expect(preview.exitCode).toBe(0);
+  expect(preview.stderr.toString()).toBe('');
+  if (existsSync('/dev/full')) {
+    const failed = Bun.spawnSync(['sh','-c','exec "$@" >/dev/full','sh',join(import.meta.dir,'bin/teneral-github-inventory'),'--compare',file,'org/a'],{
+      env:{PATH:dir+':'+process.env.PATH,TENERAL_KIT_GITHUB_SETTINGS:''}});
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr.toString()).toBe('Inventory failed [OUTPUT]; no checkpoint advanced.\n');
+  }
+  const summary = JSON.parse(preview.stdout.toString());
+  expect(summary.since).toBe(start);
+  expect(summary.repositories[0]).toEqual({repo:'org/a',id:10,branch:null,previousHead:null,head:null,
+    openIssues:2,openPulls:0,issueChanges:[],pullChanges:[],updated:[],closed:[],commits:[]});
+  expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
   writeFileSync(fake,script.replace('?page=2','?page=3'));
   function fails(code:string) {
     const failure = invoke();
@@ -165,6 +179,10 @@ esac\n`,{mode:0o755});
   expect(existsSync(file+'.pending')).toBe(false);
   writeFileSync(fake,'#!/bin/sh\necho private >&2; exit 1\n');
   fails('REQUEST');
+  const failure = invoke('--compare');
+  expect(failure.exitCode).toBe(1);
+  expect(failure.stdout.toString()).toBe('');
+  expect(failure.stderr.toString()).toBe('Inventory failed [REQUEST]; no checkpoint advanced.\n');
   writeFileSync(fake,'#!/bin/sh\nprintf "HTTP/2 200 OK\\n\\n{private"\n');
   fails('VALIDATION');
   expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
@@ -263,3 +281,42 @@ test('malformed response is not a cursor identity conflict on resume',()=>{
   }
   expect(()=>scan(args,prior,later,path=>path==='repos/org/a' ? batch({id:10,full_name:'org/moved'}) : changed(path))).toThrow(/^CURSOR_IDENTITY$/);
 });
+
+test('--compare retains all deltas without taking a lock or replacing the cursor',()=>temporary(file=>{
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  writeFileSync(file+'.pending','busy');
+  const middle = 'c'.repeat(40);
+  const text = compareFile(file,args,(path:string)=>path.includes('/commits?') ?
+    batch([{sha:b,message:'private'},{sha:middle}]) : changed(path));
+  const result = JSON.parse(text);
+  expect(text).not.toContain('private');
+  expect(result.since).toBe(start);
+  expect(result.repositories[0]).toEqual({repo:'org/a',id:10,branch:'release/x',previousHead:a,head:b,
+    openIssues:1,openPulls:1,commits:[b,middle],closed:[1],
+    issueChanges:[{before:null,after:{number:3,updated_at:later,pr:false}}],
+    pullChanges:[{before:{number:2,head:a,draft:true},after:{number:2,head:b,draft:false}}],
+    updated:[1,3,4].map(number=>({number,pr:false,updated_at:later,state:number===3?'open':'closed'}))});
+  expect(result.repositories[1]).toMatchObject({repo:'org/b',previousHead:null,head:null,commits:[]});
+  expect(readFileSync(file,'utf8')).toBe(original);
+  expect(readFileSync(file+'.pending','utf8')).toBe('busy');
+}));
+
+test('--compare requires a valid baseline and fails closed on second-pass drift',()=>temporary(file=>{
+  let calls = 0;
+  const get = (path:string)=>{ calls++; return changed(path); };
+  expect(()=>compareFile(file,args,get)).toThrow(/^LOCK_STORAGE$/);
+  expect(existsSync(file)).toBe(false);
+  writeFileSync(file,'{private');
+  expect(()=>compareFile(file,args,get)).toThrow(/^VALIDATION$/);
+  expect(readFileSync(file,'utf8')).toBe('{private');
+  expect(calls).toBe(0);
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  let passes = 0;
+  expect(()=>compareFile(file,args,(path:string)=>path===refPath && ++passes===2 ? batch(ref(a)) : changed(path)))
+    .toThrow(/^UNSTABLE_SNAPSHOT$/);
+  expect(passes).toBe(2);
+  expect(readFileSync(file,'utf8')).toBe(original);
+  expect(existsSync(file+'.pending')).toBe(false);
+}));

@@ -6,7 +6,7 @@ const limit = 2000, fileLimit = 12 * 1024 * 1024;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 // Only local labels may reach stderr; never use exception fields or messages.
 const codes = new Set(['USAGE','CURSOR_IDENTITY','CURSOR_TIMESTAMP','UNSTABLE_SNAPSHOT',
-  'REQUEST','VALIDATION','RECONCILIATION','LOCK_STORAGE','BUDGET']);
+  'REQUEST','VALIDATION','RECONCILIATION','LOCK_STORAGE','OUTPUT','BUDGET']);
 const reasons = new WeakMap();
 function fail(code) {
   if (!codes.has(code)) code = 'VALIDATION';
@@ -227,30 +227,50 @@ export function scan(args,previous,start,get) {
   return {version:1,start,since,repositories};
 }
 
+const storage = fn => guard('LOCK_STORAGE',fn);
+function report(file,args,read,readOnly) {
+  const stat = storage(() => lstatSync(file,{throwIfNoEntry:false}));
+  check(stat ? stat.isFile() : !readOnly,'LOCK_STORAGE');
+  check(!stat || stat.size <= fileLimit,'BUDGET');
+  const text = stat ? storage(() => readFileSync(file,'utf8')) : undefined;
+  const previous = stat ? guard('VALIDATION',() => JSON.parse(text)) : undefined;
+  const start = new Date().toISOString().replace(/\.\d{3}Z$/,'Z');
+  const deadline = performance.now()+180000;
+  let calls = 0;
+  const result = scan(args,previous,start,path => {
+    const remaining = Math.floor(deadline-performance.now());
+    check(++calls <= 160 && remaining > 0,'BUDGET');
+    return read(path,Math.min(remaining,20000));
+  });
+  const json = JSON.stringify(result)+'\n';
+  check(json.length <= fileLimit && performance.now() <= deadline,'BUDGET');
+  if (!readOnly) return json;
+  // Project only reconciled fields; never echo arbitrary cursor or API data.
+  const repositories = result.repositories.map(({repo,id,branch,head,issues,pulls,
+    issueChanges,pullChanges,closed,updated,commits},i) => ({
+    repo,id,branch,previousHead:previous.repositories[i].head,head,
+    openIssues:issues.length-pulls.length,openPulls:pulls.length,
+    issueChanges,pullChanges,closed,updated,commits,
+  }));
+  const summary = JSON.stringify({...result,repositories})+'\n';
+  check(summary.length <= fileLimit && performance.now() <= deadline,'BUDGET');
+  return summary;
+}
+
+export function compareFile(file,args,read=github) {
+  check(file && !file.startsWith('-'),'USAGE');
+  return report(file,args,read,true);
+}
+
 // The result IS the checkpoint. One exclusive sibling, one rename, no second
 // output to deliver after committing. Never remove another writer's lock.
 export function run(file,args,read=github) {
   check(file && !file.startsWith('-'),'USAGE');
   const pending = file+'.pending';
-  const storage = fn => guard('LOCK_STORAGE',fn);
   const fd = storage(() => openSync(pending,'wx',0o600));
   try {
     storage(() => closeSync(fd));
-    const stat = storage(() => lstatSync(file,{throwIfNoEntry:false}));
-    check(!stat || stat.isFile(),'LOCK_STORAGE');
-    check(!stat || stat.size <= fileLimit,'BUDGET');
-    const text = stat ? storage(() => readFileSync(file,'utf8')) : undefined;
-    const previous = stat ? guard('VALIDATION',() => JSON.parse(text)) : undefined;
-    const start = new Date().toISOString().replace(/\.\d{3}Z$/,'Z');
-    const deadline = performance.now()+180000;
-    let calls = 0;
-    const result = scan(args,previous,start,path => {
-      const remaining = Math.floor(deadline-performance.now());
-      check(++calls <= 160 && remaining > 0,'BUDGET');
-      return read(path,Math.min(remaining,20000));
-    });
-    const json = JSON.stringify(result)+'\n';
-    check(json.length <= fileLimit && performance.now() <= deadline,'BUDGET');
+    const json = report(file,args,read,false);
     storage(() => writeFileSync(pending,json));
     storage(() => renameSync(pending,file));
   } catch (error) {
@@ -259,10 +279,13 @@ export function run(file,args,read=github) {
   }
 }
 if (import.meta.main) {
-  try { run(process.argv[2],process.argv.slice(3)); }
+  try {
+    if (process.argv[2] === '--compare') guard('OUTPUT',() => writeFileSync(1,compareFile(process.argv[3],process.argv.slice(4))));
+    else run(process.argv[2],process.argv.slice(3));
+  }
   catch (error) {
     const code = reasons.get(error) ?? 'VALIDATION';
-    const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory FILE OWNER/REPO[@BRANCH] ...' : '';
+    const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory [--compare] FILE OWNER/REPO[@BRANCH] ...' : '';
     console.error(`Inventory failed [${code}]; no checkpoint advanced.${usage}`);
     process.exitCode = 1;
   }
