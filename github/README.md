@@ -144,6 +144,14 @@ adds `previousHead`, and replaces the full open lists with counts `openIssues`
 onto FILE. A missing checkpoint fails with `LOCK_STORAGE`. Only default mode
 creates or advances FILE.
 
+Use `--brief` in place of `--compare` for a read-only triage view
+(`format: brief-v1`). Empty change fields are omitted. Each repository
+keeps its name and open counts, plus branch and head when tracked.
+`changed` and `updated` give item numbers for the open-list and time-window
+changes respectively. `pulls` gives current number, full head and draft flag
+for new or changed PRs. Closures, commit IDs and branch ranges (including
+rewrites) remain intact. Neither view authorizes merging.
+
 This is a comparison, not an event log. GitHub's timestamp filters, visibility,
 clock skew and indexing delays can cause repeats or omissions; commits are
 not push events. Two matching reads of projected fields and page boundaries

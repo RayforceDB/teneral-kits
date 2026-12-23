@@ -302,9 +302,29 @@ function report(file,args,read,readOnly) {
     openIssues:issues.length-pulls.length,openPulls:pulls.length,
     issueChanges,pullChanges,closed,updated,commits,range,
   }));
-  const summary = JSON.stringify({...result,repositories})+'\n';
+  const view = {...result,repositories};
+  const summary = JSON.stringify(readOnly === 'brief' ? brief(view) : view)+'\n';
   check(summary.length <= fileLimit && performance.now() <= deadline,'BUDGET');
   return summary;
+}
+
+function brief({start,since,repositories}) {
+  const rows = repositories.map(({repo,branch,head,openIssues,openPulls,issueChanges,pullChanges,closed,updated,commits,range}) => ({
+    repo,openIssues,openPulls,
+    ...(branch && {branch,head}),
+    ...(issueChanges.length && {changed:issueChanges.map(({after}) => after.number)}),
+    ...(pullChanges.length && {pulls:pullChanges.map(({after}) => after)}),
+    ...(closed.length && {closed}),
+    ...(updated.length && {updated:updated.map(({number}) => number)}),
+    ...(commits.length && {commits}),
+    ...(range && {range}),
+  }));
+  return {format:"brief-v1",start,since,repositories:rows};
+}
+
+export function briefFile(file,args,read=github) {
+  check(file && !file.startsWith('-'),'USAGE');
+  return report(file,args,read,'brief');
 }
 
 export function compareFile(file,args,read=github) {
@@ -330,12 +350,13 @@ export function run(file,args,read=github) {
 }
 if (import.meta.main) {
   try {
-    if (process.argv[2] === '--compare') guard('OUTPUT',() => writeFileSync(1,compareFile(process.argv[3],process.argv.slice(4))));
+    if (process.argv[2] === '--brief') guard('OUTPUT',() => writeFileSync(1,briefFile(process.argv[3],process.argv.slice(4))));
+    else if (process.argv[2] === '--compare') guard('OUTPUT',() => writeFileSync(1,compareFile(process.argv[3],process.argv.slice(4))));
     else run(process.argv[2],process.argv.slice(3));
   }
   catch (error) {
     const code = reasons.get(error) ?? 'VALIDATION';
-    const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory [--compare] FILE OWNER/REPO[@BRANCH] ...' : '';
+    const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory [--compare|--brief] FILE OWNER/REPO[@BRANCH] ...' : '';
     console.error(`Inventory failed [${code}]; no checkpoint advanced.${usage}`);
     process.exitCode = 1;
   }
