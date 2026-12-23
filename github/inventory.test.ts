@@ -81,7 +81,11 @@ function temporary(fn:(file:string)=>void) {
   const dir = mkdtempSync(join(tmpdir(),'inventory-'));
   try {fn(join(dir,'cursor'));} finally {rmSync(dir,{recursive:true,force:true});}
 }
-for (const kind of ['page error','duplicate','empty next','missing pull','malformed','missing closure','conflicting state','unstable','cap']) {
+for (const [kind,code] of Object.entries({
+  'page error':'REQUEST',duplicate:'VALIDATION','empty next':'VALIDATION','missing pull':'VALIDATION',
+  malformed:'VALIDATION','missing closure':'RECONCILIATION','conflicting state':'RECONCILIATION',
+  unstable:'UNSTABLE_SNAPSHOT',cap:'BUDGET',
+})) {
   test(`${kind} in second repo preserves whole prior file`,()=>temporary(file=>{
     const original = JSON.stringify(prior);
     writeFileSync(file,original);
@@ -99,12 +103,12 @@ for (const kind of ['page error','duplicate','empty next','missing pull','malfor
         if (kind==='cap') return batch([{...issue(++pass),state:'closed'}],next(path));
         if (['duplicate','page error','empty next'].includes(kind)) {
           if (path.endsWith('page=1')) return batch(changed(path).rows,next(path));
-          if (kind==='page error') throw Error();
+          if (kind==='page error') throw {message:'private',code:'BUDGET'};
           return kind==='duplicate'?changed(path):batch([]);
         }
       }
       return changed(path);
-    })).toThrow();
+    })).toThrow(new RegExp(`^${code}$`));
     expect(readFileSync(file,'utf8')).toBe(original);
     expect(existsSync(file+'.pending')).toBe(false);
   }));
@@ -112,11 +116,18 @@ for (const kind of ['page error','duplicate','empty next','missing pull','malfor
 test('invalid cursor, scope, lock fail before reads',()=>temporary(file=>{
   let reads = 0;
   const get = ()=>{ reads++; return batch([]); };
-  writeFileSync(file,'{'); expect(()=>run(file,args,get)).toThrow();
+  writeFileSync(file,'{private'); expect(()=>run(file,args,get)).toThrow(/^VALIDATION$/);
+  for (const start of ['private','9999-12-31T23:59:59Z']) {
+    const text = JSON.stringify({...prior,start});
+    writeFileSync(file,text);
+    expect(()=>run(file,args,get)).toThrow(/^CURSOR_TIMESTAMP$/);
+    expect(readFileSync(file,'utf8')).toBe(text);
+  }
   writeFileSync(file,JSON.stringify(prior));
-  for (const names of [['org/a@main','org/b'],['org/a','ORG/A'],['org/..'],['org/a@x&bad']])
+  expect(()=>run(file,['org/a@main','org/b'],get)).toThrow(/^CURSOR_IDENTITY$/);
+  for (const names of [['org/a','ORG/A'],['org/..'],['org/a@x&bad']])
     expect(()=>run(file,names,get)).toThrow();
-  writeFileSync(file+'.pending','busy'); expect(()=>run(file,args,get)).toThrow();
+  writeFileSync(file+'.pending','busy'); expect(()=>run(file,args,get)).toThrow(/^LOCK_STORAGE$/);
   expect(readFileSync(file+'.pending','utf8')).toBe('busy'); expect(reads).toBe(0);
 }));
 test('real launcher through sibling wrapper, synthetic gh only; redact failures',()=>temporary(file=>{
@@ -143,12 +154,19 @@ esac\n`,{mode:0o755});
   writeFileSync(file,JSON.stringify(cursor));
   const script = readFileSync(fake,'utf8');
   writeFileSync(fake,script.replace('?page=2','?page=3'));
-  expect(invoke().exitCode).not.toBe(0);
+  function fails(code:string) {
+    const failure = invoke();
+    expect(failure.exitCode).toBe(1);
+    expect(failure.stdout.toString()).toBe('');
+    expect(failure.stderr.toString()).toBe(`Inventory failed [${code}]; no checkpoint advanced.\n`);
+  }
+  fails('VALIDATION');
   expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
   expect(existsSync(file+'.pending')).toBe(false);
   writeFileSync(fake,'#!/bin/sh\necho private >&2; exit 1\n');
-  const failure = invoke(); expect(failure.exitCode).not.toBe(0);
-  expect(failure.stderr.toString()).not.toContain('private');
+  fails('REQUEST');
+  writeFileSync(fake,'#!/bin/sh\nprintf "HTTP/2 200 OK\\n\\n{private"\n');
+  fails('VALIDATION');
   expect(readFileSync(file,'utf8')).toBe(JSON.stringify(cursor));
 }));
 
@@ -217,7 +235,31 @@ test('metadata and ref reads share the global call budget',()=>temporary(file=>{
     if (path.includes('/pulls?')) return batch([]);
     const page = Number(path.split('&page=')[1]);
     return batch([issue(page)],page<9?next(path):null);
-  })).toThrow();
+  })).toThrow(/^BUDGET$/);
   expect(calls).toBe(160);
   expect(existsSync(file)).toBe(false);
 }));
+
+test('page boundary drift alone is unstable and does not trigger a retry',()=>temporary(file=>{
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  let passes = 0;
+  expect(()=>run(file,args,(path:string)=>{
+    if (!path.startsWith('repos/org/b/issues?state=open')) return changed(path);
+    const rows = changed(path).rows;
+    if (path.endsWith('&page=2')) return batch(rows.slice(1));
+    return ++passes===1 ? batch(rows) : batch(rows.slice(0,1),next(path));
+  })).toThrow(/^UNSTABLE_SNAPSHOT$/);
+  expect(passes).toBe(2);
+  expect(readFileSync(file,'utf8')).toBe(original);
+  expect(existsSync(file+'.pending')).toBe(false);
+}));
+
+test('malformed response is not a cursor identity conflict on resume',()=>{
+  for (const metadata of [{id:10},{id:10,full_name:42}]) {
+    const get = (path:string)=>path==='repos/org/a' ? batch(metadata) : changed(path);
+    expect(()=>scan(args,prior,later,get)).toThrow(/^VALIDATION$/);
+    preserves(get);
+  }
+  expect(()=>scan(args,prior,later,path=>path==='repos/org/a' ? batch({id:10,full_name:'org/moved'}) : changed(path))).toThrow(/^CURSOR_IDENTITY$/);
+});
