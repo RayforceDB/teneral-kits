@@ -207,3 +207,16 @@ export function rolesBrief(v: unknown): string {
   const all = list(v).filter(isRow);
   return capped(all.map((r) => `${clipped(r.name, 40)}${r.project ? ` (${clipped(r.project, 140)})` : ''} v${clipped(r.version, 10)}${r.kind ? ` ${clipped(r.kind, 10)}` : ''}${Array.isArray(r.requires) && r.requires.length ? ` requires ${r.requires.join(',')}` : ''}: ${clipped(r.prompt, 160)}`).join('\n'), 4000);
 }
+
+/** findings_list: one line per finding, with the outcome when decided. */
+export function findingsBrief(v: unknown): string {
+  if (!isRow(v) || !Array.isArray(v.findings)) return brief(v);
+  const all = v.findings;
+  if (!all.length) return 'No findings.';
+  const rows = all.slice(0, LIST_MAX).filter(isRow).map((f) => {
+    const place = f.path ? ` ${clipped(f.path, 100)}${f.line ? `:${clipped(f.line, 10)}` : ''}` : '';
+    const outcome = f.issue_url ? ` ${clipped(f.issue_url, 160)}` : f.merged_into ? ` into #${clipped(f.merged_into, 20)}` : f.why ? `: ${clipped(f.why, 100)}` : '';
+    return `finding #${clipped(f.id, 20)} ${clipped(f.repo, 100)} ${clipped(f.state, 12)} ${clipped(f.severity, 12)}${place} ${clipped(f.title, 120)} (${clipped(f.reports, 10)} report${f.reports === 1 ? '' : 's'})${outcome}`;
+  });
+  return capped([...rows, ...more(all, LIST_MAX)].join('\n'), 1900);
+}

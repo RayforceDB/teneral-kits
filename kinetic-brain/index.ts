@@ -1,4 +1,4 @@
-import { actionsBrief, backlogBrief, brief, decisionsBrief, eventsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
+import { actionsBrief, backlogBrief, brief, decisionsBrief, eventsBrief, findingsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
 import { board, connection, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
 import { watchJournal } from './health';
 
@@ -31,6 +31,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 const SINCE: Record<string, [string, string]> = {
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
+  findings_list: ['1.3.1', 'agent findings'],
   node_hold: ['1.1', 'holding nodes from its tools'],
   node_resources: ['1.1', 'a node\'s resources'],
   node_cleanup: ['1.1', 'cleaning a node\'s scratch'],
@@ -78,6 +79,7 @@ const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose
   why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
 const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
+const FINDINGS = obj({ repo, state: { ...S, enum: ['open', 'filed', 'dismissed', 'merged', 'all'] }, limit: { ...I, minimum: 1, maximum: 500 } });
 const POSITIVE = { ...I, minimum: 1 };
 const LINE = { revision: POSITIVE, index: POSITIVE, digest: { ...S, pattern: '^[0-9a-f]{64}$' } };
 const RETIRED = { ...LINE, superseded_by: obj(LINE, Object.keys(LINE)) };
@@ -419,6 +421,15 @@ export function kinetic(o: KitOptions) {
       { reads: true, fmt: eventsBrief, shape: (v) => (Array.isArray(v) ? v.map((e) => (isRow(e) && e.type === 'task.journal' && isRow(e.data) ? { ...e, data: { attempt: e.data.attempt, n: e.data.n, entries: Array.isArray(e.data.entries) ? e.data.entries.length : 0 } } : e)) : v) }),
     passing('kinetic_capacity', 'capacity', 'What the agents online can take now: `free` and `running` agents, nodes online and held, tasks waiting on a person, the queue (`open`, `takeable` by a free agent now, by project and role, `requirements` open tasks have with the nodes and free nodes that meet each, and `notes` such as "2 open tasks need python; no free node has it"), each coding-agent CLI (`by_agent`: nodes it is ready on, free agents there, the earliest end of a quota, `models` chosen for it and actually run), each project (nodes choosing it, their `free` agents, its open and takeable tasks), each node, each node with its `tools` (toolchains and versions; null: too old to say, takes no task that requires any) and what they `provide`, and `idle`: agents free with nothing theirs to take. Look before giving work. Also `overlaps`: live drafts or writers in one project whose paths touch, to merge or order. Free agents with nothing open are not a reason to give work: work answers a person or a change in a project.',
       obj({}), { reads: true }),
+    {
+      spec: {
+        name: 'kinetic_findings_list',
+        description: 'Read problems agents reported outside their tasks, across projects or in `repo`. `state` defaults to open; `limit` is 1–500. A finding is not work by itself. Use `full` for evidence and reporting tasks.',
+        parameters: FINDINGS,
+      },
+      idempotent: true, scripted: true,
+      run: async (args, _ctx, signal) => shown(args, await newer('findings_list', picked(args, FINDINGS), 'Read the original task reports with kinetic_task.', signal), findingsBrief),
+    },
     {
       spec: {
         name: 'kinetic_backlog',
