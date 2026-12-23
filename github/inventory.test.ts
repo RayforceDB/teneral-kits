@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {compareFile,run,scan} from './inventory.mjs';
+import {briefFile,compareFile,run,scan} from './inventory.mjs';
 
 const start = '2025-01-02T00:00:00Z', later = '2025-01-03T00:00:00Z';
 const args = ['org/a@release/x','org/b'];
@@ -160,6 +160,9 @@ esac\n`,{mode:0o755});
   expect(invoke().exitCode).toBe(0);
   writeFileSync(file,JSON.stringify(cursor));
   const script = readFileSync(fake,'utf8');
+  const brief = invoke('--brief');
+  expect(brief.exitCode).toBe(0);
+  expect(JSON.parse(brief.stdout.toString()).repositories).toEqual([{repo:'org/a',openIssues:2,openPulls:0}]);
   const preview = invoke('--compare');
   expect(preview.exitCode).toBe(0);
   expect(preview.stderr.toString()).toBe('');
@@ -309,6 +312,16 @@ test('--compare retains all deltas without taking a lock or replacing the cursor
   expect(readFileSync(file+'.pending','utf8')).toBe('busy');
 }));
 
+test('brief preserves closures, changed heads, draft flags and rewrites without advancing',()=>temporary(file=>{
+  const original = JSON.stringify(prior);
+  writeFileSync(file,original);
+  const text = briefFile(file,args,(path:string)=>path===rangePath ? batch({...advance,status:'behind',
+    merge_base_commit:{sha:b},behind_by:2,ahead_by:0,total_commits:0,commits:[]}) : changed(path));
+  expect(JSON.parse(text).repositories[0]).toMatchObject({changed:[3],closed:[1],updated:[1,3,4],
+    pulls:[{number:2,head:b,draft:false}],range:{rewrite:true,status:'behind'}});
+  expect(readFileSync(file,'utf8')).toBe(original);
+}));
+
 test('--compare requires a valid baseline and fails closed on second-pass drift',()=>temporary(file=>{
   let calls = 0;
   const get = (path:string)=>{ calls++; return changed(path); };
@@ -437,3 +450,27 @@ test('range allows merge parents already in base history',()=>{
   const get=(path:string)=>path===rangePath ? batch({...two,commits}) : changed(path);
   expect(scan(args,prior,later,get).repositories[0].range.commits).toEqual([middle,b]);
 });
+
+test('brief checks the deadline after projection without touching either file',()=>temporary(file=>{
+  const original=JSON.stringify(prior);
+  writeFileSync(file,original);
+  writeFileSync(file+'.pending','busy');
+  const now=Object.getOwnPropertyDescriptor(performance,'now');
+  let calls=0, limit=Infinity;
+  try {
+    Object.defineProperty(performance,'now',{configurable:true,value:()=>++calls>=limit?180001:0});
+    const full=JSON.parse(compareFile(file,args,changed));
+    limit=calls; calls=0;
+    expect(()=>briefFile(file,args,changed)).toThrow('BUDGET');
+    limit=Infinity;
+    const view=JSON.parse(briefFile(file,args,changed));
+    expect(view.format).toBe('brief-v1');
+    expect(view.since).toBe(start);
+    expect(view.repositories[0].range).toEqual(full.repositories[0].range);
+  } finally {
+    if(now) Object.defineProperty(performance,'now',now);
+    else Reflect.deleteProperty(performance,'now');
+  }
+  expect(readFileSync(file,'utf8')).toBe(original);
+  expect(readFileSync(file+'.pending','utf8')).toBe('busy');
+}));
