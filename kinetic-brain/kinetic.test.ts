@@ -1698,3 +1698,98 @@ test('an already-told quiet start annotates a replayed pending loss', async () =
   expect(second.quiet().filter(q => q.text.includes('task.started'))).toHaveLength(1);
   expect(second.b.notes(CURSOR_KIND).at(-1)?.seq).toBe(2);
 });
+
+// Kinetic v1.11.25 lead-actions.ts: an episode's id is the opening event's seq, not the note's.
+function nodeNotice(hub: ReturnType<typeof fakeHub>, reason = 'no-eligible-node', extra = {}, create = false) {
+  const ref = 'item:o/r#1', room = '#o/r/1', next = 'Check the node.';
+  const key = JSON.stringify([ref, reason, null, null, null, 7, null, null]);
+  const { seq: id } = hub.push('hub.actionable', ref, { key, reason, owner: 'lead', repo: 'O/R', number: 1, task: 7, next });
+  if (create) hub.push('room.created', room, { public: false });
+  const note = { from: { kind: 'brain', name: 'hub' }, kind: 'note', mentions: ['lead'], for: 'brain', action: id,
+    text: `@lead O/R#1: ${reason}. ${next} See lead_actions #${id}.`, ...extra };
+  hub.push('room.message', room, note);
+  return { id, key, note, end: () => hub.push('hub.action_end', String(id), { key, id }) };
+}
+
+test('node notices: end only the named pending episodes, not siblings or replacements even with the same key', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const a = nodeNotice(hub), b1 = nodeNotice(hub, 'update-stalled');
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'alice' }, mentions: ['lead'], text: 'still here' });
+  a.end(); b1.end();
+  const fresh = nodeNotice(hub);
+  const last = hub.push('hub.action_ack', String(fresh.id), { id: fresh.id, key: fresh.key, by: 'lead' });
+  await until(() => k.bus.status().seq === last.seq);
+  await k.bus.wake();
+  expect(b.got).toHaveLength(1);
+  expect(texts(b)[0]).toContain('still here');
+  expect(texts(b)[0]).not.toContain(`See lead_actions #${a.id}.`);
+  expect(texts(b)[0]).not.toContain(`See lead_actions #${b1.id}.`);
+  expect(texts(b)[0]).toContain(`See lead_actions #${fresh.id}.`);
+});
+
+test('node notices: replay includes the opening even across room creation; all ended flushes silently', async () => {
+  const first = brain({ wakeMs: 60_000 }), { hub } = first;
+  await ready(first);
+  const end = nodeNotice(hub, 'update-stalled', {}, true).end();
+  await until(() => first.k.bus.status().seq === end.seq);
+  first.stop();
+  await first.k.bus.settled();
+  expect(first.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 0 });
+  const second = brain({ hub, dir: first.b.dir, wakeMs: 60_000 });
+  await until(() => second.k.bus.status().seq === end.seq);
+  await second.k.bus.wake();
+  expect(second.b.got).toHaveLength(0);
+  expect(second.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: end.seq });
+});
+
+test('node notices: retain unrelated reasons, replies, human messages, duplicate notes and inconsistent ends', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const other = nodeNotice(hub, 'lead-decides'); other.end();
+  const reply = nodeNotice(hub, 'update-stalled', { reply_to: 1 }); reply.end();
+  const human = nodeNotice(hub, 'no-eligible-node', { from: { kind: 'person', login: 'alice' } }); human.end();
+  const dup = nodeNotice(hub);
+  hub.push('room.message', '#o/r/1', dup.note);
+  dup.end();
+  const late = nodeNotice(hub); late.end();
+  hub.push('room.message', '#o/r/1', late.note);
+  const wrong = nodeNotice(hub);
+  hub.push('hub.action_end', String(wrong.id), { id: wrong.id, key: 'other' });
+  const last = hub.push('hub.action_end', String(wrong.id), { id: String(wrong.id), key: wrong.key });
+  await until(() => k.bus.status().seq === last.seq);
+  await k.bus.wake();
+  for (const { id } of [other, reply, human, wrong]) expect(texts(b)[0]).toContain(`See lead_actions #${id}.`);
+  expect(texts(b)[0]!.split(`See lead_actions #${dup.id}.`)).toHaveLength(3);
+  expect(texts(b)[0]!.split(`See lead_actions #${late.id}.`)).toHaveLength(3);
+});
+
+test('node notices: only contiguous private hub notes with consistent wire identities can be retired', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const ref = 'item:o/r#1', reason = 'no-eligible-node', room = '#o/r/1', next = 'Check the node.';
+  const keyOf = (item = ref, why = reason, task = 7) => JSON.stringify([item, why, 'a'.repeat(40), 2, 1, task, null, null]);
+  function episode(key = keyOf(), between?: () => void, numeric = false) {
+    const { seq: id } = hub.push('hub.actionable', ref, { key, reason, owner: 'lead', repo: 'O/R', number: 1, task: 7, next });
+    between?.();
+    hub.push('room.message', room, { from: { kind: 'brain', name: 'hub' }, kind: 'note', mentions: ['lead'], for: 'brain', action: id,
+      text: `@lead O/R#1: ${reason}. ${next} See lead_actions #${id}.` });
+    hub.push('hub.action_end', numeric ? id as unknown as string : String(id), { key, id });
+    return id;
+  }
+  const gap = () => hub.push('node.ready', 'unsubscribed');
+  const create = () => hub.push('room.created', room, { public: false });
+  const login = nodeNotice(hub, reason, { from: { kind: 'brain', name: 'hub', login: 'alice' } });
+  login.end();
+  const keep = [login.id, episode(undefined, gap), episode(undefined, () => { create(); gap(); }),
+    episode(undefined, () => hub.push('room.created', room, { public: true })),
+    episode(undefined, () => hub.push('room.created', room, { public: false, extra: true })),
+    episode(keyOf('item:o/r#2')), episode(keyOf(ref, 'update-stalled')), episode(keyOf(ref, reason, 8)),
+    episode('invalid'), episode('[]'), episode(undefined, undefined, true)];
+  const valid = [episode(), episode(undefined, create)];
+  await until(() => k.bus.status().seq === hub.events.length);
+  await k.bus.wake();
+  const text = texts(b).join('\n');
+  for (const id of keep) expect(text).toContain(`See lead_actions #${id}.`);
+  for (const id of valid) expect(text).not.toContain(`See lead_actions #${id}.`);
+});
