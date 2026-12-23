@@ -111,6 +111,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository, one line each, ten by default |
 | `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch) |
 | `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
+| `kinetic_findings_list` | `findings_list` (1.3.1) | Read problems agents reported outside their tasks. Optional `repo` (OWNER/REPO), `state` (`open` by default, `filed`, `dismissed`, `merged`, `all`) and `limit` (1–500, default 200). The brief shows up to ten findings; `full: true` returns the hub response within that limit, including evidence and up to five reporting tasks per finding. Findings are not backlog entries. Listing them neither changes them nor starts work. |
 | `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
 | `kinetic_backlog_decide` | `backlog_decide` (1.8) | Answers to entries not given now, up to 30 at once: `defer` with `until` (items, a time), `skip`, each with `why` |
 | `kinetic_hub_update_status` | `hub_update_status` (1.1) | The hub's own version, the newest release, automatic updates on or off, and where an update stands |

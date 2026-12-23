@@ -1467,3 +1467,33 @@ test('a person who wrote to the lead has it woken within seconds, with what was 
   expect(b.got[0].text).toContain('May I force-push?');
   expect(b.got[0].text).toContain('@ann writes to you');
 });
+
+test('findings are read only, in brief or with evidence and reporting tasks', async () => {
+  const { hub, tool } = brain();
+  const read = tool('kinetic_findings_list');
+  expect(read).toMatchObject({ scripted: true, idempotent: true });
+  expect(read.spec.parameters.properties).toMatchObject({ state: { enum: ['open', 'filed', 'dismissed', 'merged', 'all'] }, limit: { type: 'integer', minimum: 1, maximum: 500 } });
+  const f = { id: 7, repo: 'octo/proj', state: 'open', severity: 'high', path: 'a.ts', line: 9, title: 'Lost\nupdate', reports: 1, evidence: 'trace', reported_by: [{ task: 3 }] };
+  const findings = [f, { ...f, state: 'filed', issue_url: 'https://github.com/octo/proj/issues/4' },
+    { ...f, state: 'merged', merged_into: 8 }, { ...f, state: 'dismissed', path: null, line: null, why: 'already fixed' }];
+  hub.answers.set('findings_list', () => ({ findings }));
+  const short = await read.run({});
+  expect(lastCall(hub, 'findings_list')?.args).toEqual({});
+  expect(short).toStartWith('finding #7 octo/proj open high a.ts:9 Lost update (1 report)\n');
+  for (const text of ['https://github.com/octo/proj/issues/4', 'into #8', 'already fixed']) expect(short).toContain(text);
+  expect(short).not.toContain('trace');
+  expect(JSON.parse(await read.run({ repo: f.repo, state: 'all', limit: '500', full: true, why: 'ignored' }))).toEqual({ findings });
+  expect(lastCall(hub, 'findings_list')?.args).toEqual({ repo: f.repo, state: 'all', limit: 500 });
+  hub.answers.set('findings_list', () => ({ findings: Array(500).fill(f) }));
+  expect(await read.run({ limit: 500 })).toContain('(+490 more; full: true gives all)');
+  hub.answers.set("findings_list", () => ({ findings: Array(10).fill({ ...f, path: "p".repeat(150), title: "t".repeat(200) }) }));
+  const long = await read.run({});
+  expect(long).toContain("more characters");
+  expect(long.length).toBeLessThan(2000);
+  expect(long).not.toContain("trace");
+  hub.answers.set('findings_list', () => ({ findings: [] }));
+  expect(await read.run({})).toBe('No findings.');
+  expect(hub.calls.map((c) => c.tool)).toEqual(Array(5).fill('findings_list'));
+  const old = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['findings_list'] }); cleanup.push(old.stop);
+  await expect(brain({ hub: old }).tool('kinetic_findings_list').run({})).rejects.toThrow('this hub has no findings_list');
+});
