@@ -172,3 +172,95 @@ immediately following page on `https://api.github.com`, with the same collection
 repository (`/repos/owner/name` or `/repositories/ID`), page size and filters;
 query order may differ. Raw GitHub bodies and diagnostics
 aren't included in reports. Offline tests: `bun test github/inventory.test.ts`.
+
+## Opt-in Actions run reconciliation
+
+Use a **separate** private checkpoint, not an inventory file. This is a read-only
+GitHub observation (requires repository and Actions read access), not approval,
+a PR check gate or permission to rerun anything. Nothing schedules it automatically.
+
+```sh
+teneral-github-actions --baseline ./actions.json example/project
+teneral-github-actions --compare ./actions.json example/project
+teneral-github-actions ./actions.json example/project
+```
+
+Only `--baseline` creates a missing file; it refuses to overwrite one. By default it records
+31 days of runs without reporting them as new. Repeat the same set of 1–8
+OWNER/REPO arguments, at least one second between starts. Ordinary success is
+silent: read the replaced JSON file. `--compare` requires an existing checkpoint,
+writes a fresh comparison to stdout without advancing, and includes only new,
+changed and unfinished records in `runs`. Discard partial output on error.
+Comparison output is not a checkpoint. Saved checkpoints include a SHA-256
+checksum of the JSON fields in order (excluding the checksum itself). It detects
+accidental edits, not malicious tampering. A missing or mismatched checksum
+fails before collection; restore an intact checkpoint or explicitly baseline a
+new path for older files. Times must be UTC whole seconds: baseline has null
+`since`, later checkpoints have `since < start`, and by default `from` must be exactly
+31 days before `since` (before `start` on baseline).
+
+By default `from` through `start` are inclusive UTC **creation** bounds: previous scan
+start (`since`) minus 31 days through this scan's start. Older unfinished runs
+are fetched individually until observed completed. Older completed runs then
+age out; later reruns of those can be missed. Per repository, `count` and
+`runs` describe the snapshot, `new` and `unfinished` list run IDs, `changed`
+pairs IDs with prior records (look up current values in `runs`), and
+`attemptJumps` marks increases greater than one. Comparisons use run ID,
+attempt, status, conclusion and update time. These are snapshots, **not every
+transition**. Intermediate attempts, indexing delays, clock skew and visibility
+changes can hide activity. Two matching reads are not an atomic GitHub view.
+
+#### Partial creation weeks for busy repositories
+
+If even one repository exceeds the budget, opt into a **partial** checkpoint
+per repository and UTC Monday. Use a distinct private file for each pair:
+
+```sh
+teneral-github-actions --baseline --week 2025-01-27 ./project-2025-01-27.json example/project
+teneral-github-actions --compare --week 2025-01-27 ./project-2025-01-27.json example/project
+teneral-github-actions --week 2025-01-27 ./project-2025-01-27.json example/project
+```
+
+Repeat the same nonfuture Monday (YYYY-MM-DD) and exactly one repository.
+Weekly checkpoints and comparisons have `kind: "actions-week"` and `partial: true`;
+never treat them as full inventory or interchange them with default checkpoints.
+`week` names the Monday. Inclusive **creation** bounds are `from` (Monday
+00:00:00Z) through `through` (Sunday 23:59:59Z or scan `start`, whichever
+is earlier). Each pass rereads that range even for old weeks: reruns and
+completions belong to the original creation week, not the update week.
+
+For each monitoring cycle, cover **every** UTC week intersecting the inclusive
+interval from the prior successful checkpoint start minus 31 days through now
+(initially now minus 31 days). Use the earliest relevant prior start if scans
+are staggered. Keep scanning older weeks with unfinished runs until resolved.
+At Monday rollover, revisit the outgoing week through Sunday’s final second
+and add the incoming week from midnight, including if rollover occurs during
+collection. Inspect all baseline runs: they are not flagged as new. Do not
+advance the cycle watermark past a failed or missing week; comparisons alone
+do not advance checkpoints. Weeks are independent, not an atomic snapshot.
+
+#### Limits and failure handling (both modes)
+
+Windows over 900 results split into disjoint whole-second ranges before pagination
+can hit GitHub's 1,000-result search cap. A split parent reporting exactly
+2,500 is treated as a lower bound; all other parent counts must match the sum
+of verified child counts exactly. Parent samples must match child records.
+A valid next link is required exactly when more rows remain, including on
+split probes; a full final page needs no extra request. An unsplittable second, inconsistent
+counts, missing expected runs, identity conflicts, invalid pages, differing
+passes or exhausted budgets abort the whole scan. Limits: 100 rows/page,
+10,000 retained runs per repository, 200 requests total (at most 100 on pass one),
+20 s and 16 MiB per request, 600 s collection and 12 MiB checkpoint/output.
+Use separate per-repository checkpoints for busy repositories: 5,600 runs
+need at least 112 page reads across two passes, plus metadata, split probes,
+partially filled pages and older unfinished runs. Even one repository can hit
+the request budget below the retention limit. Failures
+print fixed codes plus request count and elapsed milliseconds; the old file
+remains unchanged. The collection deadline yields `BUDGET`; independent
+transport failures and per-request timeouts yield `REQUEST`. Retry or
+investigate before deliberately baselining a new path. Writers use an exclusive
+`.pending` sibling. Baseline installation requires hard-link support and
+atomically refuses an existing destination, even one created during collection.
+Updates use rename. A leftover sibling after successful installation does not
+undo the commit; remove only the sibling and only after ruling out an active
+writer. Offline tests: `bun test github/actions.test.ts`.
