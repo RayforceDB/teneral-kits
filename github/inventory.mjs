@@ -4,12 +4,29 @@ import {fileURLToPath} from 'node:url';
 
 const limit = 2000, fileLimit = 12 * 1024 * 1024;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
-function check(ok) {
-  if (!ok) throw Error('Incomplete or inconsistent inventory');
+// Only local labels may reach stderr; never use exception fields or messages.
+const codes = new Set(['USAGE','CURSOR_IDENTITY','CURSOR_TIMESTAMP','UNSTABLE_SNAPSHOT',
+  'REQUEST','VALIDATION','RECONCILIATION','LOCK_STORAGE','BUDGET']);
+const reasons = new WeakMap();
+function fail(code) {
+  if (!codes.has(code)) code = 'VALIDATION';
+  const error = Error(code);
+  reasons.set(error,code);
+  throw error;
 }
-function utc(value) {
+function check(ok,code='VALIDATION') {
+  if (!ok) fail(code);
+}
+function guard(code,fn) {
+  try { return fn(); }
+  catch (error) {
+    if (reasons.has(error)) throw error;
+    fail(code);
+  }
+}
+function utc(value,code='VALIDATION') {
   check(typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) &&
-    new Date(value).toISOString() === value.slice(0,-1) + '.000Z');
+    guard(code,() => new Date(value).toISOString()) === value.slice(0,-1) + '.000Z',code);
   return value;
 }
 function sha(value) {
@@ -18,9 +35,9 @@ function sha(value) {
 }
 function target(arg) {
   const [name,branch=null,...extra] = arg.split('@');
-  check(!extra.length && /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(name) && !/\/\.{1,2}$/.test(name));
+  check(!extra.length && /^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/i.test(name) && !/\/\.{1,2}$/.test(name),'USAGE');
   if (branch !== null) check(/^[a-z0-9_][a-z0-9_./-]{0,199}$/i.test(branch) &&
-    !/\.\.|\/\.|\/\/|[./]$|\.lock(\/|$)/.test(branch));
+    !/\.\.|\/\.|\/\/|[./]$|\.lock(\/|$)/.test(branch),'USAGE');
   return {repo:name.toLowerCase(),branch};
 }
 
@@ -30,7 +47,7 @@ function github(path, timeout) {
     ['api','--hostname','github.com','--method','GET','--include',path],
     {encoding:'utf8',timeout,killSignal:'SIGKILL',maxBuffer:16*1024*1024,stdio:['ignore','pipe','ignore']});
   const boundary = /\r?\n\r?\n/.exec(raw);
-  check(boundary && /^HTTP\/\S+ 200\b/.test(raw));
+  check(boundary && /^HTTP\/\S+ 200\b/.test(raw),'REQUEST');
   const headers = raw.slice(0,boundary.index);
   const links = headers.split(/\r?\n/).filter(h => /^link:/i.test(h));
   let next = null;
@@ -44,7 +61,7 @@ function github(path, timeout) {
       }
     }
   }
-  return {rows:JSON.parse(raw.slice(boundary.index+boundary[0].length)),next};
+  return {rows:guard('VALIDATION',() => JSON.parse(raw.slice(boundary.index+boundary[0].length))),next};
 }
 
 function checkNext(link,expected,scope,id) {
@@ -69,7 +86,8 @@ function pages(get,scope,id,path,project) {
   for (let page=1; page<=21; page++) {
     const {rows,next} = get(request(page));
     if (next !== null) checkNext(next,request(page+1),scope,id);
-    check(Array.isArray(rows) && rows.length <= 100 && result.length + rows.length <= limit);
+    check(Array.isArray(rows) && rows.length <= 100);
+    check(result.length + rows.length <= limit,'BUDGET');
     check(!promised || rows.length > 0);
     promised = next !== null;
     for (const row of rows) {
@@ -82,10 +100,10 @@ function pages(get,scope,id,path,project) {
     if (!next && rows.length < 100) return result;
     check(rows.length > 0);
   }
-  throw Error('Page budget exceeded');
+  fail('BUDGET');
 }
-function number(n) {
-  check(Number.isSafeInteger(n) && n > 0);
+function number(n,code='VALIDATION') {
+  check(Number.isSafeInteger(n) && n > 0,code);
   return n;
 }
 function issue({number:n,updated_at,pr}) {
@@ -117,9 +135,10 @@ function observe(get,scope,since,previous) {
   }
   // gh can follow redirects. Bind the requested name to a stable repository ID.
   const metadata = single(root);
-  check(typeof metadata.full_name === 'string' && metadata.full_name.toLowerCase() === scope.repo);
+  check(typeof metadata.full_name === 'string');
+  check(metadata.full_name.toLowerCase() === scope.repo,previous ? 'CURSOR_IDENTITY' : 'VALIDATION');
   const id = number(metadata.id);
-  if (previous) check(id === previous.id);
+  if (previous) check(id === previous.id,'CURSOR_IDENTITY');
   let head = null;
   if (scope.branch) {
     const ref = single(`${root}/git/ref/heads/${scope.branch}`);
@@ -154,15 +173,15 @@ function observe(get,scope,since,previous) {
 function compare(previous,current,since) {
   const old = index(previous.issues), open = index(current.issues), updates = index(current.updated);
   for (const {state,...row} of current.updated) {
-    check(state === 'open' ? same(open.get(row.number),row) : !open.has(row.number));
+    check(state === 'open' ? same(open.get(row.number),row) : !open.has(row.number),'RECONCILIATION');
   }
   for (const before of old.values()) {
     const after = open.get(before.number) ?? updates.get(before.number);
     // Disappearance alone isn't evidence of closure (transfer, visibility, paging).
-    check(after && before.pr === after.pr && before.updated_at <= after.updated_at);
+    check(after && before.pr === after.pr && before.updated_at <= after.updated_at,'RECONCILIATION');
   }
   for (const row of open.values()) {
-    if (row.updated_at > since) check(updates.has(row.number));
+    if (row.updated_at > since) check(updates.has(row.number),'RECONCILIATION');
   }
   function changes(rows,prior) {
     return rows.filter(row => !same(row,prior.get(row.number))).map(row =>
@@ -173,35 +192,36 @@ function compare(previous,current,since) {
 }
 
 export function scan(args,previous,start,get) {
-  check(args.length > 0 && args.length <= 8);
+  check(args.length > 0 && args.length <= 8,'USAGE');
   const scopes = args.map(target).sort((a,b) => a.repo.localeCompare(b.repo));
-  check(new Set(scopes.map(s => s.repo)).size === scopes.length);
-  utc(start);
+  check(new Set(scopes.map(s => s.repo)).size === scopes.length,'USAGE');
+  utc(start,'CURSOR_TIMESTAMP');
   let since = null;
   if (previous !== undefined) {
-    check(previous.version === 1 && Array.isArray(previous.repositories) && previous.repositories.length === scopes.length);
-    since = utc(previous.start);
-    check(start > since);
+    check(previous && previous.version === 1 && Array.isArray(previous.repositories) && previous.repositories.length === scopes.length,'CURSOR_IDENTITY');
+    since = utc(previous.start,'CURSOR_TIMESTAMP');
+    check(start > since,'CURSOR_TIMESTAMP');
     previous.repositories.forEach((row,i) => {
-      check(row.repo === scopes[i].repo && row.branch === scopes[i].branch);
-      number(row.id);
+      check(row && row.repo === scopes[i].repo && row.branch === scopes[i].branch,'CURSOR_IDENTITY');
+      number(row.id,'CURSOR_IDENTITY');
       if (row.branch) sha(row.head);
       else check(row.head === null);
-      validate(row);
+      guard('VALIDATION',() => validate(row));
     });
   }
   // Compare page boundaries too, not just the flattened records.
   function collect() {
     const layout = [];
     function read(path) {
-      const page = get(path);
+      const page = guard('REQUEST',() => get(path));
       if (Array.isArray(page.rows)) layout.push([page.rows.length,page.next !== null]);
       return page;
     }
-    return {rows:scopes.map((scope,i) => observe(read,scope,since,previous?.repositories[i])),layout};
+    return {rows:scopes.map((scope,i) =>
+      guard('VALIDATION',() => observe(read,scope,since,previous?.repositories[i]))),layout};
   }
   const first = collect();
-  check(same(first,collect()));
+  check(same(first,collect()),'UNSTABLE_SNAPSHOT');
   const {rows} = first;
   const repositories = rows.map((row,i) => since ? compare(previous.repositories[i],row,since) : row);
   return {version:1,start,since,repositories};
@@ -210,35 +230,40 @@ export function scan(args,previous,start,get) {
 // The result IS the checkpoint. One exclusive sibling, one rename, no second
 // output to deliver after committing. Never remove another writer's lock.
 export function run(file,args,read=github) {
-  check(file && !file.startsWith('-'));
+  check(file && !file.startsWith('-'),'USAGE');
   const pending = file+'.pending';
-  const fd = openSync(pending,'wx',0o600);
+  const storage = fn => guard('LOCK_STORAGE',fn);
+  const fd = storage(() => openSync(pending,'wx',0o600));
   try {
-    closeSync(fd);
-    const stat = lstatSync(file,{throwIfNoEntry:false});
-    check(!stat || (stat.isFile() && stat.size <= fileLimit));
-    const previous = stat ? JSON.parse(readFileSync(file,'utf8')) : undefined;
+    storage(() => closeSync(fd));
+    const stat = storage(() => lstatSync(file,{throwIfNoEntry:false}));
+    check(!stat || stat.isFile(),'LOCK_STORAGE');
+    check(!stat || stat.size <= fileLimit,'BUDGET');
+    const text = stat ? storage(() => readFileSync(file,'utf8')) : undefined;
+    const previous = stat ? guard('VALIDATION',() => JSON.parse(text)) : undefined;
     const start = new Date().toISOString().replace(/\.\d{3}Z$/,'Z');
     const deadline = performance.now()+180000;
     let calls = 0;
     const result = scan(args,previous,start,path => {
       const remaining = Math.floor(deadline-performance.now());
-      check(++calls <= 160 && remaining > 0);
+      check(++calls <= 160 && remaining > 0,'BUDGET');
       return read(path,Math.min(remaining,20000));
     });
     const json = JSON.stringify(result)+'\n';
-    check(json.length <= fileLimit && performance.now() <= deadline);
-    writeFileSync(pending,json);
-    renameSync(pending,file);
+    check(json.length <= fileLimit && performance.now() <= deadline,'BUDGET');
+    storage(() => writeFileSync(pending,json));
+    storage(() => renameSync(pending,file));
   } catch (error) {
-    unlinkSync(pending);
+    storage(() => unlinkSync(pending));
     throw error;
   }
 }
 if (import.meta.main) {
   try { run(process.argv[2],process.argv.slice(3)); }
-  catch {
-    console.error('Inventory failed; no checkpoint advanced. Usage: teneral-github-inventory FILE OWNER/REPO[@BRANCH] ...');
+  catch (error) {
+    const code = reasons.get(error) ?? 'VALIDATION';
+    const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory FILE OWNER/REPO[@BRANCH] ...' : '';
+    console.error(`Inventory failed [${code}]; no checkpoint advanced.${usage}`);
     process.exitCode = 1;
   }
 }

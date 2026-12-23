@@ -128,6 +128,12 @@ investigate before explicitly starting another baseline. One local rename
 replaces the file. A `.pending` sibling excludes concurrent writers; after a
 crash remove it only once no writer remains.
 
+Failures print one fixed code on stderr, never response or exception text:
+`UNSTABLE_SNAPSHOT` (two valid passes differ), `CURSOR_IDENTITY`,
+`CURSOR_TIMESTAMP`, `REQUEST` (including subprocess failures), `VALIDATION`,
+`RECONCILIATION` (open/updated/prior conflict), `LOCK_STORAGE`, `BUDGET`,
+or `USAGE` (bad arguments). There is no automatic retry.
+
 Bounds: 100 rows/page, 21 pages and 2,000 rows per collection per pass,
 160 `gh` calls total (including one metadata call and, if a branch is set,
 one ref call per repository per pass), 20 seconds and 16 MiB per call,
