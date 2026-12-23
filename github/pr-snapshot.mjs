@@ -1,4 +1,4 @@
-import {ciEvidence, summarizeCI} from './ci-evidence.mjs';
+import {evidenceReason, ciEvidence, summarizeCI} from './ci-evidence.mjs';
 
 // Fixed GraphQL query, not a mutation. Inspect the rollup on the commit whose oid we verify.
 const query = `query Snapshot($owner:String!,$repo:String!,$pr:Int!) {
@@ -12,17 +12,57 @@ const query = `query Snapshot($owner:String!,$repo:String!,$pr:Int!) {
 }`;
 const evidenceQuery = query.replace('pullRequest(number:$pr) {', `nameWithOwner pullRequest(number:$pr) {
     number headRepository { nameWithOwner } baseRef { target { oid } } mergeQueueEntry { position }`);
-function evidenceFields(repository, base) {
+const commitFields = `oid tree { oid } parents(first:10) { totalCount pageInfo { hasNextPage } nodes { oid } }`;
+function integrationQuery(withCI) {
+  const ids = withCI ? 'databaseId' : '';
+  return query.replace('pullRequest(number:$pr) {', `nameWithOwner ${ids} pullRequest(number:$pr) {
+    number headRepository { nameWithOwner ${ids} }
+    baseRefName baseRefOid baseRef { target { oid } }
+    potentialMergeCommit { ${commitFields} }
+    mergeQueueEntry { id position state baseCommit { oid } headCommit { ${commitFields} } }`);
+}
+function oid(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value)) throw Error();
+  return value;
+}
+function label(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 255 || /[\x00-\x1f\x7f]/.test(value)) throw Error();
+  return value;
+}
+function commitEvidence(commit) {
+  if (commit === null) return null;
+  const {nodes,totalCount,pageInfo} = commit.parents;
+  if (!Array.isArray(nodes) || nodes.length > 10 || totalCount !== nodes.length || pageInfo.hasNextPage !== false) throw Error();
+  return {oid:oid(commit.oid),treeOid:oid(commit.tree.oid),parents:nodes.map(parent => oid(parent.oid))};
+}
+function integrationFields(p, liveBaseOid, reviewedSha) {
+  const baseRefOid = oid(p.baseRefOid);
+  const potentialMergeCommit = commitEvidence(p.potentialMergeCommit);
+  const parents = potentialMergeCommit?.parents;
+  // Metadata may lag a base push even when GitHub has rebuilt the test merge.
+  const baseMetadata = !liveBaseOid ? 'unavailable' : baseRefOid === liveBaseOid ? 'match' : 'stale';
+  const potentialMergeParents = !liveBaseOid || !parents ? 'unavailable' :
+    parents.length === 2 && parents[0] === liveBaseOid && parents[1] === reviewedSha ? 'match' : 'mismatch';
+  // Queue commits may incorporate earlier entries. Report, never infer ancestry.
+  const q = p.mergeQueueEntry;
+  if (q !== null && !/^[A-Z][A-Z_]*$/.test(label(q.state))) throw Error();
+  const mergeQueueEntry = q === null ? null : {
+    id:label(q.id), position:q.position, state:q.state,
+    baseCommitOid:q.baseCommit === null ? null : oid(q.baseCommit.oid), headCommit:commitEvidence(q.headCommit)
+  };
+  return {baseRefName:label(p.baseRefName),baseRefOid,liveBaseOid,baseMetadata,potentialMergeCommit,potentialMergeParents,mergeQueueEntry};
+}
+function evidenceFields(repository, base, integration, withCI) {
   const p = repository.pullRequest;
-  const baseSha = p.baseRef.target.oid;
+  const baseSha = integration && !withCI && (p.baseRef === null || p.baseRef.target === null) ? null : oid(p.baseRef.target.oid);
   const queuePosition = p.mergeQueueEntry === null ? null : p.mergeQueueEntry.position;
   if (repository.nameWithOwner.toLowerCase() !== base.repo.toLowerCase() || p.number !== base.pr ||
-      typeof p.headRepository.nameWithOwner !== 'string' || !p.headRepository.nameWithOwner.trim() ||
-      typeof baseSha !== 'string' || !/^[a-f0-9]{40}$/.test(baseSha) ||
       !(p.mergeQueueEntry === null || (Number.isSafeInteger(queuePosition) && queuePosition >= 0)) ||
-      p.commits.nodes.length !== 1 || typeof p.isDraft !== 'boolean' ||
+      !Array.isArray(p.commits.nodes) || p.commits.nodes.length !== 1 || typeof p.isDraft !== 'boolean' ||
       ![p.state,p.mergeable,p.mergeStateStatus].every(v => typeof v === 'string' && v) ||
       !(p.reviewDecision === null || typeof p.reviewDecision === 'string')) throw Error();
+  if (withCI || p.headRepository !== null) label(p.headRepository.nameWithOwner);
+  if (integration) return {baseSha,queuePosition,integration:integrationFields(p,baseSha,base.reviewedSha)};
   return {baseSha,queuePosition};
 }
 function classify(row) {
@@ -38,22 +78,25 @@ export async function inspect(input, read) {
       !Number.isSafeInteger(pr) || pr < 1 || pr > 2147483647 || typeof reviewedSha !== 'string' || !/^[a-f0-9]{40}$/i.test(reviewedSha) ||
       !Array.isArray(requiredChecks) || !requiredChecks.length || !requiredChecks.every(n => typeof n === 'string' && n.trim() && !/[\x00-\x1f\x7f]/.test(n)) || new Set(requiredChecks).size !== requiredChecks.length)
     throw new Error('Expected owner/repo, positive PR number, full reviewed SHA and unique nonempty required check names');
-  const {ciRunId} = input;
-  const extended = ciRunId !== undefined;
-  if (extended && (!Number.isSafeInteger(ciRunId) || ciRunId < 1 || repo.length > 140 ||
+  const {ciRunId, integrationEvidence = false} = input;
+  if (typeof integrationEvidence !== 'boolean') throw new Error('Expected boolean integrationEvidence');
+  const withCI = ciRunId !== undefined;
+  const extended = withCI || integrationEvidence;
+  if (extended && ((withCI && (!Number.isSafeInteger(ciRunId) || ciRunId < 1)) || repo.length > 140 ||
       /\/\.{1,2}$/.test(repo) || requiredChecks.length > 100 || requiredChecks.some(n => n.length > 160)))
-    throw new Error('Expected positive CI run ID, repository and bounded checks');
+    throw new Error('Expected bounded repository and checks, and positive CI run ID if supplied');
   const [owner, name] = repo.split('/');
   const base = { repo, pr, reviewedSha: reviewedSha.toLowerCase() };
   try {
-    const fetchPR = () => read(['api','--hostname','github.com','graphql','-f',`query=${extended ? evidenceQuery : query}`,'-f',`owner=${owner}`,'-f',`repo=${name}`,'-F',`pr=${pr}`]);
+    const operation = integrationEvidence ? integrationQuery(withCI) : withCI ? evidenceQuery : query;
+    const fetchPR = () => read(['api','--hostname','github.com','graphql','-f',`query=${operation}`,'-f',`owner=${owner}`,'-f',`repo=${name}`,'-F',`pr=${pr}`]);
     const data = await fetchPR();
     if (data.errors?.length) throw Error();
-    const p = data.data.repository.pullRequest;
-    if (!/^[a-f0-9]{40}$/.test(p.headRefOid)) throw Error();
-    const snapshot = { ...base, head: p.headRefOid };
+    const {repository} = data.data;
+    const p = repository.pullRequest;
+    const snapshot = { ...base, head: oid(p.headRefOid) };
     if (snapshot.head !== base.reviewedSha) return { ...snapshot, status:'changed-head' };
-    if (extended) Object.assign(snapshot, evidenceFields(data.data.repository, base));
+    if (withCI && !integrationEvidence) Object.assign(snapshot, evidenceFields(repository, base, false, true));
     const c = p.commits.nodes[0].commit;
     if (c.oid !== snapshot.head) return {...snapshot, status:'unknown', reason:'rollup commit differs from head'};
     const contexts = c.statusCheckRollup === null ? {nodes:[],pageInfo:{hasNextPage:false}} : c.statusCheckRollup.contexts;
@@ -70,23 +113,27 @@ export async function inspect(input, read) {
     if (!extended) return result;
     if (checks.some(x => ['ambiguous','unknown'].includes(x.result)) || contexts.nodes.some(r =>
       r.__typename === 'CheckRun' ? !r.status || (r.status === 'COMPLETED' && !r.conclusion) : !r.state)) throw Error();
-    // Bracket two independent collections with the PR reads. A rerun, changed
-    // pagination, queue movement or different rollup invalidates the whole observation.
+    if (integrationEvidence) Object.assign(result, evidenceFields(repository, base, true, withCI));
+    // Bracket optional CI collection with the same two PR observations.
     const before = JSON.stringify(data);
-    const collect = () => ciEvidence(base, p.headRepository.nameWithOwner, ciRunId, read);
-    const first = JSON.stringify(await collect());
-    const second = await collect();
-    if (first !== JSON.stringify(second) || before !== JSON.stringify(await fetchPR())) throw Error();
-    // The rollup can be green alongside a cancelled job.
-    const evidence = {...result,status:'observed',rollupStatus:result.status,ci:summarizeCI(second)};
-    if (JSON.stringify(evidence).length > 16000) throw Error();
+    const evidence = {...result,status:'observed',rollupStatus:result.status};
+    if (withCI) {
+      const collect = () => ciEvidence(base, p.headRepository.nameWithOwner, ciRunId, read);
+      const first = JSON.stringify(await collect());
+      const second = await collect();
+      if (first !== JSON.stringify(second)) throw Error();
+      if (integrationEvidence && (second.baseId !== repository.databaseId || second.headId !== p.headRepository.databaseId)) throw Error();
+      evidence.ci = summarizeCI(second);
+    }
+    if (before !== JSON.stringify(await fetchPR())) throw Error();
+    if (JSON.stringify(evidence).length > 16000) return {...base,status:'unknown',reason:'evidence-budget-exceeded'};
     return evidence;
-  } catch { return {...base,status:'unknown',reason:'GitHub read failed or response incomplete'}; }
+  } catch (error) { return {...base,status:'unknown',reason:evidenceReason(error) ?? 'GitHub read failed or response incomplete'}; }
 }
 const parameters = { type:'object', additionalProperties:false, required:['repo','pr','reviewedSha','requiredChecks'], properties:{
-  ciRunId:{type:'integer', minimum:1}, repo:{type:'string'}, pr:{type:'integer'}, reviewedSha:{type:'string'}, requiredChecks:{type:'array',items:{type:'string'},minItems:1,uniqueItems:true}
+  integrationEvidence:{type:'boolean'}, ciRunId:{type:'integer', minimum:1}, repo:{type:'string'}, pr:{type:'integer'}, reviewedSha:{type:'string'}, requiredChecks:{type:'array',items:{type:'string'},minItems:1,uniqueItems:true}
 }};
-export default ({core}) => ({tools:[{spec:{name:'pr_snapshot',description:'Read the current PR head, explicit checks and merge/review gates; optional ciRunId for attempt evidence. Never grants merge approval.',parameters},run:async args => JSON.stringify(await inspect(args, async argv => {
+export default ({core}) => ({tools:[{spec:{name:'pr_snapshot',description:'Read the current PR head, explicit checks and merge/review gates; optional integrationEvidence for base, test merge and queue, ciRunId for attempt evidence. Never grants merge approval.',parameters},run:async args => JSON.stringify(await inspect(args, async argv => {
     const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
     const gh = "gh " + argv.map(quote).join(" ");
     // Never print an unfiltered HTTP error body into the tool journal.
