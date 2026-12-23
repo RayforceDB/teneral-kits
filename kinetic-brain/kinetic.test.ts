@@ -452,7 +452,7 @@ test('updates, closings and passing checks are gathered into one quiet digest a 
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: at });
   await k.bus.digest();
   expect(x.quiet().slice(1).map((q) => [q.about, q.text])).toEqual([
-    ['https://hub.test/log/projects', `Kinetic #${at + 1}-${at + 4} items.digest: 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks ended success`],
+    ['https://hub.test/log/projects', `Kinetic #${at + 1}-${at + 4} items.digest: [seq ${at + 1},${at + 2},${at + 4}] 3 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (labels), labels docs\n- #9 "Speed up" updated (synchronize)\n- #9 checks ended success`],
     ['https://hub.test/log/projects', `Kinetic #${at + 5} items.digest: 1 change in octo/lib (https://hub.test/p/octo/lib):\n- #2 "Old idea" merged by @erin`],
   ]);
   expect(b.got).toHaveLength(1);
@@ -478,7 +478,7 @@ test('what was gathered and not yet told is read again after a restart, and told
   cleanup.push(() => rmSync(first.b.dir, { recursive: true, force: true }));
   await until(() => second.quiet().some((q) => q.text.includes('items.digest')));
   expect(hub.subscribes.at(-1)?.since).toBe(at);
-  expect(second.quiet().find((q) => q.text.includes('items.digest'))!.text).toBe(`Kinetic #${at + 1}-${at + 3} items.digest: 2 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (title)\n- #9 "Speed up" updated (title)`);
+  expect(second.quiet().find((q) => q.text.includes('items.digest'))!.text).toBe(`Kinetic #${at + 1}-${at + 3} items.digest: [seq ${at + 1},${at + 3}] 2 changes in octo/proj (https://hub.test/p/octo/proj):\n- #4 "Docs typo" updated (title)\n- #9 "Speed up" updated (title)`);
   await Bun.sleep(80);
   // The message told before the stop is not told again.
   expect(second.b.got).toHaveLength(0);
@@ -886,6 +886,94 @@ test('a hub that asks what free agents do next wakes the lead each time it asks,
   expect(b.got[1]!.text).toStartWith('Kinetic #3 hub.underused: 21 free agents wait on you. 2 backlog entries have no answer from you (2 asked before):');
   expect(quiet().map((q) => q.text)).toEqual(['Kinetic #2 hub.underused: 21 free agents beside 2 takeable backlog entries; the hub asks you about them when it is time.']);
   await k.bus.settled();
+});
+
+const capacityEntry = (number: number, step = 'fix') => ({ repo: 'o/r', number, step, next_role: step, why: `work ${number}` });
+
+test('a pending ask answered by a root opening pins the cursor through restart and flushes silently', async () => {
+  const first = brain({ wakeMs: 60_000 }), { hub } = first;
+  await ready(first);
+  hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 1 }, top: [capacityEntry(1, 'triage')] });
+  hub.push('task.opened', '21', { repo: 'o/r', number: 1, role: 'triage' });
+  await until(() => first.k.bus.status().seq === 2);
+  expect(first.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 0 });
+  first.stop();
+  await first.k.bus.settled();
+  const second = brain({ hub, dir: first.b.dir, wakeMs: 60_000 });
+  await until(() => second.k.bus.status().seq === 2);
+  expect(second.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 0 });
+  await second.k.bus.wake();
+  expect(second.b.got).toHaveLength(0);
+  expect(second.quiet().filter((q) => q.text.includes('task.opened'))).toHaveLength(1);
+  expect(second.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 2 });
+});
+
+test('only earlier matching capacity rows go; siblings, other wakes and fresh asks stay in order', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const ask = (...top: ReturnType<typeof capacityEntry>[]) => hub.push('hub.underused', 'hub', { free: 2, ask: { entries: top.length, again: top.length }, top });
+  ask(capacityEntry(1));
+  ask(capacityEntry(1), capacityEntry(2));
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'a' }, text: '@lead hello', mentions: ['lead'] });
+  hub.push('task.opened', '22', { repo: 'o/r', number: 1, role: 'fix' });
+  ask(capacityEntry(1));
+  await until(() => k.bus.status().seq === 5);
+  await k.bus.wake();
+  expect(b.got).toHaveLength(1);
+  const lines = b.got[0]!.text.split('\n\n');
+  expect(lines).toHaveLength(3);
+  expect(lines[0]).toStartWith('Kinetic #2 hub.underused: 2 free agents wait on you. 1 backlog entry has no answer from you (1 asked before):\n- o/r#2 fix');
+  expect(lines[0]).not.toContain('o/r#1');
+  expect(lines[1]).toStartWith('Kinetic #3 room.message');
+  expect(lines[2]).toContain('o/r#1 fix');
+  expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 5 });
+});
+
+test('children, starts, ambiguous steps and incomplete or different identities do not answer asks', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const top = [capacityEntry(1), capacityEntry(2), capacityEntry(2), capacityEntry(3, 'review'),
+    { ...capacityEntry(4), step: 'relook' }, { ...capacityEntry(5), step: 'unknown' }, { ...capacityEntry(6), next_role: null }];
+  hub.push('hub.underused', 'hub', { free: 2, ask: { entries: top.length }, top });
+  const d = { repo: 'o/r', number: 1, role: 'fix' };
+  hub.push('task.started', '20', d);
+  const controls = [{ parent: '8' }, { parent: 8 }, { repo: 'o/s' }, { role: 'triage' }, { role: null }, { number: '1' },
+    { number: 2 }, { number: 3, role: 'review' }, { number: 4 }, { number: 5 }, { number: 6 }];
+  controls.forEach((extra, i) => hub.push('task.opened', String(21 + i), { ...d, ...extra }));
+  await until(() => k.bus.status().seq === 2 + controls.length);
+  await k.bus.wake();
+  expect(b.got[0]!.text).toContain('7 backlog entries have');
+});
+
+test('legacy capacity wakes and quiet ask:null do not participate in opening matches', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const data = { free: 1, top: [{ ...capacityEntry(1), not_autofilled: 'lead-decides' }] };
+  hub.push('hub.underused', 'hub', data);
+  hub.push('hub.underused', 'hub', { ...data, ask: null });
+  hub.push('hub.underused', 'hub', { ...data, ask: { entries: 1 } });
+  hub.push('task.opened', '40', { repo: 'o/r', number: 1, role: 'fix' });
+  await until(() => k.bus.status().seq === 4);
+  await k.bus.wake();
+  expect(b.got).toHaveLength(1);
+  expect(b.got[0]!.text).toStartWith('Kinetic #1 hub.underused: 1 free agent; the hub left 1 backlog entry to you:');
+  expect(b.got[0]!.text).not.toContain('wait on you');
+  expect(x.quiet()[0]!.text).toStartWith('Kinetic #2 hub.underused:');
+});
+
+test('filtering precedes the thirty-row display limit, without guessing a partial repeat count', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
+  await ready(x);
+  const top = Array.from({ length: 32 }, (_, i) => capacityEntry(i + 1));
+  hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 32, again: 12 }, top });
+  hub.push('task.opened', '40', { repo: 'o/r', number: 1, role: 'fix' });
+  await until(() => k.bus.status().seq === 2);
+  await k.bus.wake();
+  const text = b.got[0]!.text;
+  expect(text).toContain('31 backlog entries have no answer from you:');
+  expect(text.match(/^- o\/r#/gm)).toHaveLength(30);
+  expect(text).toContain('o/r#31 fix');
+  expect(text).not.toContain('o/r#32 fix');
 });
 
 test('the lead answers backlog entries at once, hears which were not taken, and an older hub says what it lacks', async () => {
@@ -1496,4 +1584,117 @@ test('findings are read only, in brief or with evidence and reporting tasks', as
   expect(hub.calls.map((c) => c.tool)).toEqual(Array(5).fill('findings_list'));
   const old = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['findings_list'] }); cleanup.push(old.stop);
   await expect(brain({ hub: old }).tool('kinetic_findings_list').run({})).rejects.toThrow('this hub has no findings_list');
+});
+
+test('lost attempts use only observed handoff routing, not notes, journal content or inferred recovery', async () => {
+  const read = reader({ origin: HUB, self: () => null, posted: new Set(), requests: new Set(), task: async () => null });
+  let seq = 0;
+  const event = (type: string, data: Record<string, unknown>, subject = '7') => read({ seq: ++seq, ts: seq, type, subject, data });
+  await event('task.handoff', { attempt: 1, to: 'queue', note: 'private' });
+  await event('task.handoff', { attempt: 2, to: 'agent:9', note: 'private' });
+  await event('task.handoff', { attempt: 2, to: 'queue' }, '8');
+  await event('task.journal', { attempt: 3, entries: ['private'] });
+  await event('task.checkpoint', { attempt: 3, n: 1 });
+  const loss = await event('task.released', { attempt: 3, reason: 'lost' });
+  expect(loss?.about).toBe(`${HUB}/log/t/7`);
+  expect(loss?.text).toContain('Last observed handoff (#2, attempt 2): to agent:9');
+  expect(loss?.text).not.toContain('private');
+  expect(loss?.text).toContain('first prompt is also unverified');
+  await event('task.handoff', { attempt: 4, to: 'invalid' });
+  expect((await event('task.released', { attempt: 5, reason: 'lost' }))?.text).toContain('Prior handoff unknown');
+});
+
+test('only a later same-task start annotates the pending wake; quiet losses and starts still arrive', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, k, quiet, b } = x;
+  await ready(x);
+  hub.tasks.set('7', { id: 7, role: 'fix', attempts: [1, 2, 3].map(n => ({ n, outcome: 'lost' })) });
+  const before = hub.calls.length;
+  hub.push('task.released', '7', { attempt: 1, reason: 'lost' });
+  hub.push('task.started', '7', { attempt: 3, login: 'sam' });
+  hub.push('task.released', '7', { attempt: 3, reason: 'lost', detail: 'connection closed' });
+  hub.push('task.started', '8', { attempt: 4, login: 'other' });
+  hub.push('task.started', '7', { attempt: 4, login: 'sam' });
+  await until(() => k.bus.status().seq === 5);
+  expect(b.got).toHaveLength(0);
+  await k.bus.wake();
+  expect(texts(b)).toHaveLength(1);
+  expect(texts(b)[0]).toContain('task 7, fix');
+  expect(texts(b)[0]).toContain('connection closed');
+  expect(texts(b)[0]).toContain('Later assignment (#5, task.started) is not evidence');
+  expect(quiet().map(q => q.text.split(':')[0])).toEqual(['Kinetic #1 task.released', 'Kinetic #2 task.started', 'Kinetic #4 task.started', 'Kinetic #5 task.started']);
+  expect(quiet()[0]!.text).toContain('Prior handoff unknown');
+  expect(hub.calls.slice(before).map(c => [c.tool, c.args])).toEqual(Array(2).fill(['task_get', { id: '7', journal: false }]));
+});
+
+for (const legacy of [false, true]) test(`a ${legacy ? 'legacy' : 'new'} digest spanning a pending ask does not swallow it on replay`, async () => {
+  const first = brain({ wakeMs: 60_000 }), { hub } = first;
+  withItems(hub);
+  await ready(first);
+  const update = (number: number) => hub.push('item.updated', `octo/proj#${number}`, { repo: 'octo/proj', number, changed: ['title'] });
+  update(4);
+  hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 1 }, top: [capacityEntry(1)] });
+  update(9);
+  await until(() => first.k.bus.status().seq === 3);
+  if (legacy) first.b.core.line().emit('Kinetic #1-3 items.digest: 2 changes in octo/proj', { about: `${HUB}/log/projects` });
+  else await first.k.bus.digest();
+  first.stop();
+  await first.k.bus.settled();
+  expect(first.b.notes(CURSOR_KIND).at(-1)?.seq).toBe(legacy ? 0 : 1);
+  const second = brain({ hub, dir: first.b.dir, wakeMs: 60_000 });
+  await until(() => second.k.bus.status().seq === 3);
+  await second.k.bus.digest();
+  await second.k.bus.wake();
+  expect(texts(second.b)[0]).toStartWith('Kinetic #2 hub.underused');
+  expect(second.quiet().filter(q => q.text.includes('items.digest'))).toHaveLength(1);
+  expect(second.b.notes(CURSOR_KIND).at(-1)?.seq).toBe(3);
+});
+
+test('draft and revision identities on either side prevent capacity suppression', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, k, b } = x;
+  await ready(x);
+  const top = [{ ...capacityEntry(1), draft: true }, capacityEntry(2), { ...capacityEntry(3), revision: 1 }, capacityEntry(4)];
+  hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 4 }, top });
+  [{}, { draft: '7' }, { revision: 2 }, { revision: 1 }].forEach((extra, i) =>
+    hub.push('task.opened', String(i + 10), { repo: 'o/r', number: i + 1, role: 'fix', ...extra }));
+  await until(() => k.bus.status().seq === 5);
+  await k.bus.wake();
+  expect(texts(b)[0]).toContain('4 backlog entries');
+});
+
+test('lost contact followed by same-attempt completion retires intervention advice, not other wakes', async () => {
+  const x = brain({ wakeMs: 60_000 }), { hub, k, b } = x;
+  await ready(x);
+  hub.tasks.set('7', { id: 7, role: 'fix', attempts: [1, 2, 3].map(n => ({ n, outcome: 'lost' })) });
+  const before = hub.calls.length;
+  hub.push('task.released', '7', { attempt: 3, reason: 'lost' });
+  hub.push('room.message', '#lobby', { from: { kind: 'person', login: 'a' }, text: '@lead hello', mentions: ['lead'] });
+  hub.push('task.done', '7', { attempt: 3 });
+  await until(() => k.bus.status().seq === 3);
+  await k.bus.wake();
+  const text = texts(b)[0]!;
+  expect(text).not.toContain('Attempt stopped');
+  expect(text).toContain('losing contact');
+  expect(text).toContain('task.done');
+  expect(text).not.toContain('kinetic_instruct');
+  expect(text).toContain('#2 room.message');
+  expect(x.quiet()[0]!.text).toContain('#3 task.done');
+  expect(hub.calls.slice(before).map(c => c.tool)).toEqual(['task_get']);
+  expect(b.notes(CURSOR_KIND).at(-1)?.seq).toBe(3);
+});
+
+test('an already-told quiet start annotates a replayed pending loss', async () => {
+  const first = brain({ wakeMs: 60_000 }), { hub } = first;
+  await ready(first);
+  hub.tasks.set('7', { id: 7, role: 'fix', attempts: [1, 2, 3].map(n => ({ n, outcome: 'lost' })) });
+  hub.push('task.released', '7', { attempt: 3, reason: 'lost' });
+  hub.push('task.started', '7', { attempt: 4 });
+  await until(() => first.k.bus.status().seq === 2);
+  first.stop();
+  await first.k.bus.settled();
+  const second = brain({ hub, dir: first.b.dir, wakeMs: 60_000 });
+  await until(() => second.k.bus.status().seq === 2);
+  await second.k.bus.wake();
+  expect(texts(second.b)[0]).toContain('Later assignment (#2, task.started)');
+  expect(second.quiet().filter(q => q.text.includes('task.started'))).toHaveLength(1);
+  expect(second.b.notes(CURSOR_KIND).at(-1)?.seq).toBe(2);
 });

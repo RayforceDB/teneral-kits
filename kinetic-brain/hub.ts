@@ -42,7 +42,7 @@ export const POSTED_KIND = 'kinetic-brain.posted.v1';
 /** The beginning of every line the kit tells: the event's place in the hub's log, or the stretch a digest covers. */
 export const MARK = /^Kinetic #(\d+)(?:-(\d+))? /;
 /** MARK at the beginning of any line, with the kind of event after it. */
-const MARKS = /^Kinetic #(\d+)(?:-(\d+))? ([\w.]+)/gm;
+const MARKS = /^Kinetic #(\d+)(?:-(\d+))? ([\w.]+)(?:: \[seq (\d+(?:,\d+)*)\])?/gm;
 /** The bus topics the lead follows: tasks, rooms, projects, the projects' issues and pull requests, what became of tasks' pull requests, what agents are free for, and what its pipeline rules opened. Not nodes, roles or the rest. */
 export const TOPICS = ['tasks', 'rooms', 'projects', 'items', 'results', 'capacity', 'rules'];
 /** Topics an older hub refuses (capacity before hub.idle, rules before pipeline rules): the rest is followed without them. */
@@ -59,7 +59,7 @@ export const FOLLOW_UPS_MS = 60 * 60_000;
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
 /** Woken: a line for the lead, gathered with the others of a short while (`wake`). Set down: a line and its quiet address (`about`, normally below /log); or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
-export interface Told { text: string; wake?: boolean; soon?: boolean; about?: string; digest?: string }
+export interface Told { text: string; wake?: boolean; soon?: boolean; about?: string; digest?: string; ask?: CapacityAsk; loss?: string }
 
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').slice(0, max);
@@ -69,6 +69,32 @@ const quoted = (text: unknown, max = 2000): string => {
   const clipped = s.length > max ? `${s.slice(0, max)} [...]` : s;
   return clipped.split('\n').map((l) => `> ${l}`).join('\n');
 };
+
+interface CapacityAsk { free: number; top: Row[]; again: number }
+
+function capacityText(seq: number, { free, top, again }: CapacityAsk): string {
+  return `Kinetic #${seq} hub.underused: ${free} free agent${free === 1 ? '' : 's'} wait on you. ${top.length} backlog entr${top.length === 1 ? 'y has' : 'ies have'} no answer from you${again > 0 ? ` (${again} asked before)` : ''}:\n${top.slice(0, 30).map((x) => `- ${entryLine(x)}`).join('\n')}\n`
+    + 'Answer each now; the hub asks again until you have. Give it: kinetic_give {repo, number, role: next_role, why} with instructions and context (step round: kinetic_draft_round {repo, number, from, why}). '
+    + 'Not yet: kinetic_backlog_decide, defer, until what it waits for ("#12" that it overlaps, or a time); the hub brings it back then. Not at all: skip, with why. A person\'s to decide: kinetic_ask. '
+    + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.';
+}
+
+/** An opening names a role, not a backlog step. Require one candidate in this ask,
+ * and only direct steps whose role identifies the work (not rounds or relooks). */
+function openedEntry(top: Row[], d: Row): number {
+  if (d.parent != null || d.round != null || d.draft != null || d.revision != null || (d.role !== 'triage' && d.role !== 'fix')
+    || typeof d.repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(d.repo)
+    || typeof d.number !== 'number' || !Number.isSafeInteger(d.number) || d.number <= 0) return -1;
+  const repo = d.repo.toLowerCase();
+  let found = -1;
+  for (const [i, x] of top.entries()) {
+    if (typeof x.repo !== 'string' || x.repo.toLowerCase() !== repo || x.number !== d.number || x.next_role !== d.role) continue;
+    if (found !== -1 || x.step !== d.role || x.parent != null || x.round != null || x.draft != null || x.revision != null) return -1;
+    if (x.kind != null && d.kind != null && x.kind !== d.kind) return -1;
+    found = i;
+  }
+  return found;
+}
 
 /** The hub's origin, as the owner gave it: https only, with nothing after the host. null for anything else. */
 export function originOf(given: string | undefined): string | null {
@@ -165,6 +191,8 @@ export function checked(d: Row): { result: string; text: string } {
  * when a task stumbles, and what it remembers so as not to say one thing twice.
  */
 export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> {
+  // Reader-local routing metadata only. Eviction or restart leaves the history unknown.
+  const handoffs = new Map<string, { seq: number; attempt: number; to: string }>();
   const at = board(o.origin);
   const head = (e: HubEvent, what: string): string => `Kinetic #${e.seq} ${what}`;
   const wake = (text: string): Told => ({ text, wake: true });
@@ -248,9 +276,17 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         const released = upTo.filter((a) => a.outcome === 'failed' || a.outcome === 'lost' || a.outcome === 'yield').length;
         const repeated = failed >= 2 || released >= 3;
         const count = t === null ? '' : ` (${failed} failed, ${released} released of ${upTo.length} attempts so far)`;
-        const text = `${head(e, 'task.released')}: ${taskLine(t, id)}, attempt ${str(d.attempt, 10)} ${reason === 'failed' ? 'failed' : `was released: ${reason}`}${count}.${detail}`;
+        let recovery = '';
+        if (reason === 'lost') {
+          const h = handoffs.get(id);
+          const route = h && h.seq < e.seq && typeof d.attempt === 'number' && h.attempt < d.attempt
+            ? `Last observed handoff (#${h.seq}, attempt ${h.attempt}): to ${h.to}.`
+            : 'Prior handoff unknown.';
+          recovery = `\nThe hub released the task after losing contact; the attempt may still finish. ${route} Journal and checkpoint availability are unverified. Recovery of prior evidence in the next agent's first prompt is also unverified, even on reassignment.`;
+        }
+        const text = `${head(e, 'task.released')}: ${taskLine(t, id)}, attempt ${str(d.attempt, 10)} ${reason === 'failed' ? 'failed' : `was released: ${reason}`}${count}.${detail}${recovery}`;
         return repeated
-          ? wake(`${text}\nIt keeps stumbling: kinetic_task shows its journal and thread; clearer instructions with context (kinetic_instruct), what it requires on a node, or cancelling it may serve.`)
+          ? { ...wake(`${text}\nIt keeps stumbling: kinetic_task shows its journal and thread; clearer instructions with context (kinetic_instruct), what it requires on a node, or cancelling it may serve.`), ...(reason === 'lost' ? { loss: text } : {}) }
           : quiet(text, at.task(id));
       }
       case 'task.abandoned': {
@@ -268,7 +304,15 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
       case 'task.cancelled': return quiet(`${head(e, 'task.cancelled')}: task ${id} was cancelled: ${str(d.reason, 300)}.`, at.task(id));
       case 'task.superseded': return quiet(`${head(e, 'task.superseded')}: task ${id} was superseded by task ${str(d.by, 20)} (a new push).`, at.task(id));
       case 'task.reopened': return quiet(`${head(e, 'task.reopened')}: task ${id} was reopened (it was ${str(d.from, 32)}).`, at.task(id));
-      case 'task.handoff': return quiet(`${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, at.task(id));
+      case 'task.handoff': {
+        handoffs.delete(id);
+        if (typeof d.attempt === 'number' && Number.isSafeInteger(d.attempt) && d.attempt > 0
+          && typeof d.to === 'string' && /^(queue|agent:[A-Za-z0-9._-]{1,128})$/.test(d.to)) {
+          handoffs.set(id, { seq: e.seq, attempt: d.attempt, to: d.to });
+          if (handoffs.size > 256) handoffs.delete(handoffs.keys().next().value!);
+        }
+        return quiet(`${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, at.task(id));
+      }
       case 'task.started': return quiet(`${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, at.task(id));
       case 'task.stale': return quiet(`${head(e, 'task.stale')}: task ${id} was done for ${str(d.ref, 12) || 'an older head'}; ${str(d.repo, 140)}#${str(d.number, 20)} has moved on to ${str(d.head, 12) || 'a new head'}: its result is stale (${at.task(id)}).`, at.task(id));
       case 'project.added': return quiet(`${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}).`, at.projects);
@@ -401,10 +445,8 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           // Kinetic 1.8: the hub holds the question. Asked, every entry is told, however often it was before; between questions it is news.
           if (!isRow(d.ask)) return quiet(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} beside ${str(d.takeable_backlog, 10) || '?'} takeable backlog entries; the hub asks you about them when it is time.`, at.tasks);
           const again = typeof d.ask.again === 'number' ? d.ask.again : 0;
-          return wake(`${head(e, 'hub.underused')}: ${free} free agent${free === 1 ? '' : 's'} wait on you. ${top.length} backlog entr${top.length === 1 ? 'y has' : 'ies have'} no answer from you${again > 0 ? ` (${again} asked before)` : ''}:\n${top.slice(0, 30).map((x) => `- ${entryLine(x)}`).join('\n')}\n`
-            + 'Answer each now; the hub asks again until you have. Give it: kinetic_give {repo, number, role: next_role, why} with instructions and context (step round: kinetic_draft_round {repo, number, from, why}). '
-            + 'Not yet: kinetic_backlog_decide, defer, until what it waits for ("#12" that it overlaps, or a time); the hub brings it back then. Not at all: skip, with why. A person\'s to decide: kinetic_ask. '
-            + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.');
+          const ask = { free, top, again };
+          return { ...wake(capacityText(e.seq, ask)), ask };
         }
         const line = (x: Row): string => {
           const takers = Array.isArray(x.takers) ? x.takers.filter(isRow).map((t) => str(t.name, 40) || str(t.pin, 40)).slice(0, 4) : [];
@@ -608,7 +650,7 @@ export function connection(o: ConnectionOptions) {
   let gatheredFrom = 0, gatheredCount = 0;
   let digestTimer: ReturnType<typeof setTimeout> | undefined;
   /** What wakes the lead, not told yet: told as one line when the window after the first is over. */
-  const waking: { seq: number; text: string }[] = [];
+  const waking: { seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
   let wakeTimer: ReturnType<typeof setTimeout> | undefined, wakeAt = 0;
 
   /** Where this hub was read to, and what of it was told: from the journal, at each start and at a change of hub. */
@@ -622,8 +664,12 @@ export function connection(o: ConnectionOptions) {
     for (const t of line.delivered()) {
       // A line of what woke the lead holds several events, each beginning its own line.
       for (const m of t.text.matchAll(MARKS)) {
-        // A digest covers a stretch of the log: what of it was gathered was told then, and the rest was told by itself.
-        for (let seq = Number(m[1]); seq <= Number(m[2] ?? m[1]); seq++) told.add(seq);
+        told.add(Number(m[1]));
+        if (m[3] === 'items.digest' && m[2]) {
+          // Legacy ranges prove only the endpoints. Replay uncertain changes rather than lose a wake.
+          told.add(Number(m[2]));
+          for (const seq of m[4]?.split(',') ?? []) told.add(Number(seq));
+        }
         if (m[3] === 'approval.request') requests.add(Number(m[1]));
       }
     }
@@ -646,7 +692,8 @@ export function connection(o: ConnectionOptions) {
     for (const [repo, entries] of gathered) {
       const first = entries[0]!.seq, last = entries.at(-1)!.seq;
       const shown = entries.slice(-12);
-      line.emit(`Kinetic #${first}${last === first ? '' : `-${last}`} items.digest: ${entries.length} change${entries.length === 1 ? '' : 's'} in ${repo} (${at.project(repo)}):\n`
+      const members = first === last ? '' : ` [seq ${entries.map(x => x.seq).join(',')}]`;
+      line.emit(`Kinetic #${first}${last === first ? '' : `-${last}`} items.digest:${members} ${entries.length} change${entries.length === 1 ? '' : 's'} in ${repo} (${at.project(repo)}):\n`
         + shown.map((x) => `- ${x.text}`).join('\n') + (entries.length > shown.length ? `\n- and ${entries.length - shown.length} more; kinetic_items {repo: "${repo}"} lists them` : ''), { about: at.log(at.projects) });
       for (const x of entries) told.add(x.seq);
     }
@@ -657,7 +704,8 @@ export function connection(o: ConnectionOptions) {
   function wakeNow(): void {
     if (wakeTimer !== undefined) { clearTimeout(wakeTimer); wakeTimer = undefined; }
     if (waking.length === 0) return;
-    line.emit(waking.map((w) => w.text).join('\n\n'));
+    const lines = waking.map((w) => w.text).filter(Boolean);
+    if (lines.length > 0) line.emit(lines.join('\n\n'));
     for (const w of waking) told.add(w.seq);
     waking.length = 0;
     note();
@@ -670,6 +718,31 @@ export function connection(o: ConnectionOptions) {
   async function deal(e: HubEvent): Promise<void> {
     if (e.seq <= done || read === null) return;
     const wasPosted = posted.size;
+    // A quiet opening may already be journalled on replay, while the ask was still pending.
+    // Keep even a fully answered slot until flush: it pins the cursor and the window.
+    if (e.type === 'task.opened') for (const w of waking) {
+      if (!w.ask || w.seq >= e.seq) continue;
+      const { top, again } = w.ask;
+      const i = openedEntry(top, e.data);
+      if (i < 0) continue;
+      // Only a whole-list repeat count tells us which remaining entries were asked before.
+      w.ask.again = again === top.length ? again - 1 : 0;
+      top.splice(i, 1);
+      w.text = top.length ? capacityText(w.seq, w.ask) : '';
+    }
+    // Reconcile before deduplication: quiet starts and completions may already be told on replay.
+    if (e.type === 'task.started' || e.type === 'task.done') {
+      for (const w of waking) {
+        if (!w.loss || w.loss.task !== e.subject || w.seq >= e.seq) continue;
+        if (e.type === 'task.done') {
+          w.text = `${w.loss.notice}\nThe hub later reported this task done (#${e.seq}, task.done).`;
+          delete w.loss;
+        } else if (!w.loss.started) {
+          w.loss.started = true;
+          w.text += `\nLater assignment (#${e.seq}, task.started) is not evidence that prior work was recovered.`;
+        }
+      }
+    }
     if (!told.has(e.seq)) {
       let said: Told | null = null;
       try { said = await read(e); } catch (err) { trouble(`event ${e.seq} could not be read: ${err instanceof Error ? err.message : String(err)}`); }
@@ -680,7 +753,7 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount++ === 0) { gatheredFrom = e.seq; digestTimer = setTimeout(() => { chain = chain.then(digest); }, digestMs); }
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null && said.wake === true) {
-        waking.push({ seq: e.seq, text: said.text });
+        waking.push({ seq: e.seq, text: said.text, ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
         // The window opens with the first; a person waiting brings it forward to soonMs from now.
         const due = Date.now() + (said.soon === true ? Math.min(soonMs, wakeMs) : wakeMs);
         if (waking.length === 1 || due < wakeAt) {
