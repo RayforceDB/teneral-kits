@@ -393,6 +393,15 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const breaking = { name: 'draft_breaking', inputSchema: { required: ['repo', 'number', 'why', ...(legacy ? ['text'] : [])],
           properties: { text: { type: 'string' }, ...(!legacy && correction) } } };
         const tools: Row[] = ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'hub_update_status', 'hub_update', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n }));
+        if (o.lacks?.includes('outcomes')) tools.push(
+          { name: 'link', inputSchema: { properties: { from: { type: 'string' }, to: { type: 'string' } } } },
+          { name: 'item_plan', inputSchema: { properties: { after: { items: { type: 'string' } } } } });
+        if (!o.older && !o.lacks?.includes('outcomes')) {
+          const fields = { condition: { type: 'string', enum: ['task_success', 'pr_merged'] }, base: { type: 'string' } };
+          const entry = { type: 'object', properties: { ref: { type: 'string' }, ...fields } };
+          tools.push({ name: 'link', inputSchema: { properties: fields } },
+            { name: 'item_plan', inputSchema: { properties: { after: { items: { anyOf: [{ type: 'string' }, entry] } } } } });
+        }
         if (!o.older && !o.lacks?.includes('task_scope_correct')) {
           const properties = Object.fromEntries(['task', 'pull_url', 'scope', 'why', 'head', 'review']
             .filter(k => !o.lacks?.includes(k)).map(k => [k, { type: 'string' }]));

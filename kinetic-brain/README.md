@@ -273,3 +273,14 @@ the bus's hello, auth, subscribe with replay and events, the `items`, `results`,
 tools and resources, the projects' issues and pull requests, tasks' private instructions, drafts, questions, holds, the backlog and draft rounds among them). Nothing in
 them reaches a hub. They check which events wake the lead and which are set down, that a burst is one
 line, and that each tool's brief stays under two thousand characters on a busy hub. `setup.test.ts` tries the setup's check.
+
+### Waiting for delivery
+
+A deferral can expire when work such as triage ends. A `kinetic_link` with
+`kind: "blocks"` waits for closure by default. To require delivery, link from
+the PR with `condition: "pr_merged", base: "dev"` or put
+`{ "ref": "owner/repo#12", "condition": "pr_merged", "base": "dev" }`
+in `kinetic_plan.after`. A bare PR in a plan accepts a merge into any base.
+Use `task_success` on a task for non-stale completion, without a base.
+The kit checks the hub schema before sending explicit conditions; it never
+retries them as bare dependencies. Inspect graph outcomes for evidence.

@@ -70,7 +70,11 @@ const GIVE = obj({ repo, number, role: { type: 'string', description: 'A role of
 // A planned step (Kinetic 1.11): kinetic_give's fields, kept until what `after` names is closed or done.
 const REF = { type: 'string', description: 'An item (OWNER/REPO#12), a task (task:345) or a planned step (plan:7)' };
 const GIVEN = GIVE.properties as Row;
-const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', items: REF, maxItems: 20, description: 'What the step waits for: items (open until closed or merged), tasks (until they end), planned steps (until the task they opened is done). Left out: given at once, as kinetic_give' },
+const OUTCOME = {
+  condition: { type: 'string', enum: ['task_success', 'pr_merged'], description: 'Require a non-stale completed task or a PR merged into an exact branch.' },
+  base: { type: 'string', description: 'Exact target branch, required only for pr_merged.' },
+};
+const PLAN = obj({ repo, number, role: GIVEN.role, why, after: { type: 'array', items: { anyOf: [REF, obj({ ref: REF, ...OUTCOME }, ['ref', 'condition'])] }, maxItems: 20, description: 'Bare PRs require merge into any base. Otherwise items (until closed), tasks (until they end), planned steps (until the task they opened is done). Left out: given at once, as kinetic_give' },
   trivial: GIVEN.trivial, priority: I, requires: REQUIRES, instructions: GIVEN.instructions, context: CONTEXT, scope: GIVEN.scope }, ['repo', 'number', 'role', 'why']);
 const scopeHead = /^[0-9a-f]{40}$/;
 const scopeReview = /^[1-9][0-9]{0,14}$/;
@@ -78,7 +82,7 @@ const SCOPE_CORRECT = obj({ task: { type: 'string', description: 'The task whose
   head: { ...S, pattern: scopeHead.source, description: 'With review only: full lowercase head SHA (current if open, merged head if merged)' },
   review: { ...S, pattern: scopeReview.source, description: 'With head only: positive task ID of the completed approving review at that head' },
   why: { type: 'string', description: 'What confirmed it is partial work (up to 500 characters)' } }, ['task', 'pull_url', 'scope', 'why']);
-const LINK = obj({ from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: `to` waits while `from` is open (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
+const LINK = obj({ ...OUTCOME, from: REF, to: REF, kind: { type: 'string', enum: ['blocks', 'part-of', 'fixes', 'supersedes', 'duplicates', 'relates'], description: 'blocks: only this kind takes a condition (cycles are refused); the others are for reading' }, why: { type: 'string', description: 'Why, in a sentence (up to 500 characters)' } }, ['from', 'to', 'kind', 'why']);
 const MERGE = obj({ repo, number, method: { type: 'string', enum: ['merge', 'squash', 'rebase'] }, sha: { type: 'string', description: 'The head commit you checked (kinetic_pr_status: head)' }, title: { type: 'string', description: 'The merge commit\'s title' }, message: { type: 'string', description: 'The merge commit\'s message' }, force: { type: 'boolean', description: 'Merge though checks fail or are pending; only when the owner said so. It never passes a hold.' } }, ['repo', 'number']);
 const FINDINGS = obj({ repo, state: { ...S, enum: ['open', 'filed', 'dismissed', 'merged', 'all'] }, limit: { ...I, minimum: 1, maximum: 500 } });
 const POSITIVE = { ...I, minimum: 1 };
@@ -377,6 +381,39 @@ export function kinetic(o: KitOptions) {
   const newer = async (hubTool: string, args: Row, instead: string, signal?: AbortSignal): Promise<unknown> => {
     try { return await hub.call(hubTool, args, signal); } catch (err) { throw older(err, hubTool, instead); }
   };
+
+  // A hub may know the tool but ignore new fields. Check this tool before any conditional write.
+  async function checkOutcomes(name: 'link' | 'item_plan', args: unknown, signal?: AbortSignal) {
+    if (!isRow(args)) throw new Error('Expected graph arguments');
+    const link = name === 'link';
+    const needs: string[] = [];
+    if (link) {
+      if (args.condition === undefined && args.base === undefined) return;
+      if (args.kind !== 'blocks') throw new Error('Only blocks accepts a condition');
+    } else if (args.after === undefined || typeof args.after === 'string') return;
+    const entries = link ? [args] : args.after;
+    if (!Array.isArray(entries)) throw new Error('Expected a list of prerequisites');
+    for (const entry of entries) {
+      if (!link && typeof entry === 'string') continue;
+      if (!isRow(entry) || (!link && Object.keys(entry).some(k => !['ref', 'condition', 'base'].includes(k)))) throw new Error('Invalid prerequisite');
+      const ref = link ? entry.from : entry.ref;
+      const { condition, base } = entry;
+      if (typeof ref !== 'string' || !(condition === 'task_success' && /^task:[1-9]\d*$/.test(ref) && base === undefined
+        || condition === 'pr_merged' && /^(?:item:)?[^\s/#]+\/[^\s/#]+#[1-9]\d*$/.test(ref) && typeof base === 'string' && /^\S{1,255}$/.test(base)))
+        throw new Error('Use task_success on a task or pr_merged with an exact base on a PR');
+      needs.push(condition);
+    }
+    if (!needs.length) return;
+    const list = await hub.rpc('tools/list', {}, signal);
+    const tool = Array.isArray(list.tools) && list.tools.find(t => isRow(t) && t.name === name);
+    const props = tool?.inputSchema?.properties;
+    const variants = link ? [{ properties: props }] : props?.after?.items?.anyOf;
+    if (!Array.isArray(variants) || !needs.every(c => variants.some(v => {
+      const p = v?.properties;
+      return (link || p?.ref?.type === 'string') && Array.isArray(p?.condition?.enum) && p.condition.enum.includes(c)
+        && (c !== 'pr_merged' || p.base?.type === 'string');
+    }))) throw new Error('Hub does not advertise requested outcome conditions. Nothing sent; do not substitute a bare dependency.');
+  }
 
   // Unlike picked(), never coerce or silently drop a node argument, especially preview: dropped, an apply would read as a dry run.
   const pin = { ...S, pattern: '^[0-9a-f]{64}$', description: 'Full node pin from kinetic_nodes (64 lowercase hex digits)' };
@@ -699,8 +736,11 @@ export function kinetic(o: KitOptions) {
     },
     // The work graph (Kinetic 1.10, planned steps 1.11): what waits for what, and the next steps kept in it instead of remembered.
     {
-      spec: { name: 'kinetic_link', description: 'Draw an edge in the hub\'s work graph (Kinetic 1.10): kind blocks says `to` waits while `from` is open ("#120 waits for #118", across projects too); the backlog leaves a held item out as blocked. An edge that would close a cycle of blocks is refused. The others (part-of, fixes, supersedes, duplicates, relates) are for reading.', parameters: LINK },
-      run: async (args, _ctx, signal) => shown(args, await newer('link', picked(args, LINK), 'Say in the item\'s room what it waits for, and kinetic_backlog_decide defer it until then.', signal)),
+      spec: { name: 'kinetic_link', description: 'Draw an edge in the hub\'s work graph (Kinetic 1.10): kind blocks makes `to` wait for closure by default or an explicit outcome on `from` ("#120 waits for #118", across projects too); the backlog leaves a held item out as blocked. An edge that would close a cycle of blocks is refused. The others (part-of, fixes, supersedes, duplicates, relates) are for reading.', parameters: LINK },
+      run: async (args, _ctx, signal) => {
+        await checkOutcomes('link', args, signal);
+        return shown(args, await newer('link', picked(args, LINK), 'Say in the item\'s room what it waits for, and kinetic_backlog_decide defer it until then.', signal));
+      },
     },
     {
       spec: { name: 'kinetic_unlink', description: 'Remove an edge of the work graph (kinetic_link).', parameters: obj({ from: REF, to: REF, kind: (LINK.properties as Row).kind }, ['from', 'to', 'kind']) },
@@ -712,8 +752,9 @@ export function kinetic(o: KitOptions) {
       run: async (args, _ctx, signal) => shown(args, await newer('graph', picked(args, obj({ ref: S, depth: I }, ['ref'])), 'Read kinetic_item and kinetic_task instead.', signal)),
     },
     {
-      spec: { name: 'kinetic_plan', description: 'Plan a step ahead in the work graph (Kinetic 1.11) instead of remembering it: kinetic_give\'s fields, kept as plan:N with what `after` names, and given by the hub itself (through item_give, with all its checks) as soon as nothing it waits for is open: "the fix of #12 after #10 merges", "docs once task:345 is done", "the review of #7 after plan:3". A step is done when the task it opened is done, so steps chain. One the hub cannot give when it is due is kept refused and you are told in the item\'s room. Plan only what follows from what is decided, one or two steps ahead, never chains to fill capacity.', parameters: PLAN },
+      spec: { name: 'kinetic_plan', description: 'Plan a step ahead in the work graph (Kinetic 1.11) instead of remembering it: kinetic_give\'s fields, kept as plan:N with what `after` names, and given by the hub itself (through item_give, with all its checks) once its prerequisites are satisfied: "the fix of #12 after #10 merges", "docs once task:345 is done", "the review of #7 after plan:3". A step is done when the task it opened is done, so steps chain. One the hub cannot give when it is due is kept refused and you are told in the item\'s room. Plan only what follows from what is decided, one or two steps ahead, never chains to fill capacity.', parameters: PLAN },
       run: async (args, _ctx, signal) => {
+        await checkOutcomes('item_plan', args, signal);
         const a = picked(args, PLAN);
         if (a.trivial === true && a.why === undefined) throw new Error('trivial needs why: say why the issue needs no triage');
         if (a.context !== undefined) a.context = contextOf(a.context);
