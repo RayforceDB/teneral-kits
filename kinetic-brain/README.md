@@ -112,7 +112,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_status` | | The connection, the lead's token name, how far the log was read, the addresses |
 | `kinetic_guide` | `guide` (1.2) | The hub's playbook for its lead, with the role catalog and when to use each role |
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository, one line each, ten by default |
-| `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch) |
+| `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch); `launches: true` for receipts only (below) |
 | `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
 | `kinetic_findings_list` | `findings_list` (1.3.1) | Read problems agents reported outside their tasks. Optional `repo` (OWNER/REPO), `state` (`open` by default, `filed`, `dismissed`, `merged`, `all`) and `limit` (1–500, default 200). The brief shows up to ten findings; `full: true` returns the hub response within that limit, including evidence and up to five reporting tasks per finding. Findings are not backlog entries. Listing them neither changes them nor starts work. |
 | `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
@@ -162,6 +162,21 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
+
+`kinetic_task({id: "7", launches: true})` returns only the task id and observed `kinetic.launch`
+receipts in journal order, even with `full` or `patch`. For example:
+
+```json
+{"id":"7","launches":[{"agent":"claude","attempt":1,"recovery":null},{"agent":"codex","attempt":2,"recovery":{"events":3,"patch":true}}]}
+```
+
+Kinetic 1.11.26 nodes record spawning the CLI with the prompt on stdin, not whether the CLI read it
+or a model used it. `recovery: null` means no Continuation section; otherwise `events` counts delivered
+events and `patch` says whether a task patch was applied. Only structured receipts for known harnesses
+(claude, codex, gemini, opencode) count, never text. A missing receipt (including an empty list) does
+not prove there was no launch: older nodes, for example, did not record these receipts.
+These records are observations, not authenticated proof of origin. Before 1.11.26 a CLI could emit
+structured output indistinguishable from a launch receipt. Check the node version for each attempt.
 
 A hub update restarts the hub, so the reply to `kinetic_hub_update` may be lost: the request is not
 repeated, `kinetic_hub_update_status` says how it went. The `kinetic_node_*` tools take a node's whole

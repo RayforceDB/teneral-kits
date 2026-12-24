@@ -1924,3 +1924,43 @@ test('explicit outcomes survive mixed plans and links, or refuse before writing'
   expect(lastCall(old, 'item_plan')).toBeUndefined();
   expect(lastCall(old, 'link')).toBeUndefined();
 });
+
+test('kinetic_task launches projects only structured node receipts, even with full and patch', async () => {
+  const x = brain(), { hub, tool } = x;
+  await ready(x);
+  const task = tool('kinetic_task');
+  expect(task.spec.parameters).toMatchObject({ properties: { launches: { type: 'boolean' } } });
+  const receipt = { type: 'kinetic.launch', agent: 'claude', attempt: 1, recovery: null };
+  const text = JSON.stringify(receipt);
+  hub.tasks.set('7', { id: 7, instructions: 'private', patch: 'private', journal: [
+    { ...receipt, prompt: 'private' }, { type: 'room.message', text }, { type: 'kinetic.output', text }, text,
+    { type: 'assistant', content: [receipt] }, { ...receipt, type: 'kinetic.start' },
+    { ...receipt, agent: 'codex', attempt: 2, recovery: { events: 3, patch: true, path: 'private' } },
+    { ...receipt, agent: 'gemini', attempt: 3, recovery: { events: 0, patch: false } },
+  ] });
+  const expected = { id: '7', launches: [
+    { agent: 'claude', attempt: 1, recovery: null },
+    { agent: 'codex', attempt: 2, recovery: { events: 3, patch: true } },
+    { agent: 'gemini', attempt: 3, recovery: { events: 0, patch: false } },
+  ] };
+  expect(JSON.parse(await task.run({ id: 7, launches: true }))).toEqual(expected);
+  expect(hub.calls.at(-1)).toMatchObject({ tool: 'task_get', args: { id: '7', journal: true } });
+  expect(JSON.parse(await task.run({ id: '7', launches: true, full: true, patch: true }))).toEqual(expected);
+  expect(await task.run({ id: '7', launches: false })).toBe(await task.run({ id: '7' }));
+  await expect(task.run({ id: '7', launches: 'true' })).rejects.toThrow('boolean');
+});
+
+test('kinetic_task launches ignores malformed receipts and never falls back to the card or raw response', async () => {
+  const x = brain(), { hub, tool } = x;
+  await ready(x);
+  const receipt = { type: 'kinetic.launch', agent: 'opencode', attempt: 1, recovery: null };
+  const journal = [null, [], { ...receipt, agent: 'private' }, { ...receipt, agent: ['claude'] },
+    ...[0, -1, 1.5, '2', 2 ** 53].map(attempt => ({ ...receipt, attempt })),
+    ...[undefined, [], false, {}, { events: -1, patch: false }, { events: 1.5, patch: true },
+      { events: '1', patch: true }, { events: 0, patch: 'false' }].map(recovery => ({ ...receipt, recovery })),
+  ];
+  for (const answer of [{ journal }, { journal: 'private' }, { instructions: 'private' }, 'private']) {
+    hub.answers.set('task_get', () => answer);
+    expect(JSON.parse(await tool('kinetic_task').run({ id: '7', launches: true }))).toEqual({ id: '7', launches: [] });
+  }
+});

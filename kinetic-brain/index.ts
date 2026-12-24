@@ -279,6 +279,25 @@ function picked(args: unknown, spec: Row): Row {
   return out;
 }
 
+/** Kinetic 1.11.26 node harnesses. Never parse CLI output or pass through journal objects. */
+const launchAgents = new Set(['claude', 'codex', 'gemini', 'opencode']);
+function launchReceipts(journal: unknown): Row[] {
+  const launches: Row[] = [];
+  if (!Array.isArray(journal)) return launches;
+  for (const entry of journal) {
+    if (!isRow(entry) || entry.type !== 'kinetic.launch') continue;
+    const { agent, attempt, recovery } = entry;
+    if (typeof agent !== 'string' || !launchAgents.has(agent) || typeof attempt !== 'number' || !Number.isSafeInteger(attempt) || attempt < 1) continue;
+    if (recovery === null) launches.push({ agent, attempt, recovery: null });
+    else if (isRow(recovery)) {
+      const { events, patch } = recovery;
+      if (typeof events === 'number' && Number.isSafeInteger(events) && events >= 0 && typeof patch === 'boolean')
+        launches.push({ agent, attempt, recovery: { events, patch } });
+    }
+  }
+  return launches;
+}
+
 /** Text worth reading out of one stream-json journal entry, whatever coding agent wrote it. */
 function said(entry: unknown, depth = 0): string[] {
   if (depth > 4) return [];
@@ -488,13 +507,16 @@ export function kinetic(o: KitOptions) {
     {
       spec: {
         name: 'kinetic_task',
-        description: 'One task in brief: its card, instructions, attempts (who, outcome), the last of its thread and of what its agents said and did. `full`: the whole card as JSON with the journal summarised (counts and the last entries); `patch` adds the patch.',
-        parameters: obj({ id: taskId, full: B, patch: B }, ['id']),
+        description: 'One task in brief: its card, instructions, attempts (who, outcome), the last of its thread and of what its agents said and did. `full`: the whole card as JSON with the journal summarised (counts and the last entries); `patch` adds the patch. `launches: true` overrides both: JSON with only id and observed node launch receipts (agent, attempt, recovery). Missing receipts do not rule out a launch.',
+        parameters: obj({ id: taskId, full: B, patch: B, launches: B }, ['id']),
       },
       idempotent: true, scripted: true,
       run: async (args, _ctx, signal) => {
-        const a = picked(args, obj({ id: S, full: B, patch: B }, ['id']));
+        if (isRow(args) && 'launches' in args && typeof args.launches !== 'boolean') throw new Error('launches must be a boolean');
+        const a = picked(args, obj({ id: S, full: B, patch: B, launches: B }, ['id']));
+        if (a.launches === true && typeof a.id !== 'string') throw new Error('expected a task id');
         const t = await hub.call('task_get', { id: a.id, journal: true }, signal);
+        if (a.launches === true) return JSON.stringify({ id: a.id, launches: launchReceipts(isRow(t) ? t.journal : undefined) });
         if (!isRow(t)) return json(t);
         const { journal, patch, ...card } = t;
         const out: Row = { ...card, ...(a.patch === true ? { patch } : { patch_chars: typeof patch === 'string' ? patch.length : 0 }), ...summary(Array.isArray(journal) ? journal : []) };
