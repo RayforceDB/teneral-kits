@@ -1,5 +1,5 @@
 import { actionsBrief, backlogBrief, brief, decisionsBrief, eventsBrief, findingsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
-import { board, connection, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
+import { board, connection, HubRefusal, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
 import { watchJournal } from './health';
 
 // The lead of a Kinetic hub (its brain before Kinetic 1.2), as a teneral agent holds it: a sensor on the
@@ -29,6 +29,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 
 /** The version of Kinetic that brought a hub tool, and what it brought, for what an older hub is told it lacks. */
 const SINCE: Record<string, [string, string]> = {
+  draft_consolidate: ['1.11.8', 'pinning consolidation sources before review'],
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
   findings_list: ['1.3.1', 'agent findings'],
@@ -85,6 +86,54 @@ const LINE = { revision: POSITIVE, index: POSITIVE, digest: { ...S, pattern: '^[
 const RETIRED = { ...LINE, superseded_by: obj(LINE, Object.keys(LINE)) };
 const BREAKING = { repo, number: POSITIVE, revision: POSITIVE, why: { ...why, minLength: 1, maxLength: 500 },
   replaces: { type: 'array', minItems: 1, maxItems: 10, items: obj(RETIRED, Object.keys(RETIRED)) } };
+
+const CONSOLIDATE = {
+  repo, number, why: { ...S, maxLength: 500 },
+  supersedes: { type: 'array', items: POSITIVE, minItems: 1, maxItems: 20,
+    description: 'Kinetic’s own open pull requests in the same repository that the draft consolidates' },
+};
+const positiveInt = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+
+// In DraftStatus, revisions (including file lists) precede the mark and review evidence.
+// Keep oversized recovery JSON parseable. Never infer approval from a stale verdict.
+function draftStatus(args: unknown, status: unknown): string {
+  if (!isRow(args) || args.full !== true || !isRow(status) || !isRow(status.consolidation)) return shown(args, status);
+  const whole = JSON.stringify(status, null, 1);
+  if (whole.length <= OUTPUT_CAP) return whole;
+  const { repo, number, draft, state, revision, ready, consolidation, required_roles, verdicts, running, blockers } = status;
+  const recovery = { truncated: true, repo, number, draft, state, revision, ready, consolidation,
+    consolidation_unreviewed: Array.isArray(blockers) ? blockers.some(b => isRow(b) && b.kind === 'consolidation-unreviewed') : null };
+  const review = JSON.stringify({ ...recovery, required_roles, verdicts, running, blockers });
+  if (review.length <= OUTPUT_CAP) return review;
+  // Even the other blockers can be arbitrarily long. Preserve the hub's review gate and pins first.
+  const { sources, revision: marked, after_task } = consolidation;
+  const essential = { ...recovery, consolidation: { sources, revision: marked, after_task }, review_details_truncated: true };
+  const withVerdicts = JSON.stringify({ ...essential, verdicts });
+  return withVerdicts.length <= OUTPUT_CAP ? withVerdicts : json(essential);
+}
+
+// The hub pins live heads. Never silently discard a caller-supplied head or revision.
+function consolidationArgs(args: unknown) {
+  if (!isRow(args) || Object.keys(args).some(k => k !== 'full' && !Object.hasOwn(CONSOLIDATE, k)))
+    throw new Error('unexpected arguments for draft_consolidate');
+  const { repo, number, supersedes, why } = args;
+  if (typeof repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) throw new Error('repo is OWNER/NAME');
+  if (!positiveInt(number)) throw new Error('number is the issue number');
+  if (!Array.isArray(supersedes) || !supersedes.length || supersedes.length > 20 || ![...supersedes].every(positiveInt))
+    throw new Error('supersedes is a list of 1 to 20 pull request numbers');
+  if (typeof why !== 'string' || !why.trim() || why.length > 500) throw new Error('why is 1 to 500 characters');
+  return { repo, number, supersedes, why };
+}
+
+// The hub deduplicates PRs and may return an earlier mark in a different order.
+function confirmedMark(r: unknown, a: ReturnType<typeof consolidationArgs>) {
+  const pending = new Set(a.supersedes);
+  return isRow(r) && typeof r.repo === 'string' && r.repo.toLowerCase() === a.repo.toLowerCase() && r.number === a.number
+    && positiveInt(r.draft) && positiveInt(r.revision) && ((r.already === true && r.review_needed === undefined)
+      || (r.review_needed === true && r.already === undefined))
+    && Array.isArray(r.sources) && r.sources.every(s => isRow(s) && pending.delete(s.number)
+      && typeof s.head === 'string' && /^[a-f0-9]{40}$/i.test(s.head)) && !pending.size;
+}
 
 // No picked(): dropping a field (especially text) would change which correction was requested.
 function breakingArgs(args: unknown): Row {
@@ -690,7 +739,7 @@ export function kinetic(o: KitOptions) {
     {
       spec: { name: 'kinetic_draft_status', description: 'An issue\'s draft: its revisions (who wrote each and the files it changes), the current one, the roles the project\'s rules require on it with their verdicts there, what runs, the blockers to publishing it, `ready`, whether and where it is published, its writer rounds (budget, granted, used, left; past them a person decides), and `overlaps` with other live drafts or writers in the project. Read it before kinetic_draft_publish and before giving another writer.', parameters: obj({ repo, number }, ['repo', 'number']) },
       idempotent: true, scripted: true,
-      run: async (args, _ctx, signal) => shown(args, await newer('draft_status', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'There work goes out as pull requests directly: kinetic_pr_status shows them.', signal)),
+      run: async (args, _ctx, signal) => draftStatus(args, await newer('draft_status', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'There work goes out as pull requests directly: kinetic_pr_status shows them.', signal)),
     },
     {
       spec: { name: 'kinetic_draft_breaking', description: 'Before first publication only: retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text, publication or GitHub writes.', parameters: obj(BREAKING, Object.keys(BREAKING)) },
@@ -702,7 +751,20 @@ export function kinetic(o: KitOptions) {
       },
     },
     {
-      spec: { name: 'kinetic_draft_publish', description: 'Publish an issue\'s draft to GitHub once it is ready (the hub tells draft.ready; kinetic_draft_status says so too) (every role the rules require approved its current revision, nothing writing or reviewing it). The first time it opens one pull request; later revisions go to that pull request as one commit each. Refused with the blockers when not ready. `why` says why it is ready to go out now; it is kept with the publication and said in the draft\'s room. `supersedes` (a consolidation\'s first publication, Kinetic 1.8.3): Kinetic\'s own open pull requests in the same repository whose work it carries (a review checked it): they no longer block it as the issue\'s pull request, and the hub closes each with a link to the new one.', parameters: obj({ repo, number, why: { type: 'string', description: 'Why it is ready to go out now (up to 500 characters)' }, supersedes: { type: 'array', items: I, description: 'Kinetic pull requests this consolidation replaces' } }, ['repo', 'number', 'why']) },
+      spec: { name: 'kinetic_draft_consolidate', description: 'Lead/operator: before review, mark an unpublished issue draft as replacing supersedes. The hub pins current PR heads, disables autopublish and writes nothing to GitHub. Same set and heads: already. Changed pins require fresh review. Check kinetic_draft_status for approval of the current revision by a review assigned after marking; first kinetic_draft_publish must name exactly these PRs at unchanged heads. Never retry an uncertain mark.', parameters: obj(CONSOLIDATE, ['repo', 'number', 'supersedes', 'why']) },
+      run: async (args, _ctx, signal) => {
+        const a = consolidationArgs(args);
+        let result: unknown;
+        try { result = await hub.call('draft_consolidate', a, signal); }
+        catch (err) {
+          if (err instanceof HubRefusal) throw older(err, 'draft_consolidate', 'Upgrade before marking a consolidation.');
+        }
+        if (!confirmedMark(result, a)) throw new Error('Consolidation outcome uncertain. Do not retry: inspect kinetic_draft_status with full: true for consolidation.sources and revision.');
+        return json(result); // Keep every pinned head even without full.
+      },
+    },
+    {
+      spec: { name: 'kinetic_draft_publish', description: 'Publish an issue\'s draft to GitHub once it is ready (the hub tells draft.ready; kinetic_draft_status says so too) (every role the rules require approved its current revision, nothing writing or reviewing it). The first time it opens one pull request; later revisions go to that pull request as one commit each. Refused with the blockers when not ready. `why` says why it is ready to go out now; it is kept with the publication and said in the draft\'s room. For a marked draft use exactly the PRs pinned by kinetic_draft_consolidate, still at those heads. `supersedes` (a consolidation\'s first publication, Kinetic 1.8.3): Kinetic\'s own open pull requests in the same repository whose work it carries (a review checked it): they no longer block it as the issue\'s pull request, and the hub closes each with a link to the new one.', parameters: obj({ repo, number, why: { type: 'string', description: 'Why it is ready to go out now (up to 500 characters)' }, supersedes: { type: 'array', items: I, description: 'Kinetic pull requests this consolidation replaces' } }, ['repo', 'number', 'why']) },
       run: async (args, _ctx, signal) => shown(args, await newer('draft_publish', picked(args, obj({ repo: S, number: I, why: S, supersedes: { type: 'array' } }, ['repo', 'number', 'why'])), 'There a task publishes its own pull request; kinetic_republish publishes a failed one again.', signal)),
     },
     {

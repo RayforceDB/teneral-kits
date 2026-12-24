@@ -570,12 +570,15 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
   };
 }
 
+/** Known non-dispatch or explicit rejection, not a lost mutation reply. */
+export class HubRefusal extends Error {}
+
 /** MCP over HTTP, as a lead token calls it: one JSON-RPC request a call, no session. */
 export function mcp(o: { endpoint: () => string | null; token: () => string | null; fetch?: typeof fetch }) {
   let ids = 0;
   async function rpc(method: string, params: unknown, signal?: AbortSignal): Promise<Row> {
     const endpoint = o.endpoint(), token = o.token();
-    if (endpoint === null || token === null) throw new Error('no Kinetic hub is set up: the owner runs ./one setup kinetic-brain');
+    if (endpoint === null || token === null) throw new HubRefusal('no Kinetic hub is set up: the owner runs ./one setup kinetic-brain');
     let r: Response;
     try {
       r = await (o.fetch ?? fetch)(`${endpoint}/mcp`, {
@@ -585,12 +588,14 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
       });
     } catch (err) { throw new Error(`the hub could not be reached: ${(err instanceof Error ? err.message : String(err)).replaceAll(token, '[token]').slice(0, 200)}`); }
-    if (r.status === 401) throw new Error('the hub does not know the lead\'s token: the owner makes one with `kinetic-hub token create lead --lead` and gives it with ./one setup kinetic-brain');
-    if (r.status === 429) throw new Error('the hub asks to slow down (429): try again in a minute');
+    if (r.status === 401) throw new HubRefusal('the hub does not know the lead\'s token: the owner makes one with `kinetic-hub token create lead --lead` and gives it with ./one setup kinetic-brain');
+    if (r.status === 429) throw new HubRefusal('the hub asks to slow down (429): try again in a minute');
+    // Even an apparent MCP refusal or success cannot settle a gateway failure.
+    if (r.status >= 500) throw new Error(`the hub answered ${r.status}`);
     let body: unknown;
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
     if (!isRow(body)) throw new Error(`the hub answered ${r.status} with no JSON-RPC reply`);
-    if (isRow(body.error)) throw new Error(`the hub refused: ${str(body.error.message, 300)}`);
+    if (isRow(body.error)) throw new HubRefusal(`the hub refused: ${str(body.error.message, 300)}`);
     if (!isRow(body.result)) throw new Error(`the hub answered ${r.status} with no result`);
     return body.result;
   }
@@ -599,7 +604,7 @@ export function mcp(o: { endpoint: () => string | null; token: () => string | nu
     const result = await rpc('tools/call', { name, arguments: args }, signal);
     const content = Array.isArray(result.content) ? result.content : [];
     const text = content.map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
-    if (result.isError === true) throw new Error(`the hub refused: ${text.slice(0, 500)}`);
+    if (result.isError === true) throw new HubRefusal(`the hub refused: ${text.slice(0, 500)}`);
     try { return JSON.parse(text); } catch { return text; }
   }
   /** A resource, such as kinetic://roles. */
