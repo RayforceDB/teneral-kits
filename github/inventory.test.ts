@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {briefFile,compareFile,run,scan} from './inventory.mjs';
+import {briefFile,compareFile,paired,run,scan} from './inventory.mjs';
 
 const start = '2025-01-02T00:00:00Z', later = '2025-01-03T00:00:00Z';
 const args = ['org/a@release/x','org/b'];
@@ -473,4 +473,123 @@ test('brief checks the deadline after projection without touching either file',(
   }
   expect(readFileSync(file,'utf8')).toBe(original);
   expect(readFileSync(file+'.pending','utf8')).toBe('busy');
+}));
+
+function seedPair(file:string,seed=prior) {
+  writeFileSync(file+'.seed',JSON.stringify(seed));
+  paired('seed',file,['40',file+'.seed',...args]);
+}
+const contents = (file:string) => readFileSync(file,'utf8');
+test('paired: interrupted after stage, offline resume, exact token and cutoff only',()=>temporary(file=>{
+  seedPair(file);
+  const base = JSON.parse(contents(file));
+  paired('stage',file,['47',...args],changed);
+  const saved = contents(file), state = JSON.parse(saved);
+  expect(state.committed).toEqual(base.committed);
+  expect(state.staged.cutoff).toBe(47);
+  expect(state.staged.report.repositories[0].range).toEqual(expectedRange);
+  expect(saved).not.toContain('private');
+  expect(()=>paired('stage',file,['48',...args],changed)).toThrow('RECONCILIATION');
+  for(const params of [[base.checksum,'47'],[state.checksum,'46'],[state.checksum,'48']]) {
+    expect(()=>paired('commit',file,params)).toThrow('RECONCILIATION');
+    expect(contents(file)).toBe(saved);
+  }
+  writeFileSync(file+'.pending','busy');
+  const commit = ()=>Bun.spawnSync([process.execPath,join(import.meta.dir,'inventory.mjs'),
+    '--paired','commit',file,state.checksum,'47']);
+  expect(commit().exitCode).toBe(1);
+  expect(contents(file+'.pending')).toBe('busy');
+  expect(contents(file)).toBe(saved);
+  rmSync(file+'.pending');
+  expect(commit().exitCode).toBe(0);
+  const done = JSON.parse(contents(file));
+  expect(done.staged).toBeNull();
+  expect(done.committed.sequence).toBe(47);
+  expect(done.committed.inventory.start).toBe(state.staged.report.start);
+  expect(done.committed.inventory.repositories[0].head).toBe(b);
+  expect(commit().exitCode).toBe(1);
+}));
+
+test('paired: interrupted, incomplete and unstable scans leave the exact committed pair',()=>temporary(file=>{
+  seedPair(file);
+  const saved = contents(file);
+  let calls=0;
+  for(const get of [
+    (path:string)=>{if(++calls===20) throw Error('private'); return changed(path);},
+    (path:string)=>path===rangePath ? batch({...advance,commits:[]}) : changed(path),
+    (path:string)=>path.includes('/pulls?') ? batch([]) : changed(path),
+    (path:string)=>path.includes('state=all') ? batch([]) : changed(path),
+  ]) {
+    expect(()=>paired('stage',file,['41',...args],get)).toThrow();
+    expect(contents(file)).toBe(saved);
+    expect(existsSync(file+'.pending')).toBe(false);
+  }
+  let reads=0;
+  expect(()=>paired('stage',file,['41',...args],(path:string)=>
+    path.includes('/pulls?') && ++reads===3 ? initial(path) : changed(path))).toThrow('UNSTABLE_SNAPSHOT');
+  expect(contents(file)).toBe(saved);
+}));
+
+test('paired: thread absent from open and since is not a closure',()=>temporary(file=>{
+  const seed = structuredClone(prior);
+  seed.repositories[0].issues.push({number:3027,updated_at:start,pr:false});
+  seedPair(file,seed);
+  const saved = contents(file);
+  expect(()=>paired('stage',file,['45',...args],changed)).toThrow('RECONCILIATION');
+  expect(contents(file)).toBe(saved);
+  paired('stage',file,['45',...args],(path:string)=>{
+    const result = changed(path);
+    if(path.includes('org/a/issues?state=all')) result.rows.push({...issue(3027),state:'closed',updated_at:later});
+    return result;
+  });
+  expect(JSON.parse(contents(file)).staged.report.repositories[0].closed).toEqual([1,3027]);
+}));
+
+test('paired: missing state requires explicit valid scoped seed, no fallback on corruption or contention',()=>temporary(file=>{
+  let reads=0;
+  const stage=(seq='41')=>paired('stage',file,[seq,...args],(path:string)=>{reads++;return changed(path);});
+  expect(()=>stage()).toThrow('LOCK_STORAGE');
+  expect(()=>paired('commit',file,['stale','41'])).toThrow('LOCK_STORAGE');
+  const bad = structuredClone(prior);
+  bad.repositories[0].pulls=[];
+  expect(()=>seedPair(file,bad)).toThrow('VALIDATION');
+  writeFileSync(file+'.seed',JSON.stringify(prior));
+  expect(()=>paired('seed',file,['40',file+'.seed','org/b'])).toThrow('CURSOR_IDENTITY');
+  expect(()=>paired('seed',file,['-1',file+'.seed',...args])).toThrow('USAGE');
+  expect(existsSync(file)).toBe(false);
+  seedPair(file);
+  const saved = contents(file);
+  expect(()=>seedPair(file)).toThrow('LOCK_STORAGE');
+  expect(()=>stage('39')).toThrow('RECONCILIATION');
+  writeFileSync(file+'.pending','interrupted');
+  expect(()=>stage()).toThrow('LOCK_STORAGE');
+  expect(contents(file+'.pending')).toBe('interrupted');
+  expect(contents(file)).toBe(saved);
+  rmSync(file+'.pending');
+  writeFileSync(file,saved.replace('"sequence":40','"sequence":42'));
+  expect(()=>stage()).toThrow('VALIDATION');
+  expect(reads).toBe(0);
+  rmSync(file);
+  expect(()=>stage()).toThrow('LOCK_STORAGE');
+  seedPair(file);
+  stage();
+  expect(JSON.parse(contents(file)).staged.report.since).toBe(start);
+}));
+
+test('paired: open PR updated after cutoff but missing from since blocks promotion',()=>temporary(file=>{
+  seedPair(file);
+  const saved = contents(file);
+  const fixture = (include:boolean) => (path:string) => {
+    const result = changed(path);
+    if (path.includes('org/a/issues?state=open')) result.rows = result.rows.map((r:any)=>
+      r.number===2 ? {...pr,updated_at:later} : r);
+    if (include && path.includes('org/a/issues?state=all')) result.rows.push({...pr,updated_at:later});
+    return result;
+  };
+  expect(()=>paired('stage',file,['45',...args],fixture(false))).toThrow('RECONCILIATION');
+  expect(contents(file)).toBe(saved);
+  paired('stage',file,['45',...args],fixture(true));
+  const state = JSON.parse(contents(file));
+  expect(state.committed.sequence).toBe(40);
+  expect(state.staged.report.repositories[0].issueChanges.map((c:any)=>c.after.number)).toContain(2);
 }));

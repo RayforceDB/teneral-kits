@@ -1,12 +1,14 @@
 import {execFileSync} from 'node:child_process';
-import {closeSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
+import {createHash, randomUUID} from 'node:crypto';
+import {dirname} from 'node:path';
+import {closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 
 const limit = 2000, fileLimit = 12 * 1024 * 1024;
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 // Only local labels may reach stderr; never use exception fields or messages.
 const codes = new Set(['USAGE','CURSOR_IDENTITY','CURSOR_TIMESTAMP','UNSTABLE_SNAPSHOT',
-  'REQUEST','VALIDATION','RECONCILIATION','LOCK_STORAGE','OUTPUT','BUDGET']);
+  'REQUEST','VALIDATION','RECONCILIATION','LOCK_STORAGE','OUTPUT','BUDGET','DURABILITY']);
 const reasons = new WeakMap();
 function fail(code) {
   if (!codes.has(code)) code = 'VALIDATION';
@@ -240,24 +242,30 @@ function compare(previous,current,since) {
     closed:[...old.keys()].filter(n => !open.has(n))};
 }
 
-export function scan(args,previous,start,get) {
+function scopesFor(args) {
   check(args.length > 0 && args.length <= 8,'USAGE');
   const scopes = args.map(target).sort((a,b) => a.repo.localeCompare(b.repo));
   check(new Set(scopes.map(s => s.repo)).size === scopes.length,'USAGE');
+  return scopes;
+}
+function validateCursor(scopes,previous) {
+  check(previous && previous.version === 1 && Array.isArray(previous.repositories) && previous.repositories.length === scopes.length,'CURSOR_IDENTITY');
+  const since = utc(previous.start,'CURSOR_TIMESTAMP');
+  previous.repositories.forEach((row,i) => {
+    check(row && row.repo === scopes[i].repo && row.branch === scopes[i].branch,'CURSOR_IDENTITY');
+    number(row.id,'CURSOR_IDENTITY');
+    if (row.branch) sha(row.head);
+    else check(row.head === null);
+    guard('VALIDATION',() => validate(row));
+  });
+  return since;
+}
+
+export function scan(args,previous,start,get) {
+  const scopes = scopesFor(args);
   utc(start,'CURSOR_TIMESTAMP');
-  let since = null;
-  if (previous !== undefined) {
-    check(previous && previous.version === 1 && Array.isArray(previous.repositories) && previous.repositories.length === scopes.length,'CURSOR_IDENTITY');
-    since = utc(previous.start,'CURSOR_TIMESTAMP');
-    check(start > since,'CURSOR_TIMESTAMP');
-    previous.repositories.forEach((row,i) => {
-      check(row && row.repo === scopes[i].repo && row.branch === scopes[i].branch,'CURSOR_IDENTITY');
-      number(row.id,'CURSOR_IDENTITY');
-      if (row.branch) sha(row.head);
-      else check(row.head === null);
-      guard('VALIDATION',() => validate(row));
-    });
-  }
+  const since = previous === undefined ? null : validateCursor(scopes,previous);
+  if (since) check(start > since,'CURSOR_TIMESTAMP');
   // Compare page boundaries too, not just the flattened records.
   function collect() {
     const layout = [];
@@ -284,6 +292,9 @@ function report(file,args,read,readOnly) {
   check(!stat || stat.size <= fileLimit,'BUDGET');
   const text = stat ? storage(() => readFileSync(file,'utf8')) : undefined;
   const previous = stat ? guard('VALIDATION',() => JSON.parse(text)) : undefined;
+  return collectReport(args,previous,read,readOnly);
+}
+function collectReport(args,previous,read,readOnly) {
   const start = new Date().toISOString().replace(/\.\d{3}Z$/,'Z');
   const deadline = performance.now()+180000;
   let calls = 0;
@@ -348,16 +359,117 @@ export function run(file,args,read=github) {
     throw error;
   }
 }
+// Persist only the cursor fields of the trusted seed / committed inventory.
+// A stage additionally retains the entire reconciled report for offline replay.
+function cursor({version,start,repositories}) {
+  return {version,start,repositories:repositories.map(({repo,branch,id,head,issues,pulls}) =>
+    ({repo,branch,id,head,issues,pulls}))};
+}
+function sequence(value) {
+  check(Number.isSafeInteger(value) && value >= 0);
+  return value;
+}
+function parseSequence(text) {
+  check(typeof text === 'string' && /^(0|[1-9]\d*)$/.test(text),'USAGE');
+  return sequence(Number(text));
+}
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const pairLimit = 2*fileLimit + 4096;
+function load(file,max) {
+  const stat = storage(() => lstatSync(file));
+  check(stat.isFile(),'LOCK_STORAGE');
+  check(stat.size <= max,'BUDGET');
+  const text = storage(() => readFileSync(file,'utf8'));
+  return guard('VALIDATION',() => JSON.parse(text));
+}
+function verifyPair(state) {
+  const {format,generation,committed,staged,checksum} = state;
+  check(format === 'paired-v1' && typeof generation === 'string' && generation.length === 36);
+  check(checksum === digest({format,generation,committed,staged}));
+  const {inventory,sequence:base} = committed;
+  sequence(base);
+  const args = inventory.repositories.map(({repo,branch}) => branch === null ? repo : `${repo}@${branch}`);
+  validateCursor(scopesFor(args),inventory);
+  check(same(inventory,cursor(inventory)));
+  if (staged !== null) {
+    const {cutoff,report} = staged;
+    check(sequence(cutoff) >= base && report.since === inventory.start);
+    validateCursor(scopesFor(args),report);
+    check(report.start > inventory.start,'CURSOR_TIMESTAMP');
+    report.repositories.forEach((row,i) => {
+      const prior = inventory.repositories[i];
+      check(row.id === prior.id,'CURSOR_IDENTITY');
+      check(same(row,compare(prior,row,report.since)),'RECONCILIATION');
+    });
+  }
+}
+
+// The checksum is also the CAS token. A fresh generation prevents token reuse
+// even after restoring the same seed. This is not authentication of local files.
+export function paired(action,file,params,read=github) {
+  check(['seed','stage','commit'].includes(action) && file && !file.startsWith('-'),'USAGE');
+  const pending = file+'.pending';
+  const fd = storage(() => openSync(pending,'wx',0o600));
+  let renamed = false;
+  try {
+    try {
+      let committed, staged = null;
+      if (action === 'seed') {
+        const [seq,source,...args] = params;
+        check(source && !source.startsWith('-'),'USAGE');
+        check(!storage(() => lstatSync(file,{throwIfNoEntry:false})),'LOCK_STORAGE');
+        const seed = load(source,fileLimit);
+        const since = guard('VALIDATION',() => validateCursor(scopesFor(args),seed));
+        check(since < new Date().toISOString().slice(0,19)+'Z','CURSOR_TIMESTAMP');
+        committed = {sequence:parseSequence(seq),inventory:cursor(seed)};
+      } else {
+        const state = load(file,pairLimit);
+        guard('VALIDATION',() => verifyPair(state));
+        committed = state.committed;
+        if (action === 'stage') {
+          const [seq,...args] = params;
+          const cutoff = parseSequence(seq);
+          check(!state.staged && cutoff >= committed.sequence,'RECONCILIATION');
+          const report = collectReport(args,committed.inventory,read,false);
+          staged = {cutoff,report:JSON.parse(report)};
+        } else {
+          const [token,through] = params;
+          check(params.length === 2,'USAGE');
+          check(state.staged && state.checksum === token &&
+            parseSequence(through) === state.staged.cutoff,'RECONCILIATION');
+          committed = {sequence:state.staged.cutoff,inventory:cursor(state.staged.report)};
+        }
+      }
+      const body = {format:'paired-v1',generation:randomUUID(),committed,staged};
+      const json = JSON.stringify({...body,checksum:digest(body)})+'\n';
+      check(Buffer.byteLength(json) <= pairLimit,'BUDGET');
+      storage(() => { writeFileSync(fd,json); fsyncSync(fd); });
+    } finally {
+      storage(() => closeSync(fd));
+    }
+    storage(() => renameSync(pending,file));
+    renamed = true;
+    guard('DURABILITY',() => {
+      const dir = openSync(dirname(file),'r');
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    });
+  } finally {
+    if (!renamed) storage(() => unlinkSync(pending));
+  }
+}
+
 if (import.meta.main) {
   try {
-    if (process.argv[2] === '--brief') guard('OUTPUT',() => writeFileSync(1,briefFile(process.argv[3],process.argv.slice(4))));
+    if (process.argv[2] === '--paired') paired(process.argv[3],process.argv[4],process.argv.slice(5));
+    else if (process.argv[2] === '--brief') guard('OUTPUT',() => writeFileSync(1,briefFile(process.argv[3],process.argv.slice(4))));
     else if (process.argv[2] === '--compare') guard('OUTPUT',() => writeFileSync(1,compareFile(process.argv[3],process.argv.slice(4))));
     else run(process.argv[2],process.argv.slice(3));
   }
   catch (error) {
     const code = reasons.get(error) ?? 'VALIDATION';
     const usage = code === 'USAGE' ? ' Usage: teneral-github-inventory [--compare|--brief] FILE OWNER/REPO[@BRANCH] ...' : '';
-    console.error(`Inventory failed [${code}]; no checkpoint advanced.${usage}`);
+    if (code === 'DURABILITY') console.error('Inventory failed [DURABILITY]; replacement visible, check state before retry.');
+    else console.error(`Inventory failed [${code}]; no checkpoint advanced.${usage}`);
     process.exitCode = 1;
   }
 }

@@ -191,6 +191,40 @@ repository (`/repos/owner/name` or `/repositories/ID`), page size and filters;
 query order may differ. Raw GitHub bodies and diagnostics
 aren't included in reports. Offline tests: `bun test github/inventory.test.ts`.
 
+### Opt-in paired recovery
+
+Use a separate durable path in a trusted private directory. Only `stage` reads
+GitHub. The caller owns a single external event stream (nonnegative safe integer
+sequences), its retention and reconciliation. Example:
+
+```sh
+# Missing file only: restore a known-good v1 inventory paired with sequence 40.
+teneral-github-inventory --paired seed ./pair.json 40 ./known.json example/project@main
+# Pin the external high-water mark BEFORE scanning; do not chase later arrivals.
+teneral-github-inventory --paired stage ./pair.json 47 example/project@main
+# Read pair.json once. Reconcile (40,47] against staged.report and persist effects.
+# Only then acknowledge using checksum from THAT read and the exact cutoff:
+teneral-github-inventory --paired commit ./pair.json "$checksum" 47
+```
+
+Each successful command replaces the file, with no stdout. `committed` holds
+`inventory` (cursor fields only) and `sequence`. `staged` is null or one
+`{cutoff,report}` with the full default report. Stage uses the committed start,
+requires a nondecreasing cutoff and refuses to replace a candidate. Resume it
+from disk after interruption; replay effects idempotently. Commit checks the
+file's generation-specific `checksum` and cutoff under lock, promotes both
+cursors together and clears the stage. It is an **attestation**, not proof of
+event coverage. On gaps or missing evidence, stop. A disappeared thread without
+closure in `since` fails reconciliation even if an external event claims closure.
+
+No implicit baseline. Restore a backup or explicitly seed from a verified older
+pair and replay; seed checks cursor structure and scope, not historical coverage.
+The checksum detects accidental changes, not malicious edits or rollback.
+Use a local filesystem supporting exclusive create, atomic rename and file and
+directory fsync (pair bound: 24 MiB + 4 KiB). After a crash, inspect the file;
+remove `.pending` only after ruling out a writer; never promote it manually.
+`DURABILITY` means rename succeeded but directory sync was not confirmed.
+
 ## Opt-in Actions run reconciliation
 
 Use a **separate** private checkpoint, not an inventory file. This is a read-only
