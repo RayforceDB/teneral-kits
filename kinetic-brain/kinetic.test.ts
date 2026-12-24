@@ -1900,3 +1900,27 @@ test('draft_consolidate distinguishes non-dispatch and refusals from lost outcom
     expect(calls).toBe(before + 1);
   }
 });
+
+test('explicit outcomes survive mixed plans and links, or refuse before writing', async () => {
+  const { hub, tool } = brain();
+  const pr = { ref: 'octo/proj#7', condition: 'pr_merged', base: 'dev' };
+  const task = { ref: 'task:9', condition: 'task_success' };
+  const plan = { repo: 'octo/proj', number: 8, role: 'docs', why: 'after delivery', after: [pr, task, 'plan:2'] };
+  const edge = { from: pr.ref, to: 'octo/proj#8', kind: 'blocks', why: plan.why, condition: pr.condition, base: pr.base };
+  hub.answers.set('item_plan', a => ({ plan: 'plan:3', outcomes: [{ status: 'pending', ...pr }], ...a }));
+  hub.answers.set('link', a => ({ edge: { ...a, outcome: { status: 'terminal_unsatisfied' } } }));
+  await expect(tool('kinetic_link').run(edge)).resolves.toContain('terminal_unsatisfied');
+  expect(lastCall(hub, 'link')?.args).toEqual(edge);
+  await expect(tool('kinetic_plan').run(plan)).resolves.toContain('pending');
+  expect(lastCall(hub, 'item_plan')?.args).toEqual(plan);
+  const old = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['outcomes'] });
+  cleanup.push(old.stop);
+  const y = brain({ hub: old });
+  await expect(y.tool('kinetic_link').run(edge)).rejects.toThrow('Nothing sent');
+  await expect(y.tool('kinetic_plan').run(plan)).rejects.toThrow('Nothing sent');
+  await expect(y.tool('kinetic_link').run({ ...edge, kind: 'fixes' })).rejects.toThrow('Only blocks');
+  for (const bad of [{ ...pr, base: '' }, { ...task, base: 'dev' }, { ...task, ref: pr.ref }, { ...pr, ref: task.ref }])
+    await expect(y.tool('kinetic_plan').run({ ...plan, after: [bad] })).rejects.toThrow('exact base');
+  expect(lastCall(old, 'item_plan')).toBeUndefined();
+  expect(lastCall(old, 'link')).toBeUndefined();
+});
