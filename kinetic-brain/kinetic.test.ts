@@ -1793,3 +1793,110 @@ test('node notices: only contiguous private hub notes with consistent wire ident
   for (const id of keep) expect(text).toContain(`See lead_actions #${id}.`);
   for (const id of valid) expect(text).not.toContain(`See lead_actions #${id}.`);
 });
+
+test('draft_consolidate forwards only the mark and preserves the hub’s full pins, including already', async () => {
+  const { b } = brain();
+  const args = { repo: 'octo/proj', number: 3, supersedes: [9, 8, 9], why: 'Carries both fixes' };
+  const sources = [8, 9].map(number => ({ number, head: String(number).repeat(40) }));
+  const mark = { repo: 'Octo/proj', number: 3, draft: 1, revision: 2, sources };
+  const calls: unknown[] = [];
+  let reply: unknown;
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    calls.push(JSON.parse(String(init?.body)).params);
+    if (!reply) throw new Error('lost');
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } });
+  }) as typeof fetch });
+  const tool = k.tools.find(t => t.spec.name === 'kinetic_draft_consolidate')!;
+  expect(tool.scripted).toBeUndefined();
+  expect(tool.idempotent).toBeUndefined();
+  expect(tool.spec.parameters).toMatchObject({ additionalProperties: false, required: ['repo', 'number', 'supersedes', 'why'],
+    properties: { why: { maxLength: 500 }, supersedes: { minItems: 1, maxItems: 20, items: { type: 'integer', minimum: 1 } } } });
+  for (const change of [{ repo: 'bad' }, { number: '3' }, { number: 0 }, { why: ' ' }, { why: 'x'.repeat(501) },
+    { revision: 2 }, ...[undefined, [], Array(21).fill(1), ['9'], [0], [1.5], [2 ** 53], sources].map(supersedes => ({ supersedes }))])
+    await expect(tool.run({ ...args, ...change })).rejects.toThrow();
+  expect(calls).toHaveLength(0);
+  reply = { ...mark, review_needed: true };
+  expect(JSON.parse(await tool.run(args))).toEqual(reply);
+  reply = { ...mark, already: true };
+  expect(JSON.parse(await tool.run({ ...args, full: true }))).toEqual(reply);
+  for (reply of [null, {}, { ...mark, already: true, sources: sources.slice(1) }, { ...mark, review_needed: true, sources: sources.map(s => ({ ...s, head: 'short' })) }])
+    await expect(tool.run(args)).rejects.toThrow('Do not retry: inspect kinetic_draft_status');
+  expect(calls).toEqual(Array(6).fill({ name: 'draft_consolidate', arguments: args }));
+});
+
+test('no publish fallback when the hub lacks draft_consolidate', async () => {
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['draft_consolidate'] });
+  cleanup.push(hub.stop);
+  const mark = brain({ hub }).tool('kinetic_draft_consolidate');
+  await expect(mark.run({ repo: 'octo/proj', number: 3, supersedes: [9], why: 'Carries #9' })).rejects.toThrow('this hub has no draft_consolidate');
+  expect(hub.calls.map(c => c.tool)).toEqual(['draft_consolidate']);
+});
+
+test('oversized draft_status retains consolidation and review evidence (Kinetic v1.11.25 DraftStatus)', async () => {
+  const { b } = brain();
+  const issue = { repo: 'octo/proj', number: 3 };
+  const sources = Array.from({ length: 20 }, (_, i) => ({ number: 100 + i, head: i.toString(16).padStart(40, 'a') }));
+  const consolidation = { sources, revision: 6, after_task: 70, why: 'Carries the series', by: { lead: 'brain' } };
+  const revisions = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, task: String(65 + i), by: ['writer'], created_at: i,
+    files: Array.from({ length: 100 }, (_, j) => `src/components/feature-${i}/component-${j}.ts`) }));
+  const verdicts = [{ role: 'review', task: '69', state: 'done', verdict: 'approve', by: 'reader', current: false }];
+  const blockers = [{ kind: 'consolidation-unreviewed', detail: 'No review since the mark approved revision 8' }];
+  const status = { ...issue, draft: 1, state: 'open', base_ref: 'main', base: null, pull_url: null, published_rev: null,
+    revision: 8, revisions, required_roles: [], verdicts, running: [], blockers, ready: false, consolidation,
+    rounds: { budget: 10, granted: 0, used: 8, left: 2, question: null }, overlaps: [], ci: null, github_rounds: [] };
+  expect(JSON.stringify(status).indexOf('"consolidation"')).toBeGreaterThan(20_000);
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    expect(JSON.parse(String(init?.body)).params).toEqual({ name: 'draft_status', arguments: issue });
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(status) }] } });
+  }) as typeof fetch });
+  const tool = k.tools.find(t => t.spec.name === 'kinetic_draft_status')!;
+  const read = async () => {
+    const text = await tool.run({ ...issue, full: true });
+    expect(text.length).toBeLessThanOrEqual(20_000);
+    return JSON.parse(text);
+  };
+  expect(await read()).toEqual({ ...issue, draft: 1, state: 'open', revision: 8, ready: false, truncated: true,
+    consolidation, consolidation_unreviewed: true, required_roles: [], verdicts, running: [], blockers });
+  blockers.unshift({ kind: 'held', detail: 'x'.repeat(21_000) });
+  expect(await read()).toMatchObject({ consolidation: { sources, revision: 6, after_task: 70 }, revision: 8,
+    consolidation_unreviewed: true, review_details_truncated: true, verdicts });
+  blockers.length = 0;
+  status.ready = true;
+  verdicts[0] = { ...verdicts[0]!, task: '73', current: true };
+  expect(await read()).toMatchObject({ consolidation, consolidation_unreviewed: false, ready: true, verdicts });
+  revisions.forEach(r => { r.files = []; });
+  expect(await read()).toEqual(status);
+});
+
+test('draft_consolidate distinguishes non-dispatch and refusals from lost outcomes without retry', async () => {
+  const { b } = brain();
+  const args = { repo: 'octo/proj', number: 3, supersedes: [9], why: 'Carries #9' };
+  const uncertain = 'Consolidation outcome uncertain. Do not retry: inspect kinetic_draft_status';
+  const cases: [Response | Error, string][] = [
+    [new Response(null, { status: 401 }), 'the hub does not know'],
+    [new Response(null, { status: 429 }), 'slow down (429)'],
+    [Response.json({ error: { code: -32602, message: 'invalid sources' } }), 'the hub refused: invalid sources'],
+    [Response.json({ result: { isError: true, content: [{ type: 'text', text: 'already published' }] } }), 'the hub refused: already published'],
+    [new Error('Method not found'), uncertain],
+    [Response.json({ error: { message: 'Unknown tool' } }, { status: 503 }), uncertain],
+    [new Response('not JSON'), uncertain],
+    [Response.json({ result: { content: [{ type: 'text', text: '{}' }] } }), uncertain],
+  ];
+  let calls = 0;
+  let reply: Response | Error = new Error('unexpected dispatch');
+  const request = (async () => {
+    calls++;
+    if (reply instanceof Error) throw reply;
+    return reply;
+  }) as typeof fetch;
+  const mark = (core: typeof b.core) => kinetic({ core, fetch: request }).tools.find(t => t.spec.name === 'kinetic_draft_consolidate')!;
+  await expect(mark({ ...b.core, setting: () => undefined }).run(args)).rejects.toThrow('no Kinetic hub is set up');
+  expect(calls).toBe(0);
+  const tool = mark(b.core);
+  for (const [response, message] of cases) {
+    const before = calls;
+    reply = response;
+    await expect(tool.run(args)).rejects.toThrow(message);
+    expect(calls).toBe(before + 1);
+  }
+});

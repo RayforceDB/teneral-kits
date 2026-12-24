@@ -151,6 +151,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
 | `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
 | `kinetic_draft_breaking` | `draft_breaking` | Before first publication, mark obsolete migration lines as superseded by other pinned lines |
+| `kinetic_draft_consolidate` | `draft_consolidate` (1.11.8) | Pin the PRs an unpublished issue draft replaces before review; no GitHub write |
 | `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
 | `kinetic_draft_round` | `draft_round` (1.3) | A fix round on a draft's pull request, from its failing `checks` or from `review` threads, with `why` |
 | `kinetic_ask` | `ask` (1.2) | Ask a person (`who`: a login, `operators` or `maintainers`) a question, with `options`, in a `room`, the item's room from `repo` and `number`, or a `task`'s; it goes to their Needs you, and the answer wakes the lead |
@@ -200,6 +201,18 @@ e.g. `"2140"`). The hub checks for a completed, current review approving that ex
 RAN/CHECKED evidence after the last correction. The hub checks again at operator approval.
 If the head moves, the PR blocks again: get a new review and propose again. If the hub does
 not advertise both fields, upgrade it; never retry without the pair.
+
+For a consolidation, before assigning review call `kinetic_draft_consolidate` with `repo`, issue
+`number`, `supersedes` (1–20 of Kinetic’s open PR numbers in that repo) and `why` (1–500 characters).
+The hub pins live heads, closes nothing and disables autopublish. Check `kinetic_draft_status`
+(`full: true`, `consolidation.sources`); if the answer was lost, inspect rather than retry.
+For oversized marked drafts, `full: true` returns a `truncated` recovery view with the pins,
+mark revision and `after_task`, current `revision`, `ready` and the hub’s `consolidation_unreviewed`
+blocker flag. Review details may be incomplete when `review_details_truncated` is set.
+The same set at the same heads returns `already`. Changing the set or pinning a moved head starts
+review over: only a review assigned after the mark approving the current revision counts. Once ready,
+first publish with exactly those PR numbers in `supersedes`, still at those heads. Once publication
+starts the pins are fixed; if it failed and pins must change, give a fix round and mark the new revision.
 
 Before first publication, if one writer report supersedes another's migration advice, read
 `kinetic_draft_status` with `full: true`. Give `kinetic_draft_breaking` the `repo`, issue `number`,
