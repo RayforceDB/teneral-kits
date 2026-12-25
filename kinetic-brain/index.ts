@@ -1,3 +1,4 @@
+import { patchFile } from './patch';
 import { actionsBrief, backlogBrief, brief, decisionsBrief, eventsBrief, findingsBrief, itemsBrief, prBrief, prsBrief, rolesBrief, roomBrief, taskBrief, tasksBrief } from './brief';
 import { board, connection, HubRefusal, isLead, mcp, originOf, roomOfItem, WAKE_MS, type Core, type TaskView } from './hub';
 import { watchJournal } from './health';
@@ -29,6 +30,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 
 /** The version of Kinetic that brought a hub tool, and what it brought, for what an older hub is told it lacks. */
 const SINCE: Record<string, [string, string]> = {
+  task_patch_read: ['1.11.12', 'whole stored patch reads'],
   draft_consolidate: ['1.11.8', 'pinning consolidation sources before review'],
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
@@ -507,13 +509,18 @@ export function kinetic(o: KitOptions) {
     {
       spec: {
         name: 'kinetic_task',
-        description: 'One task in brief: its card, instructions, attempts (who, outcome), the last of its thread and of what its agents said and did. `full`: the whole card as JSON with the journal summarised (counts and the last entries); `patch` adds the patch. `launches: true` overrides both: JSON with only id and observed node launch receipts (agent, attempt, recovery). Missing receipts do not rule out a launch.',
-        parameters: obj({ id: taskId, full: B, patch: B, launches: B }, ['id']),
+        description: 'One task in brief: its card, instructions, attempts (who, outcome), the last of its thread and of what its agents said and did. `full`: the whole card as JSON with the journal summarised (counts and the last entries); `patch` adds a preview. `patchFile: true` instead returns only JSON with path to a private temporary file of the exact stored patch and verified digest, byte count and ref metadata; inspect before use and remove after. Cannot combine with `launches`. `launches: true` overrides both: JSON with only id and observed node launch receipts (agent, attempt, recovery). Missing receipts do not rule out a launch.',
+        parameters: obj({ id: taskId, full: B, patch: B, launches: B, patchFile: B }, ['id']),
       },
       idempotent: true, scripted: true,
       run: async (args, _ctx, signal) => {
         if (isRow(args) && 'launches' in args && typeof args.launches !== 'boolean') throw new Error('launches must be a boolean');
-        const a = picked(args, obj({ id: S, full: B, patch: B, launches: B }, ['id']));
+        const a = picked(args, obj({ id: S, full: B, patch: B, launches: B, patchFile: B }, ['id']));
+        if (isRow(args) && 'patchFile' in args && typeof args.patchFile !== 'boolean') throw new Error('patchFile must be a boolean');
+        if (a.patchFile === true) {
+          if (a.launches === true) throw new Error('Choose either patchFile or launches');
+          return patchFile(a.id, page => newer('task_patch_read', page, 'patch: true is only a preview.', signal), signal);
+        }
         if (a.launches === true && typeof a.id !== 'string') throw new Error('expected a task id');
         const t = await hub.call('task_get', { id: a.id, journal: true }, signal);
         if (a.launches === true) return JSON.stringify({ id: a.id, launches: launchReceipts(isRow(t) ? t.journal : undefined) });

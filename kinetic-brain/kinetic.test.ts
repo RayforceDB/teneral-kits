@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { afterEach, expect, test } from 'bun:test';
-import { readFileSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fakeHub } from './fake-hub';
 import { contextOf, kinetic, summary } from './index';
 import { CURSOR_KIND, originOf, reader } from './hub';
@@ -1963,4 +1965,55 @@ test('kinetic_task launches ignores malformed receipts and never falls back to t
     hub.answers.set('task_get', () => answer);
     expect(JSON.parse(await tool('kinetic_task').run({ id: '7', launches: true }))).toEqual({ id: '7', launches: [] });
   }
+});
+
+test('patchFile pins byte pages and exports the exact patch privately, without task_get or journal text', async () => {
+  const { b } = brain();
+  const limit = 192 * 1024;
+  const patch = Buffer.from('x'.repeat(limit - 1) + '🍏\n' + 'y'.repeat(8000) + '\r\n');
+  const digest = 'sha256:' + createHash('sha256').update(patch).digest('hex');
+  const meta = { task: 3338, state: 'done', attempt: 2, repo: 'a/b', kind: 'pr', number: 9,
+    ref: 'a'.repeat(40), ref_is_commit: true, base: 'main', draft: 5, draft_rev: 1,
+    relative_to: 'draft_revision', bytes: patch.length, digest };
+  const calls: unknown[] = [];
+  let change = {};
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    const params = JSON.parse(String(init?.body)).params;
+    calls.push(params);
+    const offset = params.arguments.offset;
+    const chunk = patch.subarray(offset, offset + limit);
+    const eof = offset + chunk.length === patch.length;
+    const page = { ...meta, offset, length: chunk.length, next: eof ? null : limit, eof,
+      encoding: 'base64', data: chunk.toString('base64'), ...(offset ? change : {}) };
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(page) }] } });
+  }) as typeof fetch });
+  const tool = k.tools.find(t => t.spec.name === 'kinetic_task')!;
+  expect(tool.spec.parameters).toMatchObject({ additionalProperties: false, properties: { patchFile: { type: 'boolean' } } });
+  const run = () => tool.run({ id: 3338, patchFile: true, full: true, patch: true });
+  const { path, ...result } = JSON.parse(await run());
+  cleanup.push(() => rmSync(dirname(path), { recursive: true, force: true }));
+  expect(result).toEqual(meta);
+  expect(calls).toEqual([{ name: 'task_patch_read', arguments: { id: '3338', offset: 0, limit } },
+    { name: 'task_patch_read', arguments: { id: '3338', offset: limit, limit, digest } }]);
+  expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(execFileSync('bash', ['-c', 'cat -- "$1"', 'bash', path])).toEqual(patch);
+  const again = JSON.parse(await run());
+  cleanup.push(() => rmSync(dirname(again.path), { recursive: true, force: true }));
+  expect(again.path).not.toBe(path);
+  for (change of [{ task: 1 }, { digest: 'sha256:' + '0'.repeat(64) }, { ref: 'b'.repeat(40) }, { base: null },
+    { draft_rev: 2 }, { relative_to: 'ref' }, { ref_is_commit: false }, { bytes: patch.length + 1 }, { offset: 0 },
+    { length: 1 }, { next: limit }, { eof: false }, { data: '!!' }, { data: Buffer.alloc(patch.length - limit).toString('base64') }]) {
+    await expect(run()).rejects.toThrow(/metadata|Invalid|digest mismatch/);
+  }
+});
+
+test('patchFile rejects filenames, mixed modes and old hubs; no preview fallback', async () => {
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['task_patch_read'] });
+  cleanup.push(hub.stop);
+  const task = brain({ hub }).tool('kinetic_task');
+  await expect(task.run({ id: 1, patchFile: '/tmp/patch' })).rejects.toThrow('boolean');
+  await expect(task.run({ id: 1, patchFile: true, launches: true })).rejects.toThrow('either');
+  await expect(task.run({ id: 1, patchFile: true })).rejects.toThrow('1.11.12');
+  expect(hub.calls.map(c => c.tool)).toEqual(['task_patch_read']);
 });

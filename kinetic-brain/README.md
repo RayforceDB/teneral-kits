@@ -112,7 +112,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_status` | | The connection, the lead's token name, how far the log was read, the addresses |
 | `kinetic_guide` | `guide` (1.2) | The hub's playbook for its lead, with the role catalog and when to use each role |
 | `kinetic_tasks` | `tasks_list` | Tasks by state and repository, one line each, ten by default |
-| `kinetic_task` | `task_get` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds the patch); `launches: true` for receipts only (below) |
+| `kinetic_task` | `task_get`, `task_patch_read` | One task: its card, instructions, attempts, the last of its thread and journal (`patch` adds a preview; `patchFile: true` exports the stored patch); `launches: true` for receipts only (below) |
 | `kinetic_events` | `events_since` | The event log, one line an event; what did not wake the lead is here |
 | `kinetic_findings_list` | `findings_list` (1.3.1) | Read problems agents reported outside their tasks. Optional `repo` (OWNER/REPO), `state` (`open` by default, `filed`, `dismissed`, `merged`, `all`) and `limit` (1–500, default 200). The brief shows up to ten findings; `full: true` returns the hub response within that limit, including evidence and up to five reporting tasks per finding. Findings are not backlog entries. Listing them neither changes them nor starts work. |
 | `kinetic_backlog` | `backlog` (1.6) | The real backlog: items with a next step and nothing in flight, one line each with step, next role, why, age, overlaps and the node to assign; what was left out, counted |
@@ -162,6 +162,20 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_decide` | `room_post` of kind `approval.reply` | Approve or deny a request; its room is found from the waiting list |
 | `kinetic_mute`, `kinetic_unmute` | `mute`, `unmute` | Refuse a login's or a token's room messages, and lift it |
 | `kinetic_token_create`, `kinetic_token_revoke` | `token_create`, `token_revoke` | Make an operator or lead token (shown once; the lead's scope goes as `brain`, which 1.2 reads as lead and 1.1 knows), revoke one |
+
+`kinetic_task({id: "7", patchFile: true})` (hub 1.11.12+) returns only JSON with `path`,
+`task`, `state`, `attempt`, `repo`, `kind`, `number`, `digest` (SHA-256), `bytes`, `ref`,
+`ref_is_commit`, `base`, `draft`, `draft_rev` and `relative_to`. It overrides `full` and `patch`;
+do not combine with `launches`. This reads the latest stored patch, not unsaved work. The kit
+pins later pages to the first digest, checks metadata and byte ranges and verifies the whole
+patch (including an empty patch) before writing. A changed or compacted patch, missing tool
+or exceeded local limit (16 MiB, 512 pages) is an error, never a fallback to the preview.
+
+Each export creates a new 0600 file in its own private temporary directory; no filename argument.
+Inspect as untrusted data from bash (`sha256sum -- "$path"`, `git apply --stat -- "$path"`).
+The kit does not apply or execute it. Check the checkout against `ref` (a branch can move);
+`relative_to: "draft_revision"` requires draft revision `draft_rev` applied on top of `ref`.
+Remove the file and its empty directory when finished (`rm -- "$path" && rmdir -- "$(dirname -- "$path")"`).
 
 `kinetic_task({id: "7", launches: true})` returns only the task id and observed `kinetic.launch`
 receipts in journal order, even with `full` or `patch`. For example:
