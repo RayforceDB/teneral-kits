@@ -1,6 +1,6 @@
 {
   "name": "kinetic-brain",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "api": 2,
   "family": "acct",
   "description": "Lead a Kinetic hub (its brain before 1.2) at the least cost: the hub watches every event and does the routine (rules, rounds), and the lead is woken only for what needs its judgement (messages for it, approvals, a red default branch, a pull request ready to merge, a draft out of rounds, a task that keeps failing, what free agents do next, asked until it has answered), gathered into one line; everything else is set down quietly. Its tools answer in brief (full: true for the whole). It places the backlog the hub leaves to it with the best role and brief, holds merges on the hub, merges what is ready, asks people explicitly for their decisions, proposes roles for the operators, leaves the code to executors unless its owner says otherwise, and judges itself by outcomes.",
