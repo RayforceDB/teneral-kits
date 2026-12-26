@@ -18,6 +18,10 @@ function integrationQuery(withCI) {
   return query.replace('pullRequest(number:$pr) {', `nameWithOwner ${ids} pullRequest(number:$pr) {
     number headRepository { nameWithOwner ${ids} }
     baseRefName baseRefOid baseRef { target { oid } }
+    timelineItems(last:10,itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT,REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+      pageInfo { hasPreviousPage } nodes { __typename ... on AddedToMergeQueueEvent { id createdAt }
+        ... on RemovedFromMergeQueueEvent { id createdAt reason } }
+    }
     potentialMergeCommit { ${commitFields} }
     mergeQueueEntry { id position state baseCommit { oid } headCommit { ${commitFields} } }`);
 }
@@ -35,6 +39,39 @@ function commitEvidence(commit) {
   if (!Array.isArray(nodes) || nodes.length > 10 || totalCount !== nodes.length || pageInfo.hasNextPage !== false) throw Error();
   return {oid:oid(commit.oid),treeOid:oid(commit.tree.oid),parents:nodes.map(parent => oid(parent.oid))};
 }
+// Timeline entries are PR-wide. They do not prove which head or group ran.
+function queueHistory(timeline, queued) {
+  const events = [];
+  const nodes = timeline?.nodes;
+  let complete = timeline?.pageInfo?.hasPreviousPage === false && Array.isArray(nodes);
+  let active = false;
+  const seen = new Set();
+  if (Array.isArray(nodes) && nodes.length <= 10) {
+    for (const node of nodes) {
+      const kind = node?.__typename;
+      const removed = kind === 'RemovedFromMergeQueueEvent';
+      if ((!removed && kind !== 'AddedToMergeQueueEvent') || typeof node.id !== 'string' ||
+          !node.id || node.id.length > 255 || seen.has(node.id) || typeof node.createdAt !== 'string' ||
+          !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(node.createdAt) || !Number.isFinite(Date.parse(node.createdAt))) {
+        complete = false;
+        continue;
+      }
+      if (active !== removed || events.at(-1)?.createdAt > node.createdAt) complete = false;
+      active = !removed;
+      seen.add(node.id);
+      const event = {__typename:kind,id:node.id,createdAt:node.createdAt};
+      if (removed) {
+        event.reason = typeof node.reason === 'string' && /^[a-z_]{1,64}$/.test(node.reason) ? node.reason : null;
+        if (!event.reason) complete = false;
+      }
+      events.push(event);
+    }
+  } else complete = false;
+  if (active !== queued) complete = false;
+  const retryReview = events.some(e => e.reason === 'failed_checks') ? 'failed-checks' :
+    !complete ? 'incomplete' : events.length ? 'inspect-attempts' : 'no-history';
+  return {events,complete,retryReview};
+}
 function integrationFields(p, liveBaseOid, reviewedSha) {
   const baseRefOid = oid(p.baseRefOid);
   const potentialMergeCommit = commitEvidence(p.potentialMergeCommit);
@@ -50,7 +87,8 @@ function integrationFields(p, liveBaseOid, reviewedSha) {
     id:label(q.id), position:q.position, state:q.state,
     baseCommitOid:q.baseCommit === null ? null : oid(q.baseCommit.oid), headCommit:commitEvidence(q.headCommit)
   };
-  return {baseRefName:label(p.baseRefName),baseRefOid,liveBaseOid,baseMetadata,potentialMergeCommit,potentialMergeParents,mergeQueueEntry};
+  return {baseRefName:label(p.baseRefName),baseRefOid,liveBaseOid,baseMetadata,potentialMergeCommit,potentialMergeParents,mergeQueueEntry,
+    queueHistory:queueHistory(p.timelineItems,q !== null)};
 }
 function evidenceFields(repository, base, integration, withCI) {
   const p = repository.pullRequest;
