@@ -104,3 +104,31 @@ test('combining integration evidence with CI still requires a live base',async()
     expect(f.calls).toHaveLength(1);
   }
 });
+
+test('queue removal survives a green head and a later successful attempt (#3250)',async()=>{
+  const f=fixture();f.p.mergeQueueEntry=null;
+  const nodes=['00:40:37','00:56:18','01:11:21','01:21:41'].map((time,i)=>({
+    __typename:i%2?'RemovedFromMergeQueueEvent':'AddedToMergeQueueEvent',id:`E${i}`,
+    createdAt:`2026-12-26T${time}Z`,...(i%2?{reason:i===1?'failed_checks':'merged'}:{})
+  }));
+  for(const n of [2,4]){
+    f.p.timelineItems={pageInfo:{hasPreviousPage:false},nodes:nodes.slice(0,n)};
+    const r=await inspect(args,f.read);
+    expect(r.rollupStatus).toBe('clean');
+    expect(r.integration.queueHistory.retryReview).toBe('failed-checks');
+    expect(r.integration.queueHistory.events).toEqual(nodes.slice(0,n));
+  }
+  expect(f.calls[0][5]).toContain('REMOVED_FROM_MERGE_QUEUE_EVENT');
+});
+test('only complete empty history establishes no recorded queue attempts',async()=>{
+  const f=fixture();f.p.mergeQueueEntry=null;
+  const empty={pageInfo:{hasPreviousPage:false},nodes:[]};
+  for(const history of [undefined,null,{...empty,pageInfo:{hasPreviousPage:true}},{...empty,nodes:[null]},
+    {...empty,nodes:[{__typename:'RemovedFromMergeQueueEvent',id:'X',createdAt:'2026-12-26T00:56:18Z',reason:null}]}]){
+    f.p.timelineItems=history;
+    expect((await inspect(args,f.read)).integration.queueHistory.retryReview).toBe('incomplete');
+  }
+  f.p.timelineItems=empty;
+  expect((await inspect(args,f.read)).integration.queueHistory.retryReview).toBe('no-history');
+  expect((await inspect(args,async a=>{if(f.calls.length%2) f.p.timelineItems=null;return f.read(a)})).status).toBe('unknown');
+});

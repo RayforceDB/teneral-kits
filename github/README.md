@@ -69,6 +69,8 @@ Add `"integrationEvidence":true` to compare the live base branch tip with the PR
 
 The queue entry is separate. Its head can change without a change in position, and a group may contain other PRs. Neither the queue position nor a green PR rollup proves which tree ran or passed. The tool compares two observations, not an atomic snapshot. A stable observation is reported as `observed`, not merge approval.
 
+`integration.queueHistory` shows the last ten queue events for the PR, not necessarily this head. Before retrying, stop on `failed-checks`, `incomplete` or `inspect-attempts` and inspect the removal reasons and the corresponding merge-group runs, including earlier attempts. `no-history` means no recorded queue events, not authorization to enqueue. A later successful attempt does not erase a failure.
+
 Use this option alone to inspect integration when Actions lacks a PR association. Combining it with `ciRunId` requires both sets of evidence; an unassociated run is not evidence about the PR, even if the SHA matches.
 
 ### Optional Actions evidence
