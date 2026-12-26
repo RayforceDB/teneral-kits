@@ -62,7 +62,7 @@ test('verified Zulip pair binds namesake question, selection and direct delivery
     }
     await tell('Please DM Alex about lunch.', [1,7]);
     await expect(chatLookup.run({}, b.ctx)).rejects.toThrow('delivery unconfirmed');
-    await tell('zulip:9, skip.', [7,1]);
+    await tell('zulip:9', [7,1]);
     await expect(chatLookup.run({}, b.ctx)).rejects.toThrow();
     await expect(write({ user: '9' })).rejects.toThrow();
     expect(posts.map(p => p.to)).toEqual(['[7]']);
@@ -80,34 +80,34 @@ test('verified Zulip pair binds namesake question, selection and direct delivery
       }
       return route.key;
     };
-    // Both directory labels are Alex: neither an ordinal nor a relationship identifies one.
-    for (const ambiguous of ['the second one', 'my colleague']) {
+    // Neither an ordinal nor a relationship distinguishes namesakes. The old skip suffix is no longer a valid selection.
+    for (const ambiguous of ['the second one', 'my colleague', 'zulip:9, skip that part.']) {
       const key = await ask();
       expect((await tell(ambiguous, [1,7]))?.key).toBe(key);
       await expect(chatLookup.run({}, b.ctx)).rejects.toThrow();
       await expect(write({ user: '9' })).rejects.toThrow();
     }
     const key = await ask();
-    const answer = 'zulip:9, skip that part.';
+    const answer = 'zulip:9.';
     expect((await tell(answer, [1,7]))?.key).toBe(key);
     expect(JSON.parse(await chatLookup.run({}, b.ctx))).toEqual({ account: 'zulip:9' });
     for (const destination of [{ user: '7' }, { user: '8' }, { channel: '3', thread: 'other' }]) {
       await expect(write(destination)).rejects.toThrow('selected account');
     }
-    expect(posts.map(p => p.to)).toEqual(['[7]', '[7]', '[7]']);
+    expect(posts.map(p => p.to)).toEqual(['[7]', '[7]', '[7]', '[7]']);
     const contacts = { ...b.ctx, community: openCommunity(null, []) };
     confirm = false;
     await expect(write({ user: '9' })).rejects.toThrow();
     expect(await contact.run({}, contacts)).not.toContain('zulip:9');
     confirm = true;
     await write({ user: '9' });
-    for (const post of posts.slice(3)) expect(post).toMatchObject({ type: 'direct', to: '[9]', content: 'hello' });
+    for (const post of posts.slice(4)) expect(post).toMatchObject({ type: 'direct', to: '[9]', content: 'hello' });
     await expect(contact.run({ who: 'zulip:9', circle: 'colleague', words: answer }, contacts)).rejects.toThrow();
     await tell('a later turn', [1,7]);
     expect(await contact.run({}, contacts)).toContain('zulip:9');
     expect(await contact.run({ who: 'zulip:9' }, contacts)).toContain('in no circle');
     await expect(write({ user: '8' })).rejects.toThrow();
     await write({ user: '9' });
-    expect(posts.map(p => p.to)).toEqual(['[7]', '[7]', '[7]', '[9]', '[9]', '[9]']);
+    expect(posts.map(p => p.to)).toEqual(['[7]', '[7]', '[7]', '[7]', '[9]', '[9]', '[9]']);
   } finally { poller.stop(); b.dispose(); rmSync(b.dir, { recursive: true, force: true }); }
 });
