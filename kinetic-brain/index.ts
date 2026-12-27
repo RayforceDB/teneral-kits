@@ -101,6 +101,63 @@ const CONSOLIDATE = {
 };
 const positiveInt = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
 
+const reviewTask = { ...taskId, pattern: scopeReview.source };
+const reviewId = { ...I, minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
+const outcomes = ['addressed', 'obsolete', 'outstanding'];
+const disposition = {
+  task: { anyOf: [reviewTask, reviewId], description: 'Task of the prior finding' },
+  outcome: { ...S, enum: outcomes }, why: { ...S, pattern: '\\S', maxLength: 300 },
+};
+const claimFields = { task: reviewTask, head: { ...S, pattern: scopeHead.source, description: 'Full lowercase SHA of the task and live PR head' } };
+const completeFields = {
+  task: reviewTask, review_id: { ...reviewId, description: 'GitHub review id from #pullrequestreview-ID' },
+  dispositions: { type: 'array', maxItems: 50, items: obj(disposition, Object.keys(disposition)) },
+};
+
+// Never let picked() stringify a task, drop a disposition, or infer one from a finding.
+function reviewArgs(args: unknown, claim: boolean): Row {
+  const fields = claim ? claimFields : completeFields;
+  if (!isRow(args) || Object.keys(args).some(k => k !== 'full' && !Object.hasOwn(fields, k))) throw new Error('unexpected review arguments');
+  if ('full' in args && typeof args.full !== 'boolean') throw new Error('full must be a boolean');
+  const { task, head, review_id, dispositions } = args;
+  if (typeof task !== 'string' || !scopeReview.test(task)) throw new Error('task must be a positive task ID string (1–15 digits)');
+  if (claim) {
+    if (typeof head !== 'string' || !scopeHead.test(head)) throw new Error('head must be a full lowercase commit SHA');
+    return { task, head };
+  }
+  if (!positiveInt(review_id)) throw new Error('review_id must be a positive safe integer');
+  if (!('dispositions' in args)) return { task, review_id };
+  if (!Array.isArray(dispositions) || dispositions.length > 50) throw new Error('dispositions must be an array of at most 50 entries');
+  const seen = new Set<string>();
+  return { task, review_id, dispositions: Array.from(dispositions, d => {
+    if (!isRow(d) || Object.keys(d).some(k => !Object.hasOwn(disposition, k))) throw new Error('unexpected disposition fields');
+    if (!positiveInt(d.task) && !(typeof d.task === 'string' && scopeReview.test(d.task))) throw new Error('invalid disposition task');
+    // The hub indexes these by task. A later entry must not silently overwrite outstanding.
+    if (seen.has(String(d.task))) throw new Error('duplicate disposition task');
+    seen.add(String(d.task));
+    if (typeof d.outcome !== 'string' || !outcomes.includes(d.outcome)) throw new Error('outcome must be addressed, obsolete or outstanding');
+    if (typeof d.why !== 'string' || !d.why.trim() || d.why.length > 300) throw new Error('each disposition needs why (1–300 characters)');
+    return { task: d.task, outcome: d.outcome, why: d.why };
+  }) };
+}
+
+function reviewReceipt(v: unknown, sent: Row): boolean {
+  if (!isRow(v) || v.task !== sent.task || ('already' in v && v.already !== true)) return false;
+  if ('head' in sent) {
+    if (v.head !== sent.head || typeof v.login !== 'string' || !v.login.trim()) return false;
+    // A repeat claim answers only task, head, login and already, not an empty findings list.
+    if (v.already) return !('prior_findings' in v);
+    return Array.isArray(v.prior_findings) && v.prior_findings.every(f => isRow(f) && typeof f.task === 'string'
+      && scopeReview.test(f.task) && typeof f.role === 'string' && typeof f.where === 'string');
+  }
+  if (v.state !== 'done' || (v.verdict !== 'approve' && v.verdict !== 'changes')) return false;
+  if (v.already) return !('review' in v);
+  return isRow(v.review) && v.review.id === sent.review_id && typeof v.review.by === 'string' && !!v.review.by.trim()
+    && typeof v.review.url === 'string' && !!v.review.url.trim() && Array.isArray(v.dispositions)
+    && v.dispositions.every(d => isRow(d) && typeof d.source === 'string' && scopeReview.test(d.source)
+      && typeof d.outcome === 'string' && outcomes.includes(d.outcome) && !(v.verdict === 'approve' && d.outcome === 'outstanding'));
+}
+
 // In DraftStatus, revisions (including file lists) precede the mark and review evidence.
 // Keep oversized recovery JSON parseable. Never infer approval from a stale verdict.
 function draftStatus(args: unknown, status: unknown): string {
@@ -404,6 +461,27 @@ export function kinetic(o: KitOptions) {
     try { return await hub.call(hubTool, args, signal); } catch (err) { throw older(err, hubTool, instead); }
   };
 
+  function reviewHandoff(name: 'review_claim' | 'review_complete', description: string): Tool {
+    const claim = name === 'review_claim';
+    return {
+      spec: { name: `kinetic_${name}`, description, parameters: claim ? obj(claimFields, ['task', 'head']) : obj(completeFields, ['task', 'review_id']) },
+      run: async (args, _ctx, signal) => {
+        const sent = reviewArgs(args, claim);
+        let result: unknown;
+        try { result = await hub.call(name, sent, signal); }
+        catch (err) {
+          if (err instanceof HubRefusal) {
+            if (/Unknown tool|Method not found/i.test(err.message)) throw new Error(`this hub has no ${name}: upgrade to a hub with independent review handoff (Kinetic #419).`);
+            throw err;
+          }
+        }
+        if (!reviewReceipt(result, sent)) throw new Error(`${name} outcome uncertain. Do not retry: inspect kinetic_task ${sent.task}, the item room and kinetic_pr_status.`);
+        // Keep findings and dispositions together, not a generic brief of the first few entries.
+        return clip(JSON.stringify(result, null, isRow(args) && args.full ? 1 : 0));
+      },
+    };
+  }
+
   function draftControl(name: 'draft_hold' | 'draft_release', description: string): Tool {
     const holding = name === 'draft_hold';
     const fields = { repo, number, ...(holding ? { why: { type: 'string', maxLength: 500, description: 'What must be settled before publication' } } : {}) };
@@ -589,7 +667,7 @@ export function kinetic(o: KitOptions) {
     {
       spec: {
         name: 'kinetic_lead_actions',
-        description: 'What only you take further (Kinetic 1.11.11), whatever the backlog holds: a draft out of rounds, an undecided last result, an approved draft held or blocked that a merge overtook, a possible fix elsewhere, a refused plan, a task no node may take. Each with why, evidence, what it waits on and its next step. Read it when agents are free and the backlog is empty, and where the hub says "see lead_actions". Settle each: kinetic_draft_round, kinetic_give, kinetic_plan, kinetic_backlog_decide, kinetic_release or kinetic_ask. `ack` (an id) records only that you saw it; it stays until it is settled.',
+        description: 'What only you take further (Kinetic 1.11.11), whatever the backlog holds: a draft out of rounds, an undecided last result, an approved draft held or blocked that a merge overtook, a possible fix elsewhere, a refused plan, a task no node may take. Each with why, evidence, what it waits on and its next step. Read it when agents are free and the backlog is empty, and where the hub says "see lead_actions". Settle each: kinetic_review_claim for author-excluded, kinetic_draft_round, kinetic_give, kinetic_plan, kinetic_backlog_decide, kinetic_release or kinetic_ask. `ack` (an id) records only that you saw it; it stays until it is settled.',
         parameters: obj({ ack: { ...I, minimum: 1, description: 'The id of one of them, to record that you have seen it' } }),
       },
       idempotent: true, scripted: true,
@@ -753,6 +831,8 @@ export function kinetic(o: KitOptions) {
       },
     },
     passing('kinetic_reopen_item', 'item_reopen', 'Reopen a closed issue or pull request on GitHub (a merged one stays merged). For a task, kinetic_reopen.', obj({ repo, number }, ['repo', 'number'])),
+    reviewHandoff('review_claim', 'Lead only: claim the review from kinetic_lead_actions author-excluded at its exact live head. Requires a linked non-author GitHub login. Reserves the task across restarts until completion, cancellation, reopening or a push. Keep prior_findings for kinetic_review_complete; already does not repeat them. Never retry an uncertain write.'),
+    reviewHandoff('review_complete', 'Finish the same claimed task with a submitted GitHub review at the live claimed head by your linked account or a maintainer, never the author. APPROVED or CHANGES_REQUESTED determines the verdict. Approval must say what was checked and resolve every prior finding: DISPOSITION: <task> addressed|obsolete — why in the review, or supply explicit dispositions for omissions. Outstanding in either blocks approval. Posts nothing; holds and checks remain. Never retry an uncertain write.'),
     passing('kinetic_review', 'item_review', 'Review a pull request on GitHub, as the hub\'s App: APPROVE, REQUEST_CHANGES or COMMENT, with `body` (required unless approving) saying what was checked or what must change. GitHub does not let the App approve its own pull requests; people review those.',
       obj({ repo, number, event: { type: 'string', enum: ['APPROVE', 'REQUEST_CHANGES', 'COMMENT'] }, body: S }, ['repo', 'number', 'event'])),
     passing('kinetic_labels', 'item_labels', 'Add and remove labels on an issue or pull request, any labels (bug, duplicate, good first issue, ...); one GitHub lacks is made. Labels ask agents for nothing, a kinetic one neither: work is given with kinetic_give and taken back with kinetic_withdraw.',
