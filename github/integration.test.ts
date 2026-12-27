@@ -11,6 +11,7 @@ function fixture(){
   const p:any={number:7,headRepository:{nameWithOwner:'fork/project',databaseId:20},headRefOid:head,
     state:'OPEN',isDraft:false,mergeable:'MERGEABLE',mergeStateStatus:'CLEAN',reviewDecision:'APPROVED',
     commits:{nodes:[{commit:{oid:head,statusCheckRollup:{contexts}}}]},
+    mergeCommit:null,closingIssuesReferences:{nodes:[],totalCount:0,pageInfo:{hasNextPage:false}},
     baseRefName:'main',baseRefOid:live,baseRef:{target:{oid:live}},potentialMergeCommit:commit('e'.repeat(40),live,head),
     mergeQueueEntry:{id:'MQE_1',position:2,state:'AWAITING_CHECKS',baseCommit:{oid:old},headCommit:commit('f'.repeat(40),old)}};
   const repository={nameWithOwner:args.repo,databaseId:10,pullRequest:p};
@@ -131,4 +132,29 @@ test('only complete empty history establishes no recorded queue attempts',async(
   f.p.timelineItems=empty;
   expect((await inspect(args,f.read)).integration.queueHistory.retryReview).toBe('no-history');
   expect((await inspect(args,async a=>{if(f.calls.length%2) f.p.timelineItems=null;return f.read(a)})).status).toBe('unknown');
+});
+
+test('actual squash and visible issue states are independent of test merge and queue',async()=>{
+  const f=fixture();
+  Object.assign(f.p,{state:'MERGED',mergeQueueEntry:null,mergeCommit:commit(old,live),
+    closingIssuesReferences:{totalCount:2,pageInfo:{hasNextPage:false},nodes:[
+      {repository:{nameWithOwner:args.repo},number:8,state:'CLOSED',stateReason:'COMPLETED'},
+      {repository:{nameWithOwner:'other/project'},number:8,state:'OPEN',stateReason:null}]}});
+  expect(await inspect(args,f.read)).toMatchObject({status:'observed',rollupStatus:'not-clean',integration:{
+    mergeCommit:{oid:old,treeOid:tree,parents:[live]},potentialMergeCommit:{parents:[live,head]},
+    closingIssues:{complete:true,totalCount:2,issues:[{repo:args.repo,number:8,state:'CLOSED',stateReason:'COMPLETED'},
+      {repo:'other/project',number:8,state:'OPEN',stateReason:null}]}}});
+  expect(f.calls[0][5]).toContain('closingIssuesReferences(first:20)');
+  expect(f.calls[0][5]).toContain('mergeCommit {');
+});
+test('missing merge, partial references, contradictory totals and changing closure',async()=>{
+  const f=fixture(); const links=f.p.closingIssuesReferences;
+  links.nodes=[{repository:{nameWithOwner:args.repo},number:8,state:'OPEN',stateReason:null}];
+  links.totalCount=21; links.pageInfo.hasNextPage=true;
+  expect((await inspect(args,f.read)).integration).toMatchObject({mergeCommit:null,closingIssues:{complete:false}});
+  links.pageInfo.hasNextPage=false;
+  expect((await inspect(args,f.read)).status).toBe('unknown');
+  links.totalCount=1;
+  let calls=0;
+  expect((await inspect(args,async a=>{if(++calls===2) links.nodes[0].state='CLOSED';return f.read(a)})).status).toBe('unknown');
 });

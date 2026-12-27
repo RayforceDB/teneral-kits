@@ -22,6 +22,10 @@ function integrationQuery(withCI) {
       pageInfo { hasPreviousPage } nodes { __typename ... on AddedToMergeQueueEvent { id createdAt }
         ... on RemovedFromMergeQueueEvent { id createdAt reason } }
     }
+    mergeCommit { ${commitFields} }
+    closingIssuesReferences(first:20) {
+      totalCount pageInfo { hasNextPage } nodes { repository { nameWithOwner } number state stateReason }
+    }
     potentialMergeCommit { ${commitFields} }
     mergeQueueEntry { id position state baseCommit { oid } headCommit { ${commitFields} } }`);
 }
@@ -72,6 +76,22 @@ function queueHistory(timeline, queued) {
     !complete ? 'incomplete' : events.length ? 'inspect-attempts' : 'no-history';
   return {events,complete,retryReview};
 }
+// References are visible links, not proof this PR caused any closure.
+function closingIssues({nodes,totalCount,pageInfo}) {
+  if (!Array.isArray(nodes) || nodes.length > 20 || !Number.isSafeInteger(totalCount) ||
+      totalCount < nodes.length || pageInfo.hasNextPage !== (totalCount > nodes.length)) throw Error();
+  const seen = new Set();
+  const issues = nodes.map(({repository,number,state,stateReason}) => {
+    const repo = label(repository.nameWithOwner);
+    const key = `${repo.toLowerCase()}#${number}`;
+    if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo) || !Number.isSafeInteger(number) || number < 1 ||
+        seen.has(key) || !['OPEN','CLOSED'].includes(state) ||
+        (stateReason !== null && !/^[A-Z_]+$/.test(label(stateReason)))) throw Error();
+    seen.add(key);
+    return {repo,number,state,stateReason};
+  });
+  return {issues,totalCount,complete:!pageInfo.hasNextPage};
+}
 function integrationFields(p, liveBaseOid, reviewedSha) {
   const baseRefOid = oid(p.baseRefOid);
   const potentialMergeCommit = commitEvidence(p.potentialMergeCommit);
@@ -88,6 +108,7 @@ function integrationFields(p, liveBaseOid, reviewedSha) {
     baseCommitOid:q.baseCommit === null ? null : oid(q.baseCommit.oid), headCommit:commitEvidence(q.headCommit)
   };
   return {baseRefName:label(p.baseRefName),baseRefOid,liveBaseOid,baseMetadata,potentialMergeCommit,potentialMergeParents,mergeQueueEntry,
+    mergeCommit:commitEvidence(p.mergeCommit),closingIssues:closingIssues(p.closingIssuesReferences),
     queueHistory:queueHistory(p.timelineItems,q !== null)};
 }
 function evidenceFields(repository, base, integration, withCI) {
@@ -171,7 +192,7 @@ export async function inspect(input, read) {
 const parameters = { type:'object', additionalProperties:false, required:['repo','pr','reviewedSha','requiredChecks'], properties:{
   integrationEvidence:{type:'boolean'}, ciRunId:{type:'integer', minimum:1}, repo:{type:'string'}, pr:{type:'integer'}, reviewedSha:{type:'string'}, requiredChecks:{type:'array',items:{type:'string'},minItems:1,uniqueItems:true}
 }};
-export default ({core}) => ({tools:[{spec:{name:'pr_snapshot',description:'Read the current PR head, explicit checks and merge/review gates; optional integrationEvidence for base, test merge and queue, ciRunId for attempt evidence. Never grants merge approval.',parameters},run:async args => JSON.stringify(await inspect(args, async argv => {
+export default ({core}) => ({tools:[{spec:{name:'pr_snapshot',description:'Read the current PR head, explicit checks and merge/review gates; optional integrationEvidence for base, test and actual merge, linked issues and queue, ciRunId for attempt evidence. Never grants merge approval.',parameters},run:async args => JSON.stringify(await inspect(args, async argv => {
     const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
     const gh = "gh " + argv.map(quote).join(" ");
     // Never print an unfiltered HTTP error body into the tool journal.
