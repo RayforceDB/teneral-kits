@@ -892,7 +892,7 @@ test('a hub that asks what free agents do next wakes the lead each time it asks,
 
 const capacityEntry = (number: number, step = 'fix') => ({ repo: 'o/r', number, step, next_role: step, why: `work ${number}` });
 
-test('a pending ask answered by a root opening pins the cursor through restart and flushes silently', async () => {
+test('a legacy ask survives a root opening and restart without launch evidence', async () => {
   const first = brain({ wakeMs: 60_000 }), { hub } = first;
   await ready(first);
   hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 1 }, top: [capacityEntry(1, 'triage')] });
@@ -905,12 +905,12 @@ test('a pending ask answered by a root opening pins the cursor through restart a
   await until(() => second.k.bus.status().seq === 2);
   expect(second.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 0 });
   await second.k.bus.wake();
-  expect(second.b.got).toHaveLength(0);
+  expect(second.b.got).toHaveLength(1);
   expect(second.quiet().filter((q) => q.text.includes('task.opened'))).toHaveLength(1);
   expect(second.b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 2 });
 });
 
-test('only earlier matching capacity rows go; siblings, other wakes and fresh asks stay in order', async () => {
+test('legacy capacity rows stay; siblings, other wakes and fresh asks stay in order', async () => {
   const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
   await ready(x);
   const ask = (...top: ReturnType<typeof capacityEntry>[]) => hub.push('hub.underused', 'hub', { free: 2, ask: { entries: top.length, again: top.length }, top });
@@ -923,11 +923,12 @@ test('only earlier matching capacity rows go; siblings, other wakes and fresh as
   await k.bus.wake();
   expect(b.got).toHaveLength(1);
   const lines = b.got[0]!.text.split('\n\n');
-  expect(lines).toHaveLength(3);
-  expect(lines[0]).toStartWith('Kinetic #2 hub.underused: 2 free agents wait on you. 1 backlog entry has no answer from you (1 asked before):\n- o/r#2 fix');
-  expect(lines[0]).not.toContain('o/r#1');
-  expect(lines[1]).toStartWith('Kinetic #3 room.message');
-  expect(lines[2]).toContain('o/r#1 fix');
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toContain("o/r#1 fix");
+  expect(lines[1]).toContain("2 backlog entries");
+  expect(lines[1]).toContain("o/r#2 fix");
+  expect(lines[2]).toStartWith("Kinetic #3 room.message");
+  expect(lines[3]).toContain("o/r#1 fix");
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 5 });
 });
 
@@ -959,17 +960,18 @@ test('legacy capacity wakes and quiet ask:null do not participate in opening mat
   await k.bus.wake();
   expect(b.got).toHaveLength(1);
   expect(b.got[0]!.text).toStartWith('Kinetic #1 hub.underused: 1 free agent; the hub left 1 backlog entry to you:');
-  expect(b.got[0]!.text).not.toContain('wait on you');
+  expect(b.got[0]!.text).toContain('wait on you');
   expect(x.quiet()[0]!.text).toStartWith('Kinetic #2 hub.underused:');
 });
 
 test('filtering precedes the thirty-row display limit, without guessing a partial repeat count', async () => {
   const x = brain({ wakeMs: 60_000 }), { hub, b, k } = x;
   await ready(x);
-  const top = Array.from({ length: 32 }, (_, i) => capacityEntry(i + 1));
-  hub.push('hub.underused', 'hub', { free: 1, ask: { entries: 32, again: 12 }, top });
-  hub.push('task.opened', '40', { repo: 'o/r', number: 1, role: 'fix' });
-  await until(() => k.bus.status().seq === 2);
+  const top = Array.from({ length: 32 }, (_, i) => i === 0 ? exactEntry : capacityEntry(i + 1));
+  hub.push('hub.underused', 'hub', { as_of: 0, free: 1, ask: { entries: 32, again: 12 }, top });
+  hub.push("backlog.decided", "hub", {});
+  hub.push("hub.answered", "hub", { v: 1, identity: firstStep, question: 1, answer: { kind: "skip", decided: 2 } });
+  await until(() => k.bus.status().seq === 3);
   await k.bus.wake();
   const text = b.got[0]!.text;
   expect(text).toContain('31 backlog entries have no answer from you:');

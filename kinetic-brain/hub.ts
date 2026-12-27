@@ -109,23 +109,6 @@ function capacityText(seq: number, { free, top, again }: CapacityAsk): string {
     + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.';
 }
 
-/** An opening names a role, not a backlog step. Require one candidate in this ask,
- * and only direct steps whose role identifies the work (not rounds or relooks). */
-function openedEntry(top: Row[], d: Row): number {
-  if (d.parent != null || d.round != null || d.draft != null || d.revision != null || (d.role !== 'triage' && d.role !== 'fix')
-    || typeof d.repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(d.repo)
-    || typeof d.number !== 'number' || !Number.isSafeInteger(d.number) || d.number <= 0) return -1;
-  const repo = d.repo.toLowerCase();
-  let found = -1;
-  for (const [i, x] of top.entries()) {
-    if (typeof x.repo !== 'string' || x.repo.toLowerCase() !== repo || x.number !== d.number || x.next_role !== d.role) continue;
-    if (found !== -1 || x.step !== d.role || x.parent != null || x.round != null || x.draft != null || x.revision != null) return -1;
-    if (x.kind != null && d.kind != null && x.kind !== d.kind) return -1;
-    found = i;
-  }
-  return found;
-}
-
 /** The hub's origin, as the owner gave it: https only, with nothing after the host. null for anything else. */
 export function originOf(given: string | undefined): string | null {
   let s = (given ?? '').trim();
@@ -788,19 +771,6 @@ export function connection(o: ConnectionOptions) {
       }
     }
     if (e.type === 'hub.answered' && capacity.size) capacity.set(e.seq, e);
-    // Legacy direct-step heuristic only. With exact steps an opening is not a launch.
-    // A quiet opening may already be journalled on replay, while the ask was still pending.
-    // Keep even a fully answered slot until flush: it pins the cursor and the window.
-    if (e.type === 'task.opened') for (const w of waking) {
-      if (!w.ask || w.seq >= e.seq || capacity.has(w.seq)) continue;
-      const { top, again } = w.ask;
-      const i = openedEntry(top, e.data);
-      if (i < 0) continue;
-      // Only a whole-list repeat count tells us which remaining entries were asked before.
-      w.ask.again = again === top.length ? again - 1 : 0;
-      top.splice(i, 1);
-      w.text = top.length ? capacityText(w.seq, w.ask) : '';
-    }
     // Reconcile before deduplication: quiet starts and completions may already be told on replay.
     if (e.type === 'task.started' || e.type === 'task.done') {
       for (const w of waking) {

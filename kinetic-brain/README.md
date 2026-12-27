@@ -48,7 +48,7 @@ Immediately before sending a wake, the kit checks pending `hub.underused` questi
 covers the named question and earlier reminders of that exact step, never a later listing. Even a
 fully answered batch holds the replay cursor until flush. Only surviving entries are counted and shown;
 ambiguous, incomplete or unknown identities stay visible. A task opening alone is not launch evidence.
-Only on older questions without `as_of` or identities does the previous direct triage/fix opening rule apply.
+Older questions without `as_of` or identities always remain visible.
 
 Lost attempts distinguish observed handoffs from unverified recovery: a new assignment alone does not establish what the next agent saw.
 A pending hub note about a stalled update or no eligible node is retired only when its exact action ends before delivery. Unrelated questions, replacement actions and ambiguous matches still wake the lead.
