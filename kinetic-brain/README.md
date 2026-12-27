@@ -151,6 +151,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
 | `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
 | `kinetic_draft_breaking` | `draft_breaking` | Before first publication, mark obsolete migration lines as superseded by other pinned lines |
+| `kinetic_draft_hold`, `kinetic_draft_release` | `draft_hold`, `draft_release` (1.7) | Stop publication and automatic fix rounds with `why`, or release the draft (which can publish it immediately) |
 | `kinetic_draft_consolidate` | `draft_consolidate` (1.11.8) | Pin the PRs an unpublished issue draft replaces before review; no GitHub write |
 | `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
 | `kinetic_draft_round` | `draft_round` (1.3) | A fix round on a draft's pull request, from its failing `checks` or from `review` threads, with `why` |
@@ -230,6 +231,15 @@ e.g. `"2140"`). The hub checks for a completed, current review approving that ex
 RAN/CHECKED evidence after the last correction. The hub checks again at operator approval.
 If the head moves, the PR blocks again: get a new review and propose again. If the hub does
 not advertise both fields, upgrade it; never retry without the pair.
+
+When a draft must wait for another change, use `kinetic_draft_hold` with `repo`, the issue or
+its draft PR `number`, and `why` (1–500 characters; holding again replaces it). Reviews continue,
+but the hub stops automatic fix rounds and refuses publication. A merge hold (`kinetic_hold`)
+alone permits conflict refreshes. Use both if the PR must not merge either.
+`kinetic_draft_release` takes the same `repo` and `number` without `why`. A lead can release
+only a lead's hold. **A ready draft can publish immediately** unless autopublish is off.
+Neither draft control changes the merge hold. If delivery is uncertain, do not retry: inspect
+`kinetic_draft_status` for the issue and check its room.
 
 For a consolidation, before assigning review call `kinetic_draft_consolidate` with `repo`, issue
 `number`, `supersedes` (1–20 of Kinetic’s open PR numbers in that repo) and `why` (1–500 characters).

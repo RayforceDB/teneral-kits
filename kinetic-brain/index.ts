@@ -31,6 +31,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 /** The version of Kinetic that brought a hub tool, and what it brought, for what an older hub is told it lacks. */
 const SINCE: Record<string, [string, string]> = {
   task_patch_read: ['1.11.12', 'whole stored patch reads'],
+  draft_hold: ['1.7', 'holding a draft'], draft_release: ['1.7', 'holding a draft'],
   draft_consolidate: ['1.11.8', 'pinning consolidation sources before review'],
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
@@ -403,6 +404,33 @@ export function kinetic(o: KitOptions) {
     try { return await hub.call(hubTool, args, signal); } catch (err) { throw older(err, hubTool, instead); }
   };
 
+  function draftControl(name: 'draft_hold' | 'draft_release', description: string): Tool {
+    const holding = name === 'draft_hold';
+    const fields = { repo, number, ...(holding ? { why: { type: 'string', maxLength: 500, description: 'What must be settled before publication' } } : {}) };
+    return {
+      spec: { name: `kinetic_${name}`, description, parameters: obj(fields, Object.keys(fields)) },
+      run: async (args, _ctx, signal) => {
+        if (!isRow(args) || Object.keys(args).some(k => k !== 'full' && !Object.hasOwn(fields, k))) throw new Error(`unexpected arguments for ${name}`);
+        const { repo, number, why } = args;
+        if (typeof repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo)) throw new Error('repo is OWNER/NAME');
+        if (!positiveInt(number)) throw new Error('number is the issue or draft PR number');
+        if (holding && (typeof why !== 'string' || !why.trim() || why.length > 500)) throw new Error('why is 1 to 500 characters');
+        let result: unknown;
+        try { result = await hub.call(name, holding ? { repo, number, why } : { repo, number }, signal); }
+        catch (err) {
+          if (err instanceof HubRefusal) throw older(err, name, 'Upgrade the hub; a merge hold is not a draft hold.');
+        }
+        // Even when addressed by PR, the receipt names the underlying issue.
+        const hold = isRow(result) && result[holding ? 'held' : 'released'];
+        if (!isRow(result) || typeof result.repo !== 'string' || result.repo.toLowerCase() !== repo.toLowerCase()
+          || !positiveInt(result.number) || !isRow(hold) || typeof hold.why !== 'string' || !hold.why.trim()
+          || (holding && hold.why !== String(why).trim()))
+          throw new Error(`${name} outcome uncertain. Do not retry: inspect kinetic_draft_status for the issue and check its room.`);
+        return shown(args, result);
+      },
+    };
+  }
+
   // A hub may know the tool but ignore new fields. Check this tool before any conditional write.
   async function checkOutcomes(name: 'link' | 'item_plan', args: unknown, signal?: AbortSignal) {
     if (!isRow(args)) throw new Error('Expected graph arguments');
@@ -735,7 +763,7 @@ export function kinetic(o: KitOptions) {
     passing('kinetic_pr_status', 'pr_status', 'One pull request\'s way to a merge at its current head, in brief: READY or not; `held` (on the hub: by whom, why); `blockers` (held, checks-failing, checks-pending, changes-requested, findings-unresolved and verdict-changes with the tasks whose findings stand, conflicts, draft, missing-role, dependency, running, ...); `attention`: what people said on GitHub since the head (answer them there when they asked); Kinetic\'s roles with their verdicts, what runs, checks, reviews, dependencies, the issues it closes. Look before merging, and to see what stands between a pull request and its merge.',
       obj({ repo, number }, ['repo', 'number']), { reads: true, fmt: (v) => (isRow(v) ? prBrief(v) : brief(v)) }),
     {
-      spec: { name: 'kinetic_hold', description: 'Hold a pull request\'s merge on the hub (Kinetic 1.5.2) while something is settled (a finding, a reproduced bug, a person\'s question): `why` says what. Nothing goes to GitHub; kinetic_pr_status shows a held blocker and kinetic_merge refuses it until kinetic_release. Holding again replaces why. The way to stop a merge, never a GitHub comment.', parameters: obj({ repo, number, why: { type: 'string', description: 'What has to be settled before it may be merged (up to 500 characters)' } }, ['repo', 'number', 'why']) },
+      spec: { name: 'kinetic_hold', description: 'Hold a pull request\'s merge on the hub (Kinetic 1.5.2) while something is settled (a finding, a reproduced bug, a person\'s question): `why` says what. Nothing goes to GitHub; kinetic_pr_status shows a held blocker and kinetic_merge refuses it until kinetic_release. Holding again replaces why. Conflict refreshes can still run; use kinetic_draft_hold separately to stop automatic rounds. The way to stop a merge, never a GitHub comment.', parameters: obj({ repo, number, why: { type: 'string', description: 'What has to be settled before it may be merged (up to 500 characters)' } }, ['repo', 'number', 'why']) },
       run: async (args, _ctx, signal) => shown(args, await newer('pr_hold', picked(args, obj({ repo: S, number: I, why: S }, ['repo', 'number', 'why'])), 'Say in the pull request\'s room why it must wait, and do not merge it.', signal)),
     },
     {
@@ -811,6 +839,8 @@ export function kinetic(o: KitOptions) {
       idempotent: true, scripted: true,
       run: async (args, _ctx, signal) => draftStatus(args, await newer('draft_status', picked(args, obj({ repo: S, number: I }, ['repo', 'number'])), 'There work goes out as pull requests directly: kinetic_pr_status shows them.', signal)),
     },
+    draftControl('draft_hold', 'Hold a draft by issue or draft PR number. Give why (holding again replaces it). Reviews continue, but publication and automatic fix rounds stop. Independent of kinetic_hold, which blocks merge but permits conflict refreshes. Release with kinetic_draft_release.'),
+    draftControl('draft_release', 'Release a draft hold by issue or draft PR number. A ready draft can publish immediately unless autopublish is disabled. A lead releases only holds given by a lead. Does not release a merge hold.'),
     {
       spec: { name: 'kinetic_draft_breaking', description: 'Before first publication only: retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text, publication or GitHub writes.', parameters: obj(BREAKING, Object.keys(BREAKING)) },
       run: async (args, _ctx, signal) => {
