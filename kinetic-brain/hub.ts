@@ -25,6 +25,7 @@
 //
 // Journal entries, checkpoints, usage, nodes and the lead's own messages and comments are not told at all.
 
+import { delivery } from './answers';
 import { entryLine } from './brief';
 
 /** The parts of the body's core this kit uses. */
@@ -106,23 +107,6 @@ function capacityText(seq: number, { free, top, again }: CapacityAsk): string {
     + 'Answer each now; the hub asks again until you have. Give it: kinetic_give {repo, number, role: next_role, why} with instructions and context (step round: kinetic_draft_round {repo, number, from, why}). '
     + 'Not yet: kinetic_backlog_decide, defer, until what it waits for ("#12" that it overlaps, or a time); the hub brings it back then. Not at all: skip, with why. A person\'s to decide: kinetic_ask. '
     + 'Choose by what matters most; several at once if they are independent. Never more work on items in flight.';
-}
-
-/** An opening names a role, not a backlog step. Require one candidate in this ask,
- * and only direct steps whose role identifies the work (not rounds or relooks). */
-function openedEntry(top: Row[], d: Row): number {
-  if (d.parent != null || d.round != null || d.draft != null || d.revision != null || (d.role !== 'triage' && d.role !== 'fix')
-    || typeof d.repo !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(d.repo)
-    || typeof d.number !== 'number' || !Number.isSafeInteger(d.number) || d.number <= 0) return -1;
-  const repo = d.repo.toLowerCase();
-  let found = -1;
-  for (const [i, x] of top.entries()) {
-    if (typeof x.repo !== 'string' || x.repo.toLowerCase() !== repo || x.number !== d.number || x.next_role !== d.role) continue;
-    if (found !== -1 || x.step !== d.role || x.parent != null || x.round != null || x.draft != null || x.revision != null) return -1;
-    if (x.kind != null && d.kind != null && x.kind !== d.kind) return -1;
-    found = i;
-  }
-  return found;
 }
 
 /** The hub's origin, as the owner gave it: https only, with nothing after the host. null for anything else. */
@@ -686,6 +670,8 @@ export function connection(o: ConnectionOptions) {
   /** What wakes the lead, not told yet: told as one line when the window after the first is over. */
   let opening: NodeOpening | undefined;
   const waking: { node?: { id: number; key: string; ended: boolean }; seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
+  // Only for this hub and window. Never checkpoint a receipt separately from its question.
+  const capacity = new Map<number, HubEvent>();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined, wakeAt = 0;
 
   /** Where this hub was read to, and what of it was told: from the journal, at each start and at a change of hub. */
@@ -693,11 +679,17 @@ export function connection(o: ConnectionOptions) {
     hub = origin;
     opening = undefined;
     queued = done = noted = 0; looked = false;
-    for (const c of cursors.all()) if (isRow(c) && c.hub === origin && typeof c.seq === 'number') { queued = done = noted = c.seq; looked = true; }
+    // Delivered lines carry bus sequence numbers but not their origin. When
+    // this journal spans hubs they cannot safely deduplicate a replay.
+    let mixed = false;
+    for (const c of cursors.all()) if (isRow(c) && typeof c.seq === 'number') {
+      if (c.hub !== origin) { mixed = true; continue; }
+      queued = done = noted = c.seq; looked = true;
+    }
     posted.clear(); requests.clear();
     for (const p of postedNotes.all()) if (isRow(p) && p.hub === origin && typeof p.seq === 'number') posted.add(p.seq);
     told = new Set<number>();
-    for (const t of line.delivered()) {
+    for (const t of mixed ? [] : line.delivered()) {
       // A line of what woke the lead holds several events, each beginning its own line.
       for (const m of t.text.matchAll(MARKS)) {
         told.add(Number(m[1]));
@@ -741,10 +733,16 @@ export function connection(o: ConnectionOptions) {
   function wakeNow(): void {
     if (wakeTimer !== undefined) { clearTimeout(wakeTimer); wakeTimer = undefined; }
     if (waking.length === 0) return;
-    const lines = waking.filter(w => !w.node?.ended).map((w) => w.text).filter(Boolean);
+    const changes = delivery(capacity.values());
+    const lines = waking.filter(w => !w.node?.ended).map(w => {
+      const top = changes.get(w.seq);
+      if (!w.ask || !top) return w.text;
+      const again = w.ask.again === w.ask.top.length ? top.length : 0;
+      return top.length ? capacityText(w.seq, { free: w.ask.free, again, top }) : '';
+    }).filter(Boolean);
     if (lines.length > 0) line.emit(lines.join('\n\n'));
     for (const w of waking) told.add(w.seq);
-    waking.length = 0;
+    waking.length = 0; capacity.clear();
     note();
   }
   function trouble(what: string): void {
@@ -772,18 +770,7 @@ export function connection(o: ConnectionOptions) {
         w.node.ended = true;
       }
     }
-    // A quiet opening may already be journalled on replay, while the ask was still pending.
-    // Keep even a fully answered slot until flush: it pins the cursor and the window.
-    if (e.type === 'task.opened') for (const w of waking) {
-      if (!w.ask || w.seq >= e.seq) continue;
-      const { top, again } = w.ask;
-      const i = openedEntry(top, e.data);
-      if (i < 0) continue;
-      // Only a whole-list repeat count tells us which remaining entries were asked before.
-      w.ask.again = again === top.length ? again - 1 : 0;
-      top.splice(i, 1);
-      w.text = top.length ? capacityText(w.seq, w.ask) : '';
-    }
+    if (e.type === 'hub.answered' && capacity.size) capacity.set(e.seq, e);
     // Reconcile before deduplication: quiet starts and completions may already be told on replay.
     if (e.type === 'task.started' || e.type === 'task.done') {
       for (const w of waking) {
@@ -807,6 +794,7 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount++ === 0) { gatheredFrom = e.seq; digestTimer = setTimeout(() => { chain = chain.then(digest); }, digestMs); }
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null && said.wake === true) {
+        if (said.ask && ('as_of' in e.data || said.ask.top.some(x => 'identity' in x))) capacity.set(e.seq, e);
         waking.push({ seq: e.seq, text: said.text, ...(node ? { node } : {}), ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
         // The window opens with the first; a person waiting brings it forward to soonMs from now.
         const due = Date.now() + (said.soon === true ? Math.min(soonMs, wakeMs) : wakeMs);
@@ -833,6 +821,16 @@ export function connection(o: ConnectionOptions) {
       // Not set up yet: looked at again in a while, with nothing asked of anyone.
       status.connected = false; status.trouble = 'not set up: ./one setup kinetic-brain';
       retry = setTimeout(connect, max);
+      return;
+    }
+    if (origin !== hub && hub) {
+      // Finish the old hub's work under its own origin before accepting any
+      // overlapping sequence numbers (including receipts) from the next one.
+      chain = chain.then(() => {
+        if (stopped) return;
+        digest(); wakeNow(); note(); hub = '';
+        connect();
+      });
       return;
     }
     if (origin !== hub) recall(origin);
@@ -872,6 +870,7 @@ export function connection(o: ConnectionOptions) {
       }
     };
     socket.onmessage = (ev) => {
+      if (ws !== socket) return;
       let m: Row;
       try { const parsed: unknown = JSON.parse(String(ev.data)); if (!isRow(parsed)) return; m = parsed; } catch { return; }
       if (m.method === 'hello') {
@@ -943,7 +942,7 @@ export function connection(o: ConnectionOptions) {
         void chain.then(() => {
           note();
           // What was gathered is not told now: the cursor stayed before it, and a start reads it again from there.
-          if (opening || gatheredCount > 0 || waking.length > 0) { gathered.clear(); gatheredCount = 0; gatheredFrom = 0; waking.length = 0; hub = ''; }
+          if (opening || gatheredCount > 0 || waking.length > 0) { gathered.clear(); gatheredCount = 0; gatheredFrom = 0; waking.length = 0; capacity.clear(); hub = ''; }
         });
       };
     },
