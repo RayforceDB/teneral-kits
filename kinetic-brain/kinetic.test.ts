@@ -2099,8 +2099,8 @@ test('review handoff preserves prior findings, explicit dispositions, and shorte
   }
   expect(claim.spec.parameters.required).toEqual(['task', 'head']);
   expect(complete.spec.parameters.required).toEqual(['task', 'review_id']);
-  const prior_findings = Array.from({ length: 50 }, (_, i) => ({ task: String(i + 1), role: 'audit', where: 'draft revision 1' }));
-  const dispositions = prior_findings.map(({ task }, i) => ({ task: i ? task : 1, outcome: ['outstanding', 'addressed', 'obsolete'][i % 3], why: 'x'.repeat(300) }));
+  const prior_findings = Array.from({ length: 400 }, (_, i) => ({ task: String(i + 1), role: 'audit', where: 'draft revision 1' }));
+  const dispositions = prior_findings.slice(0, 50).map(({ task }, i) => ({ task: i ? task : 1, outcome: ['outstanding', 'addressed', 'obsolete'][i % 3], why: '"'.repeat(300) }));
   const receipt = { ...claimed, recovered: true, prior_findings };
   const completed = { ...done, review, dispositions: dispositions.map(({ task, ...d }) => ({ source: String(task), ...d })) };
   replies.push(receipt, completed, { ...claimed, already: true }, { ...done, already: true }, { ...done, verdict: 'approve', review, dispositions: [] });

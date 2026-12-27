@@ -477,7 +477,7 @@ export function kinetic(o: KitOptions) {
         }
         if (!reviewReceipt(result, sent)) throw new Error(`${name} outcome uncertain. Do not retry: inspect kinetic_task ${sent.task}, the item room and kinetic_pr_status.`);
         // Keep findings and dispositions together, not a generic brief of the first few entries.
-        return clip(JSON.stringify(result, null, isRow(args) && args.full ? 1 : 0));
+        return JSON.stringify(result, null, isRow(args) && args.full ? 1 : 0);
       },
     };
   }
