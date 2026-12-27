@@ -77,6 +77,11 @@ merge, the event concerns exactly `https://github.com/OWNER/REPO/pull/NUMBER`, b
 repository and number, not the event's display link. Without a match it stays quiet about that URL.
 A status marked as already ready by the hub does not notify again. Checks and blockers keep their usual routing.
 
+**Looked over first** (a body that can: `glances`): what the hub notes and agents say along the way, addressed to
+the lead or about a task it waits for, and a task being taken. The body's glance (teneral's `heart/glance.ts`) decides in
+one small request what of it calls for a turn; the rest stands in the conversation and costs none. Never so: a
+question, a person's word, an approval, what the hub has the lead decide (`lead_actions`), a task's end or failure.
+
 **Set down quietly**, whatever the agent's intentions name: everything else, as a note of
 `kit.quiet.v1` (the body's) about the board address it concerns below `https://HUB/log`
 (`https://HUB/log/t/ID`, `https://HUB/log/projects`, ...), which no intention names unless the lead
@@ -215,7 +220,8 @@ numbers the agent cannot follow; how much of an issue a writer does is `scope`, 
 `SCOPE:` line. The hub's `notes` say what in the instructions an agent will find hard to use. The lead never makes a role for one task; it proposes one only for
 a project's lasting need, and the operators decide.
 
-The lead keeps four rules: what the hub wakes it for is never left unanswered; every node is used (it
+The lead keeps four rules: what asks something of it is never left unanswered, and what only tells it something
+needs no word back (an acknowledgement wakes an agent for nothing); every node is used (it
 answers each backlog entry the hub asks about); no work for work's sake (idle agents are fine, nothing
 more goes to items in flight); and each task gets the best role and brief, its instructions saying why
 this way and its context the work it builds on. Under it the hub's

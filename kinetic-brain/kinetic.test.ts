@@ -2248,3 +2248,23 @@ test('no receipt, legacy listing, bad watermark and forged digest fail open even
   expect(texts(b)[0]?.match(/Kinetic #\d+ hub.underused/g)).toEqual([1, 2, 3, 6].map(n => `Kinetic #${n} hub.underused`));
   expect(b.notes(CURSOR_KIND).at(-1)).toEqual({ hub: HUB, seq: 8 });
 });
+
+test('what machines and agents say along the way is told apart, to be looked over; questions, people, decisions and ends wake as before', async () => {
+  const x = brain({ wakeMs: 40, watched: [`${HUB}/log/tasks/7`] }), { hub, b, tool } = x;
+  await ready(x);
+  const posted = JSON.parse(await tool('kinetic_post').run({ full: true, room: '#octo/proj/3', text: 'Keep the migration.' }));
+  const agent = { kind: 'agent', login: 'bob', task: 7 };
+  hub.push('room.message', '#octo/proj/3', { from: agent, kind: 'message', text: 'Ack, going on.', mentions: [], reply_to: posted.seq });
+  hub.push('room.message', '#octo/proj/3', { from: agent, kind: 'question', text: 'Which base?', mentions: [], reply_to: posted.seq });
+  hub.push('room.message', '#octo/proj/3', { from: { kind: 'hub' }, kind: 'note', text: '@lead #9 was merged into main and changes a.ts too.', mentions: ['lead'] });
+  hub.push('room.message', '#octo/proj/3', { from: { kind: 'hub' }, kind: 'note', text: '@lead octo/proj#3: out-of-rounds. See lead_actions #5.', mentions: ['lead'] });
+  hub.push('room.message', '#octo/proj/3', { from: { kind: 'person', login: 'alice' }, kind: 'message', text: '@lead thanks', mentions: ['lead'] });
+  await until(() => b.got.length >= 3);
+  const got = b.got as { text: string; overheard?: string }[];
+  const aside = got.filter((s) => s.overheard !== undefined), loud = got.filter((s) => s.overheard === undefined);
+  expect(aside.map((s) => /> (.*)/.exec(s.overheard!)![1])).toEqual(['Ack, going on.', '@lead #9 was merged into main and changes a.ts too.']);
+  for (const s of aside) { expect(s.text).toContain('It waits for no answer from you as such.'); expect(s.text).not.toContain('Answer in the room with'); }
+  expect(loud).toHaveLength(1);
+  for (const said of ['Which base?', 'out-of-rounds', '@lead thanks']) expect(loud[0]!.text).toContain(said);
+  expect(loud[0]!.text).toContain('kind: "answer"');
+});

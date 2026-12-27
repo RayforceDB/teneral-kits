@@ -31,7 +31,7 @@ import { entryLine } from './brief';
 /** The parts of the body's core this kit uses. */
 export interface Core {
   setting: (name: string) => string | undefined;
-  line: () => { emit: (text: string, o?: { about?: string }) => void; delivered: () => { source: string; text: string }[] };
+  line: () => { emit: (text: string, o?: { about?: string; glance?: string }) => void; glances?: boolean; delivered: () => { source: string; text: string }[] };
   notes: (kind: string) => { put: (data: unknown) => void; all: () => unknown[] };
   say: (line: string) => void;
 }
@@ -60,7 +60,8 @@ export const FOLLOW_UPS_MS = 60 * 60_000;
 type Row = Record<string, unknown>;
 export interface HubEvent { seq: number; ts: number; type: string; subject: string; data: Row }
 /** Woken: a line for the lead, gathered with the others of a short while (`wake`). Set down: a line and its quiet address (`about`, normally below /log); or, with `digest` (a project, OWNER/REPO), one entry of that project's digest, told later with the rest. */
-export interface Told { text: string; wake?: boolean; soon?: boolean; about?: string; digest?: string; ask?: CapacityAsk; loss?: string }
+/** `glance`: said along the way, by a machine or an agent, and asking nothing: the body looks it over before it costs a turn, where it can. */
+export interface Told { text: string; glance?: string; wake?: boolean; soon?: boolean; about?: string; digest?: string; ask?: CapacityAsk; loss?: string }
 
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '').slice(0, max);
@@ -262,15 +263,21 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
           const how = replied ? `answers your message ${seqReplied}` : named ? 'mentions @lead' : 'writes to you (no agent or person is there to answer)';
           const t = task === null ? null : await o.task(task);
           const over = t !== null && typeof t.state === 'string' && !LIVE.has(t.state);
-          const told = wake(`${head(e, 'room.message')}: ${speaker(from)} ${how} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}\n`
+          const said = `${speaker(from)} ${how} in ${where}, a ${kind}, message ${e.seq}:\n${quoted(d.text)}`;
+          // Told to answer each of these, a lead answered them all: a machine's notes, and agents whom its answer woke again.
+          const aside = from.kind !== 'person' && kind !== 'question';
+          const told = wake(`${head(e, 'room.message')}: ${said}\n`
             + (over ? `This is the thread of task ${task}, which is ${t.state}: answer about its result (kinetic_task ${task}: attempts, outcome, its pull request). ` : '')
-            + `Answer in the room with kinetic_post {room: "${room}", reply_to: ${e.seq}${kind === 'question' ? ', kind: "answer"' : ''}}.`);
+            + (aside ? `It waits for no answer from you as such. If it asks something or you would change what they do, say so with kinetic_post {room: "${room}", reply_to: ${e.seq}}; a word back only to acknowledge it wakes them for nothing.`
+              : `Answer in the room with kinetic_post {room: "${room}", reply_to: ${e.seq}${kind === 'question' ? ', kind: "answer"' : ''}}.`));
+          // What the hub has the lead decide (lead_actions) wakes it, as a question does; the rest of what passes by is looked over first.
           // A person waits for the answer, on the board (Kinetic 1.11 shows them the lead at work): woken soon.
-          return from.kind === 'person' ? { ...told, soon: true } : told;
+          return from.kind === 'person' ? { ...told, soon: true } : aside && !/\blead_actions\b/.test(str(d.text, 20_000)) ? { ...told, glance: said } : told;
         }
         const about = task === null ? at.room(room) : at.task(task);
         if (kind === 'approval.reply') return quiet(`${head(e, 'approval.reply')}: ${speaker(from)} ${d.decision === 'approve' ? 'approved' : 'denied'} request ${str(d.reply_to, 20)} in ${where}.\n${quoted(d.text, 500)}`, about);
-        return quiet(`${head(e, 'room.message')}: ${speaker(from)} in ${where}, a ${kind}, message ${e.seq}${seqReplied === null ? '' : `, answering ${seqReplied}`}:\n${quoted(d.text, 1000)}`, about);
+        const passing = `${speaker(from)} in ${where}, a ${kind}, message ${e.seq}${seqReplied === null ? '' : `, answering ${seqReplied}`}:\n${quoted(d.text, 1000)}`;
+        return { ...quiet(`${head(e, 'room.message')}: ${passing}`, about), ...(from.kind !== 'person' && kind !== 'question' ? { glance: passing } : {}) };
       }
       case 'task.opened': {
         const item = itemUrl(d.repo, d.kind, d.number);
@@ -326,7 +333,8 @@ export function reader(o: ReaderOptions): (e: HubEvent) => Promise<Told | null> 
         }
         return quiet(`${head(e, 'task.handoff')}: task ${id} was handed on by @${str(d.from, 39)} to ${str(d.to, 140)}.${typeof d.note === 'string' ? `\n${quoted(d.note, 500)}` : ''}`, at.task(id));
       }
-      case 'task.started': return quiet(`${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, at.task(id));
+      // Work has begun: its end is told by itself.
+      case 'task.started': return { ...quiet(`${head(e, 'task.started')}: task ${id} was taken by @${str(d.login, 39) || '?'}'s agent, attempt ${str(d.attempt, 10)}.`, at.task(id)), glance: `task ${id} was taken by an agent, attempt ${str(d.attempt, 10)}: work on it has begun.` };
       case 'task.stale': return quiet(`${head(e, 'task.stale')}: task ${id} was done for ${str(d.ref, 12) || 'an older head'}; ${str(d.repo, 140)}#${str(d.number, 20)} has moved on to ${str(d.head, 12) || 'a new head'}: its result is stale (${at.task(id)}).`, at.task(id));
       case 'project.added': return quiet(`${head(e, 'project.added')}: ${id} joined the hub (https://github.com/${id}; ${at.room(`#${id}`)}).`, at.projects);
       case 'project.removed': return quiet(`${head(e, 'project.removed')}: ${id} left the hub; its live tasks were cancelled.`, at.projects);
@@ -669,7 +677,7 @@ export function connection(o: ConnectionOptions) {
   let digestTimer: ReturnType<typeof setTimeout> | undefined;
   /** What wakes the lead, not told yet: told as one line when the window after the first is over. */
   let opening: NodeOpening | undefined;
-  const waking: { node?: { id: number; key: string; ended: boolean }; seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
+  const waking: { glance?: string; node?: { id: number; key: string; ended: boolean }; seq: number; text: string; loss?: { task: string; notice: string; started?: boolean }; ask?: CapacityAsk }[] = [];
   // Only for this hub and window. Never checkpoint a receipt separately from its question.
   const capacity = new Map<number, HubEvent>();
   let wakeTimer: ReturnType<typeof setTimeout> | undefined, wakeAt = 0;
@@ -734,7 +742,10 @@ export function connection(o: ConnectionOptions) {
     if (wakeTimer !== undefined) { clearTimeout(wakeTimer); wakeTimer = undefined; }
     if (waking.length === 0) return;
     const changes = delivery(capacity.values());
-    const lines = waking.filter(w => !w.node?.ended).map(w => {
+    // What only passes by is told by itself, for the body to look over; the rest begins a turn, all of it one.
+    const aside = line.glances === true ? waking.filter(w => w.glance !== undefined && !w.node) : [];
+    for (const w of aside) line.emit(w.text, { glance: w.glance! });
+    const lines = waking.filter(w => !w.node?.ended && !aside.includes(w)).map(w => {
       const top = changes.get(w.seq);
       if (!w.ask || !top) return w.text;
       const again = w.ask.again === w.ask.top.length ? top.length : 0;
@@ -795,7 +806,7 @@ export function connection(o: ConnectionOptions) {
         if (gatheredCount >= digestMax) digest();
       } else if (said !== null && said.wake === true) {
         if (said.ask && ('as_of' in e.data || said.ask.top.some(x => 'identity' in x))) capacity.set(e.seq, e);
-        waking.push({ seq: e.seq, text: said.text, ...(node ? { node } : {}), ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
+        waking.push({ seq: e.seq, text: said.text, ...(said.glance === undefined ? {} : { glance: said.glance }), ...(node ? { node } : {}), ...(said.ask ? { ask: said.ask } : {}), ...(said.loss ? { loss: { task: e.subject, notice: said.loss } } : {}) });
         // The window opens with the first; a person waiting brings it forward to soonMs from now.
         const due = Date.now() + (said.soon === true ? Math.min(soonMs, wakeMs) : wakeMs);
         if (waking.length === 1 || due < wakeAt) {
@@ -804,7 +815,7 @@ export function connection(o: ConnectionOptions) {
           wakeTimer = setTimeout(() => { chain = chain.then(wakeNow); }, due - Date.now());
         }
       } else if (said !== null) {
-        line.emit(said.text, said.about === undefined ? undefined : { about: said.about });
+        line.emit(said.text, said.about === undefined ? undefined : { about: said.about, ...(said.glance === undefined ? {} : { glance: said.glance }) });
         told.add(e.seq);
       }
     }
