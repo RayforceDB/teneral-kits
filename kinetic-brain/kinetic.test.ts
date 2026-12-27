@@ -1041,6 +1041,9 @@ test('the lead reads the playbook and drafts, publishes a ready draft with why, 
   expect(hub.calls.at(-1)).toEqual({ tool: 'guide', args: {}, auth: 'brain' });
   expect(guide).toBe('You are the lead of this Kinetic hub.\n\nThe catalog:\n- triage (read): first, for any issue that is not trivial\n- fix (write): the one writer of an item');
   // A draft's status, and its publication with why; why is required, and the hub's refusals come back whole.
+  const status = tool('kinetic_draft_status').spec;
+  expect(status.description).toContain('Triage alone creates no draft');
+  expect((status.parameters as any).properties.number.description).toContain('issue number, not the PR number');
   expect(JSON.parse(await tool('kinetic_draft_status').run({ full: true, repo: 'octo/proj', number: '3' }))).toMatchObject({ ready: true, rounds: { left: 1 } });
   expect(hub.calls.at(-1)).toEqual({ tool: 'draft_status', args: { repo: 'octo/proj', number: 3 }, auth: 'brain' });
   await expect(tool('kinetic_draft_status').run({ repo: 'octo/proj', number: 4 })).rejects.toThrow('the hub refused: octo/proj#4 has no draft');
