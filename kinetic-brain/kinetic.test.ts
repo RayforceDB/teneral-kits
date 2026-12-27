@@ -2073,3 +2073,81 @@ test('draft controls preserve refusals and never retry or substitute a merge hol
     }
   }
 });
+
+function reviewTools() {
+  const { b } = brain();
+  const calls: unknown[] = [], replies: unknown[] = [];
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    calls.push(JSON.parse(String(init?.body)).params);
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    if (reply instanceof Response) return reply;
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } });
+  }) as typeof fetch });
+  return { calls, replies, claim: k.tools.find(t => t.spec.name === 'kinetic_review_claim')!, complete: k.tools.find(t => t.spec.name === 'kinetic_review_complete')! };
+}
+
+const claimInput = { task: '123', head: 'ab'.repeat(20) }, completeInput = { task: '123', review_id: 7000000001 };
+const claimed = { ...claimInput, login: 'other' }, done = { task: '123', state: 'done', verdict: 'changes' };
+const review = { id: completeInput.review_id, by: 'maintainer', url: 'https://github.com/octo/proj/pull/5#pullrequestreview-7000000001' };
+
+test('review handoff preserves prior findings, explicit dispositions, and shorter already receipts', async () => {
+  const { calls, replies, claim, complete } = reviewTools();
+  for (const t of [claim, complete]) {
+    expect(t.scripted).toBeUndefined();
+    expect(t.idempotent).toBeUndefined();
+  }
+  expect(claim.spec.parameters.required).toEqual(['task', 'head']);
+  expect(complete.spec.parameters.required).toEqual(['task', 'review_id']);
+  const prior_findings = Array.from({ length: 400 }, (_, i) => ({ task: String(i + 1), role: 'audit', where: 'draft revision 1' }));
+  const dispositions = prior_findings.slice(0, 50).map(({ task }, i) => ({ task: i ? task : 1, outcome: ['outstanding', 'addressed', 'obsolete'][i % 3], why: '"'.repeat(300) }));
+  const receipt = { ...claimed, recovered: true, prior_findings };
+  const completed = { ...done, review, dispositions: dispositions.map(({ task, ...d }) => ({ source: String(task), ...d })) };
+  replies.push(receipt, completed, { ...claimed, already: true }, { ...done, already: true }, { ...done, verdict: 'approve', review, dispositions: [] });
+  expect(JSON.parse(await claim.run({ ...claimInput, full: false }))).toEqual(receipt);
+  expect(JSON.parse(await complete.run({ ...completeInput, dispositions, full: true }))).toEqual(completed);
+  expect(JSON.parse(await claim.run(claimInput))).toEqual({ ...claimed, already: true });
+  expect(JSON.parse(await complete.run(completeInput))).toEqual({ ...done, already: true });
+  expect(JSON.parse(await complete.run({ ...completeInput, dispositions: [] })).verdict).toBe('approve');
+  expect(calls).toEqual([
+    { name: 'review_claim', arguments: claimInput }, { name: 'review_complete', arguments: { ...completeInput, dispositions } },
+    { name: 'review_claim', arguments: claimInput }, { name: 'review_complete', arguments: completeInput },
+    { name: 'review_complete', arguments: { ...completeInput, dispositions: [] } },
+  ]);
+});
+
+test('invalid handoff pins, ids and dispositions never reach the hub', async () => {
+  const { calls, claim, complete } = reviewTools();
+  for (const task of [123, '', '0', '-1', '123 ', '9'.repeat(16)]) {
+    await expect(claim.run({ ...claimInput, task })).rejects.toThrow('task');
+    await expect(complete.run({ ...completeInput, task })).rejects.toThrow('task');
+  }
+  for (const head of [null, 1, 'a'.repeat(39), 'F'.repeat(40), 'z'.repeat(40)]) await expect(claim.run({ ...claimInput, head })).rejects.toThrow('head');
+  for (const review_id of [0, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1]) await expect(complete.run({ ...completeInput, review_id })).rejects.toThrow('review_id');
+  await expect(claim.run({ ...claimInput, repo: 'a/b' })).rejects.toThrow('unexpected');
+  await expect(complete.run({ ...completeInput, verdict: 'approve' })).rejects.toThrow('unexpected');
+  const d = { task: '1', outcome: 'outstanding', why: 'still fails' };
+  for (const dispositions of [null, {}, [null], Array(51).fill(d), [d, { ...d, task: 1, outcome: 'addressed' }],
+    ...[{ task: 0 }, { task: 'x' }, { outcome: 'fixed' }, { why: undefined }, { why: ' ' }, { why: 'x'.repeat(301) }, { extra: true }].map(p => [{ ...d, ...p }])])
+    await expect(complete.run({ ...completeInput, dispositions })).rejects.toThrow();
+  expect(calls).toHaveLength(0);
+});
+
+test('review refusals stay explicit; lost or mismatched receipts never trigger retries or substitute writes', async () => {
+  const { calls, replies, claim, complete } = reviewTools();
+  for (const [tool, args, malformed] of [
+    [claim, claimInput, [claimed, { ...claimed, prior_findings: [{}] }, { ...claimed, prior_findings: [], head: 'b'.repeat(40) }]],
+    [complete, completeInput, [done, { ...done, review: { ...review, id: 2 }, dispositions: [] }, { ...done, already: true, task: '2' }]],
+  ] as const) {
+    const name = tool.spec.name.slice(8);
+    replies.push(Response.json({ error: { message: 'Unknown tool' } }), Response.json({ result: { isError: true, content: [{ type: 'text', text: 'head moved' }] } }));
+    await expect(tool.run(args)).rejects.toThrow(`this hub has no ${name}`);
+    await expect(tool.run(args)).rejects.toThrow('the hub refused: head moved');
+    expect(calls.splice(0)).toEqual(Array(2).fill({ name, arguments: args }));
+    for (const reply of [new Error('lost'), Response.json({ error: { message: 'Unknown tool' } }, { status: 503 }), ...malformed]) {
+      replies.push(reply);
+      await expect(tool.run(args)).rejects.toThrow('outcome uncertain. Do not retry');
+      expect(calls.splice(0)).toEqual([{ name, arguments: args }]);
+    }
+  }
+});

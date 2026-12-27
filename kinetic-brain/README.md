@@ -144,6 +144,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_scope_correct` | `task_scope_correct` (1.11.4) | Propose recording a legacy pull request a person confirmed is partial work, so it no longer blocks the issue's fix: the operators approve it from their "Needs you" |
 | `kinetic_close`, `kinetic_reopen_item` | `item_close`, `item_reopen` | Close an issue or pull request (with a `comment` saying why, posted first), reopen one. `kinetic_reopen` stays the task's |
 | `kinetic_review` | `item_review` | Review a pull request: `APPROVE`, `REQUEST_CHANGES` or `COMMENT` with a `body`. GitHub does not let the App approve its own pull requests |
+| `kinetic_review_claim`, `kinetic_review_complete` | `review_claim`, `review_complete` (Kinetic #419) | Reserve an author-excluded review and complete that task with an independent GitHub review |
 | `kinetic_labels` | `item_labels` | Add and remove any labels; they ask agents for nothing |
 | `kinetic_update_branch` | `item_update_branch` | Bring a pull request up to date with its base |
 | `kinetic_pr_status` | `pr_status` | One pull request's way to a merge at its current head: ready or not, `held` (by whom, why), `blockers` (with the tasks whose findings stand for `findings-unresolved` and `verdict-changes`), `attention` (what people said on GitHub since the head), Kinetic's roles and verdicts, what runs, checks, reviews, dependencies |
@@ -214,6 +215,29 @@ this way and its context the work it builds on. Under it the hub's
 auto-fill is a net: `triage` and `fix` after a triage with acceptance lines, when the lead has not
 answered for long. The lead chooses what comes next and handles exceptions, priorities, people, scope and roles. Unless its owner
 lets it, it does not write, push or fix code itself: a conflict, a red check or a finding is a round for an executor.
+
+For `author-excluded` in `kinetic_lead_actions` (Kinetic #419), only the PR author's nodes
+could take the review. This is not a general node shortage. With a lead token linked to a
+non-author GitHub login:
+
+1. Pass the evidence's task as a decimal string and the exact live head to
+   `kinetic_review_claim {task, head}`. Save `prior_findings` (task, role, where), including
+   carried findings; `already` does not repeat them. A claim reserves this task across
+   restarts and can recover a cancelled, never-run, unreplaced review. Cancelling, reopening
+   or pushing past this head releases the claim. Check the new head's task before proceeding.
+2. The linked account or a repository maintainer, never the author, reviews that commit
+   on GitHub. An approval must explain what was checked and resolve every prior finding,
+   e.g. `DISPOSITION: 41 addressed — regression test now passes` on its own line.
+3. Use `kinetic_review_complete {task, review_id}` with the same task and the positive integer
+   from `#pullrequestreview-ID`. The submitted state (`APPROVED` or `CHANGES_REQUESTED`),
+   not the text, sets the verdict. Supply omissions explicitly with `dispositions`, up to 50
+   distinct entries like `{"task":"42","outcome":"obsolete","why":"The old path was removed"}`.
+   Use `addressed`, `obsolete` or `outstanding` and a nonblank reason of at most 300 characters.
+   Outstanding in either source blocks approval. The hub checks the live head and finishes
+   the same task; it posts nothing and does not bypass holds, required roles or checks.
+
+Never retry an uncertain claim or completion. Inspect `kinetic_task`, the item's room and
+`kinetic_pr_status`. Neither `kinetic_review` (the App) nor a second task substitutes for handoff.
 
 An issue's work stays inside Kinetic as a draft until it is ready. One writer per item; its result is the
 draft's next revision, which the project's rules review (`draft.revised`). `kinetic_draft_status` shows
