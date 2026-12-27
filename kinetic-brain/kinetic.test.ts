@@ -2017,3 +2017,59 @@ test('patchFile rejects filenames, mixed modes and old hubs; no preview fallback
   await expect(task.run({ id: 1, patchFile: true })).rejects.toThrow('1.11.12');
   expect(hub.calls.map(c => c.tool)).toEqual(['task_patch_read']);
 });
+
+test('draft holds route by issue or draft PR independently of merge holds', async () => {
+  const { b } = brain();
+  const issue = { repo: 'octo/proj', number: 3 }, pr = { ...issue, number: 12 };
+  const held = { by: 'lead', by_kind: 'lead', why: 'Wait for #9', at: 123 };
+  const calls: unknown[] = [];
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    const params = JSON.parse(String(init?.body)).params;
+    calls.push(params);
+    const receipt = { ...issue, [params.name === 'draft_hold' ? 'held' : 'released']: held };
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(receipt) }] } });
+  }) as typeof fetch });
+  const hold = k.tools.find(t => t.spec.name === 'kinetic_draft_hold')!;
+  const release = k.tools.find(t => t.spec.name === 'kinetic_draft_release')!;
+  for (const t of [hold, release]) {
+    expect(t.scripted).toBeUndefined();
+    expect(t.idempotent).toBeUndefined();
+  }
+  expect(hold.spec.parameters.required).toEqual(['repo', 'number', 'why']);
+  expect(release.spec.parameters.required).toEqual(['repo', 'number']);
+  for (const why of [undefined, ' ', false, 'x'.repeat(501)]) await expect(hold.run({ ...issue, why })).rejects.toThrow('why');
+  await expect(release.run({ ...pr, number: 0 })).rejects.toThrow('number');
+  await expect(release.run({ ...pr, why: held.why })).rejects.toThrow('unexpected');
+  expect(calls).toHaveLength(0);
+  for (const target of [issue, pr]) {
+    const args = { ...target, why: held.why };
+    expect(JSON.parse(await hold.run({ ...args, full: true }))).toEqual({ ...issue, held });
+    expect(JSON.parse(await release.run({ ...target, full: true }))).toEqual({ ...issue, released: held });
+    expect(calls.splice(0)).toEqual([{ name: 'draft_hold', arguments: args }, { name: 'draft_release', arguments: target }]);
+  }
+});
+
+test('draft controls preserve refusals and never retry or substitute a merge hold on uncertain delivery', async () => {
+  const { b } = brain();
+  for (const name of ['draft_hold', 'draft_release']) {
+    const args = { repo: 'octo/proj', number: 12, ...(name === 'draft_hold' ? { why: 'Wait for #9' } : {}) };
+    const uncertain = 'outcome uncertain. Do not retry: inspect kinetic_draft_status';
+    const cases: [Response | Error, string][] = [
+      [Response.json({ result: { isError: true, content: [{ type: 'text', text: 'has no draft' }] } }), 'the hub refused: has no draft'],
+      [Response.json({ error: { message: 'Unknown tool' } }), `this hub has no ${name}`],
+      [new Error('lost reply'), uncertain],
+      [Response.json({ error: { message: 'Unknown tool' } }, { status: 503 }), uncertain],
+      [Response.json({ result: { content: [{ type: 'text', text: '{}' }] } }), uncertain],
+    ];
+    for (const [reply, message] of cases) {
+      const calls: string[] = [];
+      const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+        calls.push(JSON.parse(String(init?.body)).params.name);
+        if (reply instanceof Error) throw reply;
+        return reply;
+      }) as typeof fetch });
+      await expect(k.tools.find(t => t.spec.name === `kinetic_${name}`)!.run(args)).rejects.toThrow(message);
+      expect(calls).toEqual([name]);
+    }
+  }
+});
