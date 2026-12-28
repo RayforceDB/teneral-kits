@@ -2268,3 +2268,46 @@ test('what machines and agents say along the way is told apart, to be looked ove
   for (const said of ['Which base?', 'out-of-rounds', '@lead thanks']) expect(loud[0]!.text).toContain(said);
   expect(loud[0]!.text).toContain('kind: "answer"');
 });
+
+const assignment = { repo: 'octo/proj', number: 4, role: 'fix', why: 'fixture fails on newer dev' };
+const refresh = { ...assignment, refresh_revision: 3 };
+const advertisedGive = (pin: unknown) => ({ name: 'item_give', inputSchema: { type: 'object', properties: { refresh_revision: pin } } });
+const refreshGive = advertisedGive({ type: 'integer', minimum: 1 });
+
+test('refresh_revision is a positive integer only on direct give, never coerced or dropped', async () => {
+  const { hub, tool } = brain();
+  const give = tool('kinetic_give'), plan = tool('kinetic_plan');
+  expect(give.spec.parameters.properties).toMatchObject({ refresh_revision: { type: 'integer', minimum: 1 } });
+  expect(plan.spec.parameters.properties).not.toHaveProperty('refresh_revision');
+  await expect(plan.run(refresh)).rejects.toThrow('only for kinetic_give');
+  for (const refresh_revision of [null, undefined, '3', true, 0, -1, 1.5, 2 ** 53])
+    await expect(give.run({ ...assignment, refresh_revision })).rejects.toThrow('positive safe integer');
+  expect(hub.calls).toEqual([]);
+});
+
+test('refresh_revision needs live, unambiguous item_give support; ordinary give bypasses discovery', async () => {
+  const { hub, tool } = brain();
+  const give = tool('kinetic_give');
+  hub.answers.set('item_give', () => ({ task: '41', opened: true }));
+  hub.answers.set('tools/list', () => ({ tools: [refreshGive] }));
+  expect(JSON.parse(await give.run({ ...refresh, full: true }))).toEqual({ task: '41', opened: true });
+  expect(hub.calls.splice(0)).toEqual([{ tool: 'tools/list', args: {}, auth: 'brain' }, { tool: 'item_give', args: refresh, auth: 'brain' }]);
+  for (const list of [{ tools: [] }, { tools: [advertisedGive(undefined)] }, { tools: [advertisedGive({ type: 'string' })] },
+    { tools: [advertisedGive({ type: 'integer' })] }, { tools: [refreshGive, refreshGive] }, { tools: [refreshGive], nextCursor: 'more' }]) {
+    hub.answers.set('tools/list', () => list);
+    await expect(give.run(refresh)).rejects.toThrow('item_give with refresh_revision');
+    expect(hub.calls.splice(0).map(c => c.tool)).toEqual(['tools/list']);
+  }
+  await give.run(assignment);
+  expect(hub.calls).toEqual([{ tool: 'item_give', args: assignment, auth: 'brain' }]);
+});
+
+test('refresh_revision passes through stale and live-writer refusals without retry or ordinary fallback', async () => {
+  const { hub, tool } = brain();
+  hub.answers.set('tools/list', () => ({ tools: [refreshGive] }));
+  for (const reason of ['stale draft revision', 'live writer']) {
+    hub.answers.set('item_give', () => { throw new hub.Refusal(reason); });
+    await expect(tool('kinetic_give').run(refresh)).rejects.toThrow(`the hub refused: ${reason}`);
+    expect(hub.calls.splice(0)).toEqual([{ tool: 'tools/list', args: {}, auth: 'brain' }, { tool: 'item_give', args: refresh, auth: 'brain' }]);
+  }
+});

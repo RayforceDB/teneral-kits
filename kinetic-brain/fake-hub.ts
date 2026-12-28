@@ -386,6 +386,8 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
       const params = (m.params ?? {}) as Row;
       if (m.method === 'tools/list') {
         calls.push({ tool: 'tools/list', args: {}, auth: brain });
+        const list = answers.get('tools/list');
+        if (list) return ok(list({}, 'tools/list'));
         const pins = { revision: { type: 'integer' }, index: { type: 'integer' }, digest: { type: 'string' } };
         const correction = { revision: pins.revision, replaces: { type: 'array', items: { type: 'object', properties: { ...pins, superseded_by: { type: 'object', properties: pins } } } } };
         const legacy = o.lacks?.includes('correction');
@@ -465,7 +467,7 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
 
   return {
     origin: `http://127.0.0.1:${server.port}`,
-    events, calls, auths, subscribes, statuses, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, leadActions, nodes, rules, prs, holds,
+    Refusal, events, calls, auths, subscribes, statuses, tasks, waiting, answers, push, projects, items, roles, pending, requires, capacity, leadActions, nodes, rules, prs, holds,
     connections: () => connections,
     live: () => [...sockets].filter((ws) => ws.data.topics !== null).length,
     /** Every socket closed from the hub's side, as when it restarts. */
