@@ -92,8 +92,12 @@ const FINDINGS = obj({ repo, state: { ...S, enum: ['open', 'filed', 'dismissed',
 const POSITIVE = { ...I, minimum: 1 };
 const LINE = { revision: POSITIVE, index: POSITIVE, digest: { ...S, pattern: '^[0-9a-f]{64}$' } };
 const RETIRED = { ...LINE, superseded_by: obj(LINE, Object.keys(LINE)) };
-const BREAKING = { repo, number: POSITIVE, revision: POSITIVE, why: { ...why, minLength: 1, maxLength: 500 },
+const BREAKING_REQUIRED = { repo, number: POSITIVE, revision: POSITIVE, why: { ...why, minLength: 1, maxLength: 500 },
   replaces: { type: 'array', minItems: 1, maxItems: 10, items: obj(RETIRED, Object.keys(RETIRED)) } };
+
+const BREAKING = { ...BREAKING_REQUIRED,
+  head: { ...S, pattern: scopeHead.source, description: 'Published only, with tree: full live PR and branch head commit SHA' },
+  tree: { ...S, pattern: scopeHead.source, description: 'Published only, with head: full Git tree SHA of the reviewed revision' } };
 
 const CONSOLIDATE = {
   repo, number, why: { ...S, maxLength: 500 },
@@ -202,7 +206,7 @@ function confirmedMark(r: unknown, a: ReturnType<typeof consolidationArgs>) {
 
 // No picked(): dropping a field (especially text) would change which correction was requested.
 function breakingArgs(args: unknown): Row {
-  const positive = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+  const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
   function fields(v: unknown, allowed: Row): asserts v is Row {
     if (!isRow(v) || Object.keys(v).some(k => !Object.hasOwn(allowed, k))) throw new Error('unexpected arguments for draft_breaking');
   }
@@ -219,9 +223,21 @@ function breakingArgs(args: unknown): Row {
   if (!positive(number) || !positive(revision)) throw new Error('number and revision must be positive integers');
   if (typeof why !== 'string' || !why.trim() || why.length > 500) throw new Error('why is required (1 to 500 characters)');
   if (!Array.isArray(replaces) || !replaces.length || replaces.length > 10) throw new Error('replaces needs 1 to 10 lines');
-  return { repo, number, revision, why, replaces: Array.from(replaces, line => ({
+  const lines = Array.from(replaces, line => ({
     ...pins(line, RETIRED), superseded_by: pins(line.superseded_by, LINE),
-  })) };
+  }));
+  const correction = { repo, number, revision, why, replaces: lines };
+  if (!('head' in args || 'tree' in args)) return correction;
+  const { head, tree } = args;
+  if (typeof head !== 'string' || !scopeHead.test(head) || typeof tree !== 'string' || !scopeHead.test(tree))
+    throw new Error('published correction needs both head and tree as full 40-digit lowercase hex SHAs');
+  const survivor = lines[0].superseded_by;
+  const key = (line: typeof survivor) => `${line.revision}:${line.index}`;
+  const retired = new Set(lines.map(key));
+  if (retired.size !== lines.length || retired.has(key(survivor)) || survivor.revision > revision || lines.some(line =>
+    line.revision > revision || key(line.superseded_by) !== key(survivor) || line.superseded_by.digest !== survivor.digest))
+    throw new Error('published correction needs distinct lines and one shared superseded_by survivor from this or earlier revisions');
+  return { ...correction, head, tree };
 }
 
 // Older hubs may silently ignore refresh_revision. Require one unambiguous live advertisement.
@@ -235,13 +251,19 @@ function supportsRefresh(list: Row): boolean {
 }
 
 // Older hubs have the same tool name for a commit on a published branch. Never probe with a write.
-function supportsCorrection(list: Row): boolean {
-  const tool = Array.isArray(list.tools) && list.tools.find(t => isRow(t) && t.name === 'draft_breaking');
-  const schema = tool?.inputSchema;
+function supportsCorrection(list: Row, published: boolean): boolean {
+  if (!Array.isArray(list.tools) || list.nextCursor !== undefined) return false;
+  const matches = list.tools.filter(t => isRow(t) && t.name === 'draft_breaking');
+  if (matches.length !== 1) return false;
+  const schema = matches[0].inputSchema;
   const props = schema?.properties;
   const line = props?.replaces?.items?.properties;
   const successor = line?.superseded_by?.properties;
-  return Array.isArray(schema?.required) && !schema.required.includes('text') && props?.revision?.type === 'integer'
+  if (published && (schema?.type !== 'object' || !['head', 'tree'].every(k =>
+    props?.[k]?.type === 'string' && props[k].pattern === scopeHead.source))) return false;
+  const allowed = published ? BREAKING : BREAKING_REQUIRED;
+  return Array.isArray(schema?.required) && schema.required.every((k: unknown) => typeof k === 'string' && Object.hasOwn(allowed, k))
+    && props?.revision?.type === 'integer'
     && props.replaces?.type === 'array' && Object.entries(LINE).every(([k, spec]) => line?.[k]?.type === spec.type && successor?.[k]?.type === spec.type);
 }
 
@@ -939,11 +961,12 @@ export function kinetic(o: KitOptions) {
     draftControl('draft_hold', 'Hold a draft by issue or draft PR number. Give why (holding again replaces it). Reviews continue, but publication and automatic fix rounds stop. Independent of kinetic_hold, which blocks merge but permits conflict refreshes. Release with kinetic_draft_release.'),
     draftControl('draft_release', 'Release a draft hold by issue or draft PR number. A ready draft can publish immediately unless autopublish is disabled. A lead releases only holds given by a lead. Does not release a merge hold.'),
     {
-      spec: { name: 'kinetic_draft_breaking', description: 'Before first publication only: retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text, publication or GitHub writes.', parameters: obj(BREAKING, Object.keys(BREAKING)) },
+      spec: { name: 'kinetic_draft_breaking', description: 'Retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text. Before first publication omit head and tree (metadata only). On published Rayforce dev only (Kinetic 1.11.31), give both head and tree, latest revision already published and one shared active superseded_by line. Appends one same-tree commit to the PR. After a lost answer use only identical pins.', parameters: obj(BREAKING, Object.keys(BREAKING_REQUIRED)) },
       run: async (args, _ctx, signal) => {
         const correction = breakingArgs(args);
-        if (!supportsCorrection(await hub.rpc('tools/list', {}, signal)))
-          throw new Error('this hub does not advertise draft_breaking with superseded_by; upgrade the hub before correcting migration lines');
+        const published = 'head' in correction;
+        if (!supportsCorrection(await hub.rpc('tools/list', {}, signal), published))
+          throw new Error(`this hub does not advertise draft_breaking with superseded_by${published ? ' and head/tree (Kinetic 1.11.31)' : ''}; upgrade the hub before correcting migration lines`);
         return shown(args, await hub.call('draft_breaking', correction, signal));
       },
     },
