@@ -392,8 +392,10 @@ export function fakeHub(o: { tokens: Record<string, string>; older?: boolean | '
         const correction = { revision: pins.revision, replaces: { type: 'array', items: { type: 'object', properties: { ...pins, superseded_by: { type: 'object', properties: pins } } } } };
         const legacy = o.lacks?.includes('correction');
         if (o.lacks?.includes('superseded_by')) Reflect.deleteProperty(correction.replaces.items.properties, 'superseded_by');
-        const breaking = { name: 'draft_breaking', inputSchema: { required: ['repo', 'number', 'why', ...(legacy ? ['text'] : [])],
-          properties: { text: { type: 'string' }, ...(!legacy && correction) } } };
+        const sha = { type: 'string', pattern: '^[0-9a-f]{40}$' };
+        const breaking = { name: 'draft_breaking', inputSchema: { type: 'object', required: ['repo', 'number', 'why', ...(legacy ? ['text'] : [])],
+          properties: { text: { type: 'string' }, ...(!legacy && correction),
+            ...(!legacy && !o.lacks?.includes('head') && { head: sha }), ...(!legacy && !o.lacks?.includes('tree') && { tree: sha }) } } };
         const tools: Row[] = ['tasks_list', 'task_get', 'role_define', 'task_prioritize', 'room_post', 'project_items', 'item_get', 'item_give', 'item_withdraw', 'item_comment', 'item_merge', 'item_close', 'item_reopen', 'item_review', 'item_labels', 'item_update_branch', 'task_instruct', 'role_remove', 'token_create', 'token_revoke', 'mute', 'unmute', 'capacity', 'hub_update_status', 'hub_update', 'nodes_list', 'node_get', 'node_hold', 'node_resources', 'node_cleanup', 'rule_define', 'rule_list', 'rule_remove', 'pr_status', 'prs_status', 'task_republish', 'metrics'].map((n) => ({ name: n }));
         if (o.lacks?.includes('outcomes')) tools.push(
           { name: 'link', inputSchema: { properties: { from: { type: 'string' }, to: { type: 'string' } } } },

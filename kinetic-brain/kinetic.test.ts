@@ -998,6 +998,65 @@ const stays = { revision: 2, index: 1, digest: 'b'.repeat(64) };
 const retired = { revision: 1, index: 2, digest: 'a'.repeat(64), superseded_by: stays };
 const correction = { repo: 'octo/proj', number: 3, revision: 2, replaces: [retired], why: 'checked revision 2 replaces the old advice' };
 
+const publishedCorrection = { ...correction, repo: 'RayforceDB/rayforce', head: 'a'.repeat(40), tree: 'b'.repeat(40) };
+
+test('published draft_breaking sends both pins once, without retry or fallback on refusal', async () => {
+  const { hub, tool } = brain();
+  const correct = tool('kinetic_draft_breaking');
+  const sha = { type: 'string', pattern: '^[0-9a-f]{40}$' };
+  expect(correct.spec.parameters).toMatchObject({ required: ['repo', 'number', 'revision', 'why', 'replaces'], properties: { head: sha, tree: sha } });
+  const args = { ...publishedCorrection, replaces: [retired, { ...retired, index: 3 }] };
+  await correct.run({ ...args, full: true });
+  expect(hub.calls).toEqual([{ tool: 'tools/list', args: {}, auth: 'brain' }, { tool: 'draft_breaking', args, auth: 'brain' }]);
+  await expect(correct.run({ ...args, revision: 3 })).rejects.toThrow('stale draft revision');
+  expect(hub.calls.slice(2).map(c => c.tool)).toEqual(['tools/list', 'draft_breaking']);
+});
+
+test('published draft_breaking rejects incomplete, malformed or conflicting pins locally', async () => {
+  const { hub, tool } = brain();
+  const { head, tree } = publishedCorrection;
+  const reject = (changes: object) => expect(tool('kinetic_draft_breaking').run({ ...correction, ...changes })).rejects.toThrow();
+  await reject({ head });
+  await reject({ tree });
+  for (const bad of [null, undefined, 1, 'a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'z'.repeat(40)]) {
+    await reject({ head, tree: bad });
+    await reject({ tree, head: bad });
+  }
+  await reject({ head, tree, text: 'extra' });
+  for (const replaces of [[retired, retired], [{ ...stays, superseded_by: stays }], [{ ...retired, revision: 3 }],
+    [retired, { ...retired, index: 3, superseded_by: { ...stays, digest: 'c'.repeat(64) } }]])
+    await reject({ head, tree, replaces });
+  expect(hub.calls).toEqual([]);
+});
+
+test('published draft_breaking requires both advertised SHAs; older hubs still support unpublished corrections', async () => {
+  for (const lacks of [['head'], ['tree'], ['head', 'tree'], ['superseded_by']]) {
+    const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks });
+    cleanup.push(hub.stop);
+    const correct = brain({ hub }).tool('kinetic_draft_breaking');
+    await expect(correct.run(publishedCorrection)).rejects.toThrow('1.11.31');
+    expect(hub.calls.map(c => c.tool)).toEqual(['tools/list']);
+    if (lacks.length === 2) {
+      await correct.run(correction);
+      expect(hub.calls.at(-1)).toMatchObject({ tool: 'draft_breaking', args: correction });
+    }
+  }
+});
+
+test('published draft_breaking refuses ambiguous or malformed live advertisements before writing', async () => {
+  const { hub, tool } = brain();
+  const correct = tool('kinetic_draft_breaking');
+  const inputSchema = correct.spec.parameters;
+  const entry = { name: 'draft_breaking', inputSchema };
+  const properties = { ...(inputSchema.properties as object), tree: { type: 'string' } };
+  for (const list of [{ tools: [entry, entry] }, { tools: [entry], nextCursor: 'more' },
+    { tools: [{ ...entry, inputSchema: { ...inputSchema, properties } }] }]) {
+    hub.answers.set('tools/list', () => list);
+    await expect(correct.run(publishedCorrection)).rejects.toThrow('upgrade the hub');
+  }
+  expect(hub.calls.map(c => c.tool)).toEqual(['tools/list', 'tools/list', 'tools/list']);
+});
+
 test('draft_breaking sends only the pinned correction, never publishes', async () => {
   const { hub, tool } = brain();
   const correct = tool('kinetic_draft_breaking');

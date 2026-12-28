@@ -163,7 +163,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_prs_status` | `prs_status` | Every pull request Kinetic opened or has tasks on, one line each: ready or its blockers, held, people's words since the head |
 | `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
 | `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
-| `kinetic_draft_breaking` | `draft_breaking` | Before first publication, mark obsolete migration lines as superseded by other pinned lines |
+| `kinetic_draft_breaking` | `draft_breaking` | Retire pinned migration lines before publication or on a published Rayforce `dev` PR (1.11.31) |
 | `kinetic_draft_hold`, `kinetic_draft_release` | `draft_hold`, `draft_release` (1.7) | Stop publication and automatic fix rounds with `why`, or release the draft (which can publish it immediately) |
 | `kinetic_draft_consolidate` | `draft_consolidate` (1.11.8) | Pin the PRs an unpublished issue draft replaces before review; no GitHub write |
 | `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
@@ -290,15 +290,25 @@ review over: only a review assigned after the mark approving the current revisio
 first publish with exactly those PR numbers in `supersedes`, still at those heads. Once publication
 starts the pins are fixed; if it failed and pins must change, give a fix round and mark the new revision.
 
-Before first publication, if one writer report supersedes another's migration advice, read
+If one writer report supersedes another's migration advice, read
 `kinetic_draft_status` with `full: true`. Give `kinetic_draft_breaking` the `repo`, issue `number`,
 latest draft `revision`, `why` (what you checked, 1–500 characters), and `replaces`: 1–10 entries
 `{revision, index, digest, superseded_by: {revision, index, digest}}`. Use `status.revision` at the top level.
 For each pin, take `revision` from the enclosing `revisions[].n`, and `index` (one-based) and
 `digest` (full lowercase SHA-256) from that revision’s `migration` entry.
-The successor must stay. No `text`: this only corrects metadata for future squash footers; it
-neither publishes nor changes reports or reviews. The kit refuses older hubs whose `tools/list`
-does not advertise this form. If stale or already prepared, recheck status; never retry unpinned.
+The successor must stay. Do not supply `text`.
+
+- **Before first publication**, omit both `head` and `tree`. This only corrects metadata for future
+  squash footers; it neither publishes nor changes reports or reviews.
+- **Published Rayforce `dev` drafts only (Kinetic 1.11.31)**: the latest revision must already be
+  published. Add both `head` (live commit at the tip of the PR and its branch) and `tree` (Git tree
+  of the reviewed revision), each a full 40-character lowercase hex SHA. Retire distinct active lines
+  in favour of **one shared** active `superseded_by` line from any revision. The hub appends one
+  commit with the same tree and a corrected squash footer to the PR branch. Checks run again.
+
+The kit checks the live `tools/list` for the requested form before writing. It never retries or
+falls back to a different form. If stale, recheck status. After a lost answer, repeat only with
+identical pins, including the original `head`.
 
 Routine follow-ups are pipeline rules, not assignments by hand: say a review on every revision of a
 draft, or audits on every head of a pull request Kinetic opened. The hub opens one task per role and
