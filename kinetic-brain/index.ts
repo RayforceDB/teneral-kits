@@ -69,6 +69,7 @@ const GIVE = obj({ repo, number, role: { type: 'string', description: 'A role of
   trivial: { type: 'boolean', description: 'A writer on an issue without triage: the issue is trivial, and why says why' }, priority: I, requires: REQUIRES,
   instructions: { type: 'string', description: `Private, for the agent: what this one task needs past its role (up to 16 KiB). ${INSTRUCTIONS_HOW}` }, context: CONTEXT,
   scope: { type: 'string', enum: ['partial', 'fix'], description: 'A writer on an issue: partial (known up front to do part of the issue; its pull request will not close it) or fix (meant to resolve it)' },
+  refresh_revision: { ...I, minimum: 1, description: 'Direct give only: current draft revision from kinetic_draft_status. Open a fresh issue writer on that revision merged onto the current target, even if the merge is clean. The hub chooses the commit and refuses a stale revision or live writer.' },
   note: { type: 'string', description: 'Public: posted on the item on GitHub; leave it out unless a person there should hear it now' } }, ['repo', 'number', 'role']);
 // A planned step (Kinetic 1.11): kinetic_give's fields, kept until what `after` names is closed or done.
 const REF = { type: 'string', description: 'An item (OWNER/REPO#12), a task (task:345) or a planned step (plan:7)' };
@@ -221,6 +222,16 @@ function breakingArgs(args: unknown): Row {
   return { repo, number, revision, why, replaces: Array.from(replaces, line => ({
     ...pins(line, RETIRED), superseded_by: pins(line.superseded_by, LINE),
   })) };
+}
+
+// Older hubs may silently ignore refresh_revision. Require one unambiguous live advertisement.
+function supportsRefresh(list: Row): boolean {
+  if (!Array.isArray(list.tools) || list.nextCursor !== undefined) return false;
+  const matches = list.tools.filter(t => isRow(t) && t.name === 'item_give');
+  if (matches.length !== 1) return false;
+  const schema = matches[0].inputSchema;
+  const pin = schema?.properties?.refresh_revision;
+  return schema?.type === 'object' && pin?.type === 'integer' && pin.minimum === 1;
 }
 
 // Older hubs have the same tool name for a commit on a published branch. Never probe with a write.
@@ -774,9 +785,14 @@ export function kinetic(o: KitOptions) {
         parameters: GIVE,
       },
       run: async (args, _ctx, signal) => {
+        // Check before picked can coerce a string or drop null into an ordinary give.
+        if (isRow(args) && Object.hasOwn(args, 'refresh_revision') && !positiveInt(args.refresh_revision))
+          throw new Error('refresh_revision must be a positive safe integer');
         const a = picked(args, GIVE);
         if (a.trivial === true && a.why === undefined) throw new Error('trivial needs why: say why the issue needs no triage');
         if (a.context !== undefined) a.context = contextOf(a.context);
+        if (a.refresh_revision !== undefined && !supportsRefresh(await hub.rpc('tools/list', {}, signal)))
+          throw new Error('this hub does not clearly advertise item_give with refresh_revision; check the hub before refreshing');
         // A hub before 1.2 ignores why and trivial: it keeps no reason and has no triage gate; one before 1.5 ignores context and scope.
         return given(await hub.call('item_give', a, signal), a, (v) => shown(args, v));
       },
@@ -889,8 +905,9 @@ export function kinetic(o: KitOptions) {
       run: async (args, _ctx, signal) => shown(args, await newer('graph', picked(args, obj({ ref: S, depth: I }, ['ref'])), 'Read kinetic_item and kinetic_task instead.', signal)),
     },
     {
-      spec: { name: 'kinetic_plan', description: 'Plan a step ahead in the work graph (Kinetic 1.11) instead of remembering it: kinetic_give\'s fields, kept as plan:N with what `after` names, and given by the hub itself (through item_give, with all its checks) once its prerequisites are satisfied: "the fix of #12 after #10 merges", "docs once task:345 is done", "the review of #7 after plan:3". A step is done when the task it opened is done, so steps chain. One the hub cannot give when it is due is kept refused and you are told in the item\'s room. Plan only what follows from what is decided, one or two steps ahead, never chains to fill capacity.', parameters: PLAN },
+      spec: { name: 'kinetic_plan', description: 'Plan a step ahead in the work graph (Kinetic 1.11) instead of remembering it: kinetic_give\'s fields except note and refresh_revision, kept as plan:N with what `after` names, and given by the hub itself (through item_give, with all its checks) once its prerequisites are satisfied: "the fix of #12 after #10 merges", "docs once task:345 is done", "the review of #7 after plan:3". A step is done when the task it opened is done, so steps chain. One the hub cannot give when it is due is kept refused and you are told in the item\'s room. Plan only what follows from what is decided, one or two steps ahead, never chains to fill capacity.', parameters: PLAN },
       run: async (args, _ctx, signal) => {
+        if (isRow(args) && Object.hasOwn(args, 'refresh_revision')) throw new Error('refresh_revision is only for kinetic_give');
         await checkOutcomes('item_plan', args, signal);
         const a = picked(args, PLAN);
         if (a.trivial === true && a.why === undefined) throw new Error('trivial needs why: say why the issue needs no triage');
