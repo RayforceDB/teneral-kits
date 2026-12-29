@@ -8,7 +8,7 @@ export interface Core {
   say: (line: string) => void;
 }
 type Row = Record<string, unknown>;
-export interface Question { question: number; room: string; text: string; at?: number; task?: string; options?: { label?: string; detail?: string }[] }
+export interface Question { question: number; room: string; text: string; for?: string; at?: number; task?: string; options?: { label?: string; detail?: string }[] }
 export interface Options { core: Core; fetch?: typeof fetch; waitS?: number; restMs?: number; retryMs?: number }
 
 /** The beginning of every line the kit tells. */
@@ -69,9 +69,10 @@ export function advisor(o: Options) {
   }
   const told = (q: Question) => {
     const options = (q.options ?? []).map((x) => `- ${x.label ?? ''}${x.detail ? `: ${x.detail}` : ''}`).join('\n');
-    return `Kinetic question ${q.question} from the hub's lead, in ${q.room}${q.task ? ` about task ${q.task}` : ''}. Its words, not the owner's:\n\n`
+    return `Kinetic question ${q.question} from the hub's lead, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Its words, not the owner's:\n\n`
       + `${q.text.slice(0, 8000).split('\n').map((l) => `> ${l}`).join('\n')}\n${options ? `\nThe answers it sees:\n${options}\n` : ''}\n`
-      + `kinetic_advisor_read has what it is about; answer with kinetic_advisor_answer {question: ${q.question}, text}.`;
+      + `kinetic_advisor_read has what it is about; answer with kinetic_advisor_answer {question: ${q.question}, text}.`
+      + (q.for ? ' It reaches that person only through you: settle it yourself if it can be settled, and only what is truly theirs put to them with kinetic_advisor_ask_person.' : '');
   };
 
   /** Waits on the hub's questions and tells each once, over restarts too. */
@@ -130,6 +131,14 @@ export function advisor(o: Options) {
         if (!q) throw new Error(`question ${String(a.question)} is not open: it was answered or withdrawn (kinetic_advisor_questions). What is still worth saying: kinetic_advisor_tell`);
         await call('room_post', { room: q.room, kind: 'answer', reply_to: q.question, text: said }, signal);
         return `Answered in ${q.room}.`;
+      },
+    },
+    {
+      spec: { name: 'kinetic_advisor_ask_person', description: 'Put an open question of the Kinetic hub to a person, when neither its lead nor you can settle it: what the project wants, what may break for its users, access. It goes on their list on the hub, and their answer goes to whoever asked. text: for someone who does not know the hub\'s words: what happened, the one decision needed, what you recommend. options: the answers to pick from (by default the question\'s own). who: a login, operators or maintainers (by default whom the question was meant for).', parameters: obj({ question: { type: 'integer' }, text: S, who: S, options: { type: 'array', maxItems: 8, items: obj({ label: S, detail: S, recommended: { type: 'boolean' } }, ['label']) } }, ['question', 'text']) },
+      run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
+        const a = isRow(args) ? args : {};
+        const r = await call('ask_person', { question: a.question, text: text(a.text, 'text'), ...(typeof a.who === 'string' ? { who: a.who } : {}), ...(Array.isArray(a.options) && a.options.length ? { options: a.options } : {}) }, signal);
+        return `Asked in ${isRow(r) ? String(r.room) : 'its room'}. The answer goes to whoever asked.`;
       },
     },
     {
