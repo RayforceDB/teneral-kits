@@ -32,6 +32,7 @@ const why = { type: 'string', description: 'Why, in up to 500 characters: the pe
 const SINCE: Record<string, [string, string]> = {
   task_patch_read: ['1.11.12', 'whole stored patch reads'],
   draft_hold: ['1.7', 'holding a draft'], draft_release: ['1.7', 'holding a draft'],
+  draft_scope: ['1.11.26', 'settling a published draft’s scope'],
   draft_consolidate: ['1.11.8', 'pinning consolidation sources before review'],
   guide: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_status: ['1.2', 'the lead\'s playbook, drafts and ask'], draft_publish: ['1.2', 'the lead\'s playbook, drafts and ask'], ask: ['1.2', 'the lead\'s playbook, drafts and ask'],
   draft_round: ['1.3', 'rounds on a draft\'s pull request'], pr_hold: ['1.5.2', 'holding a merge on the hub'], pr_release: ['1.5.2', 'holding a merge on the hub'], backlog: ['1.6', 'the real backlog and auto-fill'], backlog_decide: ['1.8', 'the lead\'s answers on the backlog'],
@@ -98,6 +99,13 @@ const BREAKING_REQUIRED = { repo, number: POSITIVE, revision: POSITIVE, why: { .
 const BREAKING = { ...BREAKING_REQUIRED,
   head: { ...S, pattern: scopeHead.source, description: 'Published only, with tree: full live PR and branch head commit SHA' },
   tree: { ...S, pattern: scopeHead.source, description: 'Published only, with head: full Git tree SHA of the reviewed revision' } };
+
+const scopeRepo = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const DRAFT_SCOPE = {
+  repo: { ...repo, pattern: scopeRepo.source }, number: { ...POSITIVE, description: 'Issue number, not the PR number' },
+  scope: { ...S, enum: ['fix', 'partial'] }, why: { ...S, minLength: 1, maxLength: 500, description: 'What you checked of the work and PR text' },
+  head: { ...S, pattern: scopeHead.source, description: 'Exact published PR head you checked (kinetic_pr_status, full: true)' },
+};
 
 const CONSOLIDATE = {
   repo, number, why: { ...S, maxLength: 500 },
@@ -960,6 +968,29 @@ export function kinetic(o: KitOptions) {
     },
     draftControl('draft_hold', 'Hold a draft by issue or draft PR number. Give why (holding again replaces it). Reviews continue, but publication and automatic fix rounds stop. Independent of kinetic_hold, which blocks merge but permits conflict refreshes. Release with kinetic_draft_release.'),
     draftControl('draft_release', 'Release a draft hold by issue or draft PR number. A ready draft can publish immediately unless autopublish is disabled. A lead releases only holds given by a lead. Does not release a merge hold.'),
+    {
+      spec: { name: 'kinetic_draft_scope', description: 'Settle scope-mismatch on a published draft (Kinetic 1.11.26). Publish the latest revision first and check the PR text on GitHub: for partial neither title nor description closes the issue; for fix the description says Fixes #N and neither says partial. Records the decision for this head, base and revision, without editing or merging the PR.', parameters: obj(DRAFT_SCOPE, Object.keys(DRAFT_SCOPE)) },
+      run: async (args, _ctx, signal) => {
+        if (!isRow(args) || Object.keys(args).some(k => k !== 'full' && !Object.hasOwn(DRAFT_SCOPE, k))) throw new Error('unexpected arguments for draft_scope');
+        const { repo, number, scope, why, head } = args;
+        if (typeof repo !== 'string' || !scopeRepo.test(repo)) throw new Error('repo is OWNER/NAME');
+        if (!positiveInt(number)) throw new Error('number is the positive issue number');
+        if (scope !== 'fix' && scope !== 'partial') throw new Error('scope is fix or partial');
+        if (typeof why !== 'string' || !why.trim() || why.length > 500) throw new Error('why is 1 to 500 characters');
+        if (typeof head !== 'string' || !scopeHead.test(head)) throw new Error('head must be the full lowercase published PR head SHA');
+        if (Object.hasOwn(args, 'full') && typeof args.full !== 'boolean') throw new Error('full must be boolean');
+        let result: unknown;
+        try { result = await hub.call('draft_scope', { repo, number, scope, why, head }, signal); }
+        catch (err) {
+          if (err instanceof HubRefusal) throw older(err, 'draft_scope', 'Upgrade the hub before settling scope.');
+        }
+        if (!isRow(result) || typeof result.repo !== 'string' || result.repo.toLowerCase() !== repo.toLowerCase()
+          || result.number !== number || result.scope !== scope || result.head !== head || !positiveInt(result.revision)
+          || (result.already !== true && !Object.hasOwn(result, 'from')))
+          throw new Error('draft_scope outcome uncertain. Do not retry: inspect kinetic_draft_status with full: true for scope_decision and check the issue room.');
+        return shown(args, result);
+      },
+    },
     {
       spec: { name: 'kinetic_draft_breaking', description: 'Retire obsolete BREAKING CHANGE lines in favor of lines that stay. Use the issue number, latest draft revision and exact replaces and superseded_by pins from kinetic_draft_status (full: true, revisions[].migration). Say what you checked in why. No text. Before first publication omit head and tree (metadata only). On published Rayforce dev only (Kinetic 1.11.31), give both head and tree, latest revision already published and one shared active superseded_by line. Appends one same-tree commit to the PR. After a lost answer use only identical pins.', parameters: obj(BREAKING, Object.keys(BREAKING_REQUIRED)) },
       run: async (args, _ctx, signal) => {
