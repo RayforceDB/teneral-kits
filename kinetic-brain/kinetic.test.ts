@@ -2370,3 +2370,42 @@ test('refresh_revision passes through stale and live-writer refusals without ret
     expect(hub.calls.splice(0)).toEqual([{ tool: 'tools/list', args: {}, auth: 'brain' }, { tool: 'item_give', args: refresh, auth: 'brain' }]);
   }
 });
+
+test('draft_scope requires the exact published head locally and confirms the hub receipt without retry', async () => {
+  const { b } = brain();
+  const args = { repo: 'octo/proj', number: 3, scope: 'partial', why: 'Checked remaining work and PR text', head: 'a'.repeat(40) };
+  const { why, ...pins } = args;
+  const receipt = { ...pins, pull_url: 'https://github.com/octo/proj/pull/9', base: 'main', revision: 2, from: 'fix' };
+  const calls: unknown[] = [];
+  let reply: unknown = receipt;
+  const k = kinetic({ core: b.core, fetch: (async (_url, init) => {
+    calls.push(JSON.parse(String(init?.body)).params);
+    if (!reply) throw new Error('lost');
+    return Response.json({ result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } });
+  }) as typeof fetch });
+  const t = k.tools.find(t => t.spec.name === 'kinetic_draft_scope')!;
+  expect(t.scripted).toBeUndefined();
+  expect(t.idempotent).toBeUndefined();
+  expect(t.spec.parameters).toMatchObject({ additionalProperties: false, required: ['repo', 'number', 'scope', 'why', 'head'],
+    properties: { number: { minimum: 1 }, scope: { enum: ['fix', 'partial'] }, why: { maxLength: 500 }, head: { pattern: '^[0-9a-f]{40}$' }, full: { type: 'boolean' } } });
+  for (const change of [{ repo: 'bad' }, { repo: 'a/b/c' }, { number: '3' }, { number: 0 }, { number: 1.5 }, { number: 2 ** 53 },
+    { why: ' ' }, { why: 'x'.repeat(501) }, { scope: 'part' }, { full: 1 }, { force: true },
+    ...[undefined, null, 'abc', 'A'.repeat(40), 'g'.repeat(40), args.head + '0'].map(head => ({ head }))])
+    await expect(t.run({ ...args, ...change })).rejects.toThrow();
+  expect(calls).toHaveLength(0);
+  expect(await t.run({ ...args, full: false })).toContain('scope: partial');
+  const fix = { ...args, scope: 'fix', why: 'Checked the fix and closing text' };
+  reply = { ...pins, scope: 'fix', pull_url: receipt.pull_url, base: 'main', revision: 2, already: true };
+  expect(JSON.parse(await t.run({ ...fix, full: true }))).toEqual(reply);
+  for (reply of [null, {}, { ...receipt, head: 'b'.repeat(40) }, { ...receipt, scope: 'fix' }])
+    await expect(t.run(args)).rejects.toThrow('Do not retry: inspect kinetic_draft_status');
+  expect(calls).toEqual([args, fix, args, args, args, args].map(a => ({ name: 'draft_scope', arguments: a })));
+});
+
+test('no fallback when the hub lacks draft_scope', async () => {
+  const hub = fakeHub({ tokens: { [TOKEN]: 'brain' }, lacks: ['draft_scope'] });
+  cleanup.push(hub.stop);
+  const t = brain({ hub }).tool('kinetic_draft_scope');
+  await expect(t.run({ repo: 'octo/proj', number: 3, scope: 'fix', why: 'Checked fix', head: 'a'.repeat(40) })).rejects.toThrow('this hub has no draft_scope');
+  expect(hub.calls.map(c => c.tool)).toEqual(['draft_scope']);
+});

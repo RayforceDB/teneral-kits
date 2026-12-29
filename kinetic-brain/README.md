@@ -164,6 +164,7 @@ whole, as JSON. A tool result stays in every later request of the turn, so a sho
 | `kinetic_republish` | `task_republish` | Publish a done task's result again when publishing it failed, from the patch the hub keeps; refused for a task stale, superseded, not done or a subtask |
 | `kinetic_draft_status` | `draft_status` (1.2) | An issue's draft: revisions, the roles required on it and their verdicts, blockers, `ready`, writer rounds, overlaps with other live drafts |
 | `kinetic_draft_breaking` | `draft_breaking` | Retire pinned migration lines before publication or on a published Rayforce `dev` PR (1.11.31) |
+| `kinetic_draft_scope` | `draft_scope` (1.11.26) | Settle a published draft’s scope at the exact PR head you checked |
 | `kinetic_draft_hold`, `kinetic_draft_release` | `draft_hold`, `draft_release` (1.7) | Stop publication and automatic fix rounds with `why`, or release the draft (which can publish it immediately) |
 | `kinetic_draft_consolidate` | `draft_consolidate` (1.11.8) | Pin the PRs an unpublished issue draft replaces before review; no GitHub write |
 | `kinetic_draft_publish` | `draft_publish` (1.2) | Publish a ready draft with `why`: one pull request the first time, each later revision one commit on it |
@@ -259,6 +260,16 @@ gives `fix` again only with a review's findings, and publishes (`kinetic_draft_p
 every required review approves the current revision. When the rounds run out a person decides; when a
 decision is a person's (scope, behaviour, compatibility, a stuck draft) the lead asks with
 `kinetic_ask`, which reaches their Needs you. A plain message is not a question.
+
+For a published draft with `scope_mismatch` (`kinetic_draft_status`, `full: true`),
+wait for writers to finish and publish the latest revision. Check the work and make
+sure the GitHub title and description agree: for `partial` neither closes the issue;
+for `fix` the description says `Fixes #N.` and neither says partial work. Then call
+`kinetic_draft_scope` with `repo` (OWNER/REPO), `number` (positive issue number), `scope`,
+`why` (what you checked, 1–500 characters) and `head`. Unlike the hub, the kit requires
+the exact published PR head (40 lowercase hex digits from `kinetic_pr_status`, `full: true`).
+The decision changes no GitHub text and does not merge. A new head, base, revision or scope
+can invalidate it. If the answer is lost, check `scope_decision` and the issue room before acting.
 
 For a legacy PR, `kinetic_scope_correct` still takes `task`, `pull_url`, `scope` and `why`.
 Omit `head` and `review` unless corrections were pushed. In that case, after a person reviewed
