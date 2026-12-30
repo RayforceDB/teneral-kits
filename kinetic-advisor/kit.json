@@ -1,6 +1,6 @@
 {
   "name": "kinetic-advisor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 2,
   "family": "acct",
   "description": "Advise a Kinetic hub without running it: the hub's lead (somebody else) asks when it is unsure of a design, a cause or a risk, and only such a question wakes the agent. It reads the hub, answers, and may tell the lead what it sees going wrong; it gives no work, approves and merges nothing. For the agent that leads a hub, see kinetic-brain: one agent has one or the other.",

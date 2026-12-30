@@ -49,6 +49,19 @@ test('each question is told once, over a restart too, and answered in its room',
   await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('not open');
 });
 
+test('a question meant for a person says so, and goes to them only through the advisor', async () => {
+  const h = hub(), b = bench('kinetic-advisor', manifest, { settings }), k = kit(b, h);
+  h.open.push({ question: 95, room: '#octo/csvkit/9', for: 'octocat', text: 'Drop Windows?' });
+  const stop = k.start();
+  await until(() => b.got.length === 1);
+  stop();
+  expect(b.got[0].text).toStartWith('Kinetic question 95 from the hub\'s lead, in #octo/csvkit/9, meant for octocat.');
+  expect(b.got[0].text).toContain('kinetic_advisor_ask_person');
+  await k.run('kinetic_advisor_ask_person', { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  expect(h.calls.at(-1)).toEqual({ name: 'ask_person', args: { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] } });
+  await expect(k.run('kinetic_advisor_ask_person', { question: 95, text: ' ' })).rejects.toThrow('text is text');
+});
+
 test('it reads what an advisor may and tells the lead; nothing else is passed on', async () => {
   const h = hub(), k = kit(bench('kinetic-advisor', manifest, { settings }), h);
   expect(await k.run('kinetic_advisor_read', { what: 'task_get', args: { id: '4' } })).toContain('task_get');
