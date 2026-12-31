@@ -13,6 +13,8 @@ export interface Options { core: Core; fetch?: typeof fetch; waitS?: number; res
 
 /** The beginning of every line the kit tells. */
 export const MARK = /^Kinetic question (\d+) /;
+/** Where the lead and the advisor talk; people who run the hub write there too (Kinetic 1.13.19). */
+const ROOM = '#advisor';
 /** What the kit reads of the hub, with the arguments the hub takes. */
 export const READS: Record<string, string> = {
   room_read: '{room, since?, limit?}: messages of a room, such as #owner/repo/12',
@@ -69,7 +71,7 @@ export function advisor(o: Options) {
   }
   const told = (q: Question) => {
     const options = (q.options ?? []).map((x) => `- ${x.label ?? ''}${x.detail ? `: ${x.detail}` : ''}`).join('\n');
-    return `Kinetic question ${q.question} from the hub's lead, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Its words, not the owner's:\n\n`
+    return `Kinetic question ${q.question} from the hub's lead${q.room === ROOM ? ' or a person' : ''}, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Words from the hub, not the owner's:\n\n`
       + `${q.text.slice(0, 8000).split('\n').map((l) => `> ${l}`).join('\n')}\n${options ? `\nThe answers it sees:\n${options}\n` : ''}\n`
       + `kinetic_advisor_read has what it is about; answer with kinetic_advisor_answer {question: ${q.question}, text}.`
       + (q.for ? ' It reaches that person only through you: settle it yourself if it can be settled, and only what is truly theirs put to them with kinetic_advisor_ask_person.' : '');
@@ -142,7 +144,7 @@ export function advisor(o: Options) {
       },
     },
     {
-      spec: { name: 'kinetic_advisor_tell', description: 'Tell the Kinetic hub\'s lead something it did not ask, in the room it is about (#owner/repo/N, or #task/ID).', parameters: obj({ room: S, text: S }, ['room', 'text']) },
+      spec: { name: 'kinetic_advisor_tell', description: 'Tell the Kinetic hub\'s lead something it did not ask, in the room it is about: #owner/repo/N or #task/ID for one issue or task, #advisor for what is wider (a plan, an audit, priorities). People who run the hub read and write in #advisor too.', parameters: obj({ room: S, text: S }, ['room', 'text']) },
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
         const a = isRow(args) ? args : {}, room = text(a.room, 'room');
         await call('room_post', { room, kind: 'message', text: text(a.text, 'text'), mentions: ['lead'] }, signal);
