@@ -8,7 +8,10 @@ a person. This kit brings those questions to the agent and its answers back.
   `#control`, the control room; once each. Nothing else that happens on the hub is told. Waiting
   costs no model request.
 - **What it can do there:** read rooms, tasks, issues, drafts and pull requests; answer; put a question to a
-  person; tell the lead something in a room. The hub refuses an advisor token everything else.
+  person; tell the lead something in a room. From Kinetic 1.13.22 also what the lead can do: give work, set projects,
+  roles and rules, see to nodes and holds. The lead steers the work; the advisor acts when asked to, or when the lead is
+  away or stuck. The hub tells what it did in `#control`, and lets it change what a person decided only on a person's
+  word. Tokens stay with people.
 - **What it needs from the owner:** an advisor token, made on the hub (Kinetic 1.12 or newer; 1.13.6 to put questions to people) with
   `kinetic-hub token create advisor --advisor [--github LOGIN]`, and given with `./one setup kinetic-advisor`.
 
@@ -19,6 +22,8 @@ a person. This kit brings those questions to the agent and its answers back.
 | `kinetic_advisor_answer` | answers a question |
 | `kinetic_advisor_ask_person` | puts a question to a person, when only they can decide it |
 | `kinetic_advisor_tell` | tells the lead something it did not ask |
+| `kinetic_advisor_actions` | what it can do on the hub, as the hub lists it |
+| `kinetic_advisor_do` | does one of those |
 
 ## From lead to advisor
 

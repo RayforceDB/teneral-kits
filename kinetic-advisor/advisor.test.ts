@@ -13,7 +13,8 @@ function hub() {
   const calls: { name: string; args: Record<string, any> }[] = [], open: Question[] = [], h = { calls, open, status: 200, fetch: null as unknown as typeof fetch };
   h.fetch = (async (_url: string, init: RequestInit) => {
     if (init.signal?.aborted) throw new Error('aborted');
-    const { params } = JSON.parse(String(init.body));
+    const { method, params } = JSON.parse(String(init.body));
+    if (method === 'tools/list') return new Response(JSON.stringify({ result: { tools: [{ name: 'node_hold', description: 'Hold a node. More.', inputSchema: { type: 'object' } }, { name: 'ask_person', description: 'x' }] } }));
     calls.push({ name: params.name, args: params.arguments });
     if (h.status !== 200) return new Response('{}', { status: h.status });
     if (params.name === 'room_post' && params.arguments.kind === 'answer') open.splice(open.findIndex((q) => q.question === params.arguments.reply_to), 1);
@@ -101,4 +102,14 @@ test('a hub that is away for a moment is no trouble; a token it does not know is
 
 test('its prompt fits what a kit may say in every request', () => {
   expect(readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').length).toBeLessThanOrEqual(2000);
+});
+
+test('it does on the hub what the hub lets it, by the hub\'s own list', async () => {
+  const h = hub(), k = kit(bench('kinetic-advisor', manifest, { settings }), h);
+  expect(await k.run('kinetic_advisor_actions')).toBe('node_hold: Hold a node.');
+  expect(JSON.parse(await k.run('kinetic_advisor_actions', { name: 'node_hold' }))).toEqual({ name: 'node_hold', description: 'Hold a node. More.', takes: { type: 'object' } });
+  await expect(k.run('kinetic_advisor_actions', { name: 'token_create' })).rejects.toThrow('no tool token_create');
+  await k.run('kinetic_advisor_do', { tool: 'node_hold', args: { pin: 'p', hold: false, why: 'The audit is over.', word: 12 } });
+  expect(h.calls.at(-1)).toEqual({ name: 'node_hold', args: { pin: 'p', hold: false, why: 'The audit is over.', word: 12 } });
+  await expect(k.run('kinetic_advisor_do', { tool: 'ask_person' })).rejects.toThrow('tool of its own');
 });
