@@ -413,7 +413,8 @@ export function scheduled(make: (emit: (s: Stimulus) => void) => { poll: () => P
 }
 
 /** Cursor for the authenticated account inbox, separate from repository polling. */
-export interface GithubNotificationCursor { updated: string | null; seen: string[] }
+/** `since`: when an inbox that held nothing was first looked at. Without a newest notification nothing else says what is new. */
+export interface GithubNotificationCursor { updated: string | null; seen: string[]; since?: string }
 export const GITHUB_NOTIFICATION_CURSOR_KIND = 'github.notifications.cursor.v1';
 /** What this sensor reads of the journal to know where it was: what it delivered, from these sources, and its notes of these kinds. */
 export const GITHUB_NOTIFICATION_READS = { sources: [GITHUB_SOURCE], kinds: [GITHUB_NOTIFICATION_CURSOR_KIND] };
@@ -430,6 +431,7 @@ interface NotificationOptions {
   checkpoint?: (cursor: GithubNotificationCursor) => void;
   send?: typeof fetch;
   requestMs?: number;
+  now?: () => number;
 }
 type Notification = { id: string; title: string; kind: string; reason: string; repository: string; number: number | null; updated: string; unread: boolean; url: string; latest?: string };
 type Said = { id: number; repository: string; number: number; author: string; body: string; created: string; url: string };
@@ -467,7 +469,7 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
         try {
           const data = object(event.data);
           const versions = Array.isArray(data.seen) ? data.seen.filter(x => typeof x === 'string') : [];
-          cursor = { updated: data.updated === null ? null : timestamp(data.updated), seen: personal ? versions : versions.slice(-1000) };
+          cursor = { updated: data.updated === null ? null : timestamp(data.updated), seen: personal ? versions : versions.slice(-1000), ...(data.updated === null && typeof data.since === 'string' ? { since: timestamp(data.since) } : {}) };
           lastCheckpoint = JSON.stringify(cursor);
         } catch { /* a malformed old note cannot suppress live activity */ }
       } else if (personal && event.type === 'stimulus' && event.source === GITHUB_SOURCE && event.text.startsWith(MENTION_PREFIX)) {
@@ -560,7 +562,8 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
     // What is said under the account's own thread is said to it: nobody writes the name of whom they answer.
     const user = (row: Row): Row => object(row.user ?? {});
     const isOwn = (row: Row): boolean => text(user(row).login).toLowerCase() === login.toLowerCase();
-    const own = isOwn(body) && watermark !== null;
+    const start = watermark ?? cursor.since;
+    const own = isOwn(body) && start !== undefined;
     const answers: Answer[] = [];
     function answer(row: Row, kind: 'comment' | 'review-comment' | 'review', id: number, url: string): void {
       // Its own words are no answer, a mention is told as one, and a program comments on every push.
@@ -578,12 +581,14 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
     const feeds: { kind: Exclude<MentionSource, 'body'>; url: string; fragment: string }[] = [
       { kind: 'comment', url: `${base}/issues/${number}/comments`, fragment: 'issuecomment' },
     ];
-    if (pull) feeds.push(
-      { kind: 'review-comment', url: `${n.url}/comments`, fragment: 'discussion_r' },
+    // The reviews first: they say when the comments on lines were given.
+    if (pull) feeds.unshift(
       { kind: 'review', url: `${n.url}/reviews`, fragment: 'pullrequestreview' },
+      { kind: 'review-comment', url: `${n.url}/comments`, fragment: 'discussion_r' },
     );
     for (const feed of feeds) for (let page = 1; !stopped; page++) {
-      const query = feed.kind === 'review' || (own && feed.kind === 'review-comment') ? '' : since;
+      // A new comment on a line comes with a new review, and may bear an older time than GitHub would be asked from.
+      const query = feed.kind === 'review' || (feed.kind === 'review-comment' && [...given.values()].some(recent)) ? '' : since;
       const media = feed.kind === 'comment' ? BODY_MEDIA : REVIEW_MEDIA;
       const rows = await get(send, `${feed.url}?per_page=${MENTION_PAGE_SIZE}&page=${page}${query}`, options.requestMs, token, undefined, media);
       if (!Array.isArray(rows) || rows.length > MENTION_PAGE_SIZE) throw new Error('Invalid GitHub discussion page');
@@ -595,9 +600,11 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
         if (typeof row.url === 'string' && row.url.toLowerCase() === n.latest?.toLowerCase()) latestDiscussion = updated;
         if (feed.kind === 'review') given.set(id, timestamp(row.submitted_at));
         answer(row, feed.kind, id, `${web}#${feed.fragment}-${id}`);
-        if (!recent(updated)) continue;
+        const submitted = feed.kind === 'review-comment' && row.pull_request_review_id != null ? given.get(integer(row.pull_request_review_id)) : undefined;
+        const told = submitted !== undefined && submitted > updated ? submitted : updated;
+        if (!recent(told)) continue;
         discussions.add(updated);
-        collect(row, feed.kind, id, updated, `${web}#${feed.fragment}-${id}`);
+        collect(row, feed.kind, id, told, `${web}#${feed.fragment}-${id}`);
       }
       if (rows.length < MENTION_PAGE_SIZE) break;
     }
@@ -620,8 +627,9 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
     const request = pull ? await reviewRequest(body, base, web, repository, number, token, login) : null;
     if (stopped) return;
     // By when it was said and not by when it was changed: an edit is not said again.
-    const fresh = answers.map(a => ({ ...a, at: (a.review === null ? undefined : given.get(a.review)) ?? a.at }))
-      .filter(a => recent(a.at) && !seenAnswers.has(a.id)).sort((a, b) => a.at.localeCompare(b.at));
+    // Pages overlap when something is said between two reads: of one thing the first is taken.
+    const fresh = [...new Map(answers.reverse().map(a => [a.id, { ...a, at: (a.review === null ? undefined : given.get(a.review)) ?? a.at }])).values()]
+      .filter(a => start !== undefined && a.at >= start && !seenAnswers.has(a.id)).sort((a, b) => a.at.localeCompare(b.at));
     mentions.sort((a, b) => a.updated.localeCompare(b.updated));
     for (const item of mentions) {
       if (seenMentions.has(item.identity)) continue;
@@ -707,7 +715,8 @@ export function githubNotificationPoller(options: NotificationOptions, emit: (s:
           }
           if (n.updated === newest) boundary.add(identity);
         }
-        checkpoint({ updated: newest, seen: [...boundary] });
+        const since = cursor.since ?? new Date(Math.floor((options.now ?? Date.now)() / 1000) * 1000).toISOString().replace('.000Z', 'Z');
+        checkpoint({ updated: newest, seen: [...boundary], ...(newest === null ? { since } : {}) });
         failed = false;
         return;
       }

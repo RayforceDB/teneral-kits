@@ -587,6 +587,58 @@ test('what others say under the account\'s own pull request is told together, ea
   expect(f.told).toHaveLength(2);
 });
 
+test('a mention in a comment drafted before the last look and given after it is told, once and as a mention', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  const reader = { login: 'Reader', type: 'User' };
+  for (const [number, author] of [[4, 'agent'], [5, 'author']] as const) {
+    f.paths.set(`/repos/org/project/pulls/${number}`, { created_at: f.at(-50), updated_at: f.at(2), state: 'open', title: 'An offer', body: '', user: { login: author }, requested_reviewers: [] });
+    f.paths.set(`/repos/org/project/issues/${number}/comments`, []);
+    f.paths.set(`/repos/org/project/pulls/${number}/comments`, [{ id: 6, created_at: f.at(-5), updated_at: f.at(-5), body: '@agent this line loses the error', user: reader, pull_request_review_id: 8 }]);
+    f.paths.set(`/repos/org/project/pulls/${number}/reviews`, [{ id: 8, submitted_at: f.at(2), state: 'COMMENTED', body: '', user: reader }]);
+  }
+  f.setRows([f.row(4, 2, 'PullRequest', 'author'), f.row(5, 2, 'PullRequest', 'mention')]);
+  await f.poller().poll();
+  const heads = ['GitHub personal mention org/project#5:review-comment:6', 'GitHub personal mention org/project#4:review-comment:6'];
+  expect(f.told.map(s => s.text.split('\n')[0]!.replace(/:[a-f0-9]{64}$/, ''))).toEqual(heads);
+  f.setRows([f.row(4, 3, 'PullRequest', 'author'), f.row(5, 3, 'PullRequest', 'mention')]);
+  await f.poller().poll();
+  expect(f.told).toHaveLength(2);
+});
+
+test('an inbox that was empty at the first look tells what is said after it, also when started again, and nothing from before', async () => {
+  const f = personalInbox();
+  const options = { ...f.options, now: () => Date.parse(f.at(10)) + 400 };
+  const poller = () => githubNotificationPoller(options, f.deliver);
+  f.setRows([]);
+  await poller().poll();
+  options.now = () => Date.parse(f.at(20));
+  await poller().poll();
+  expect(f.checkpoints).toEqual([{ updated: null, seen: [], since: f.at(10) }]);
+  const issue = '/repos/org/project/issues/1', reader = { login: 'Reader', type: 'User' };
+  f.paths.set(issue, { created_at: f.at(-10), updated_at: f.at(12), state: 'open', title: 'A fault', body: '', user: { login: 'Agent' } });
+  f.paths.set(`${issue}/comments`, [{ id: 1, created_at: f.at(9), updated_at: f.at(9), body: 'Old', user: reader }, { id: 2, created_at: f.at(12), updated_at: f.at(12), body: 'New', user: reader }]);
+  f.setRows([f.row(1, 12, 'Issue', 'author')]);
+  await poller().poll();
+  expect(f.told).toHaveLength(1);
+  expect(f.told[0]!.text.split('\n').slice(2).map(row => JSON.parse(row).body)).toEqual(['New']);
+  expect(f.checkpoints.at(-1)).toEqual({ updated: f.at(12), seen: [`1:${f.at(12)}`] });
+});
+
+test('a comment that stands on two pages, since another came between the reads, is told once', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  const issue = '/repos/org/project/issues/1';
+  const said = (id: number) => ({ id, created_at: f.at(1), updated_at: f.at(1), body: `Word ${id}`, user: { login: 'Reader', type: 'User' } });
+  f.paths.set(issue, { created_at: f.at(-10), updated_at: f.at(2), state: 'open', title: 'A fault', body: '', user: { login: 'Agent' } });
+  f.paths.set(`${issue}/comments`, [...Array.from({ length: 25 }, (_, i) => said(i + 1)), said(25), said(26)]);
+  f.setRows([f.row(1, 2, 'Issue', 'author')]);
+  await f.poller().poll();
+  const ids = f.told[0]!.text.split('\n').slice(2).map(row => JSON.parse(row).id);
+  expect(ids).toHaveLength(26);
+  expect(new Set(ids).size).toBe(26);
+});
+
 test('answers under the account\'s own issue are neither lost nor repeated when a read or their telling fails', async () => {
   const f = personalInbox();
   await f.poller().poll();
