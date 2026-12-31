@@ -4,8 +4,8 @@ The advisor of a [Kinetic](https://github.com/RayforceDB/kinetic) hub. A hub coo
 its lead decides what they do. What the lead cannot settle goes to the advisor, and only the advisor puts a question to
 a person. This kit brings those questions to the agent and its answers back.
 
-- **What wakes the agent:** a question to `@advisor`, and (from Kinetic 1.13.20) what a person or the lead writes to it in
-  `#advisor`, the room of the lead and the advisor; once each. Nothing else that happens on the hub is told. Waiting
+- **What wakes the agent:** a question to `@advisor`, and (from Kinetic 1.13.21) what a person or the lead writes to it in
+  `#control`, the control room; once each. Nothing else that happens on the hub is told. Waiting
   costs no model request.
 - **What it can do there:** read rooms, tasks, issues, drafts and pull requests; answer; put a question to a
   person; tell the lead something in a room. The hub refuses an advisor token everything else.
