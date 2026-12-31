@@ -20,7 +20,7 @@ export const READS: Record<string, string> = {
   task_get: '{id}: a task, what its agent was told, did and reported',
   tasks_list: '{repo?, state?, limit?}',
   item_get: '{repo, number}: an issue or pull request, with its text and comments',
-  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it',
+  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it; draft: null if absent',
   pr_status: '{repo, number}: a pull request\'s way to a merge',
   prs_status: '{repo?, state?: open | all}',
   graph: '{ref, depth?}: what waits for what, such as owner/repo#12 or task:345',
@@ -59,6 +59,13 @@ export function advisor(o: Options) {
     if (isRow(body.error)) throw new Refused(`the hub refused: ${String(body.error.message).slice(0, 500)}`);
     const result = isRow(body.result) ? body.result : {};
     const text = (Array.isArray(result.content) ? result.content : []).map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
+    // Kinetic reports a missing draft as a tool error, not a null status.
+    if (name === 'draft_status' && r.status === 200 && result.isError === true &&
+        typeof args.repo === 'string' && typeof args.number === 'number' && Number.isSafeInteger(args.number) && args.number > 0 &&
+        Array.isArray(result.content) && result.content.length === 1 && result.content[0]?.type === 'text' &&
+        text === `${args.repo}#${args.number} has no draft`) {
+      return { repo: args.repo, number: args.number, draft: null };
+    }
     if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`);
     try { return JSON.parse(text); } catch { return text; }
   }
