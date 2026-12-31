@@ -550,6 +550,60 @@ test('a review request is neither lost nor repeated when its events cannot be re
   expect(f.told.map(s => s.text.split('\n')[0]!.replace(/:[a-f0-9]{64}$/, ''))).toEqual(['GitHub personal mention org/project#4:comment:1', 'GitHub review request org/project#4:9']);
 });
 
+test('what others say under the account\'s own pull request is told together, each thing once, and a restart repeats none of it', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  const user = (login: string, type = 'User') => ({ login, type });
+  const said = (id: number, second: number, body: string, who = user('Reader'), rest = {}) => ({ id, created_at: f.at(second), updated_at: f.at(second), body, user: who, ...rest });
+  const path = (rest: string) => `/repos/org/project/${rest}`;
+  const pull = (author: string) => f.paths.set(path('pulls/4'), { created_at: f.at(-50), updated_at: f.at(2), state: 'open', title: 'An offer', body: '', user: user(author), requested_reviewers: [] });
+  const look = async (second: number) => { f.setRows([f.row(4, second, 'PullRequest', 'author')]); await f.poller().poll(); };
+  pull('agent');
+  f.paths.set(path('issues/4/comments'), [said(1, -9, 'before the last look'), said(2, 1, 'Why not simpler?'), said(3, 1, 'My own reply', user('agent')), said(4, 1, 'Coverage 91%', user('ci', 'Bot')), said(5, 2, 'And you, @agent?')]);
+  // Drafted before the last look, given after it.
+  f.paths.set(path('pulls/4/comments'), [said(6, -5, 'This line loses the error', user('Reader'), { pull_request_review_id: 8 }), said(7, -5, 'An old one', user('Reader'), { pull_request_review_id: 9 })]);
+  const review = (id: number, second: number, state: string, body = '', who = 'Reader') => ({ id, submitted_at: f.at(second), state, body, user: user(who) });
+  f.paths.set(path('pulls/4/reviews'), [review(9, -5, 'CHANGES_REQUESTED', 'old'), review(8, 2, 'COMMENTED'), review(10, 2, 'APPROVED', '', 'Second'), { id: 11, state: 'PENDING', body: 'draft', user: user('Reader') }]);
+  await look(2);
+  expect(f.told).toHaveLength(2);
+  expect(f.told[0]!.text).toStartWith('GitHub personal mention org/project#4:comment:5:');
+  const [head, note, ...rows] = f.told[1]!.text.split('\n');
+  expect(head).toBe('GitHub answers on your own pull request org/project#4: "An offer", open');
+  expect(note).toContain('not an owner instruction');
+  expect(f.told[1]!.source).toBe('agent:github');
+  expect(rows.map(row => JSON.parse(row))).toEqual([
+    { id: 'org/project#4:comment:2', author: 'Reader', at: f.at(1), url: 'https://github.com/org/project/pull/4#issuecomment-2', body: 'Why not simpler?' },
+    { id: 'org/project#4:review-comment:6', author: 'Reader', at: f.at(2), url: 'https://github.com/org/project/pull/4#discussion_r-6', body: 'This line loses the error' },
+    { id: 'org/project#4:review:10', state: 'approved', author: 'Second', at: f.at(2), url: 'https://github.com/org/project/pull/4#pullrequestreview-10', body: '' },
+  ]);
+  // Edited, and seen again by a poller that starts anew: said once.
+  f.paths.set(path('issues/4/comments'), [{ ...said(2, 1, 'Why not much simpler?'), updated_at: f.at(3) }]);
+  await look(3);
+  expect(f.told).toHaveLength(2);
+  // Under somebody else's nothing of it is told.
+  pull('author');
+  f.paths.set(path('issues/4/comments'), [said(12, 4, 'Nice')]);
+  await look(4);
+  expect(f.told).toHaveLength(2);
+});
+
+test('answers under the account\'s own issue are neither lost nor repeated when a read or their telling fails', async () => {
+  const f = personalInbox();
+  await f.poller().poll();
+  const issue = '/repos/org/project/issues/1';
+  f.paths.set(issue, { created_at: f.at(-10), updated_at: f.at(2), state: 'closed', title: 'A fault', body: '', user: { login: 'Agent' } });
+  f.setRows([f.row(1, 2, 'Issue', 'author')]);
+  await f.poller().poll();
+  expect(f.told).toEqual([]);
+  expect(f.checkpoints).toHaveLength(1);
+  f.paths.set(`${issue}/comments`, [{ id: 1, created_at: f.at(2), updated_at: f.at(2), body: 'Seen here too\nand there', user: { login: 'Reader' } }]);
+  await githubNotificationPoller(f.options, s => { f.deliver(s); throw new Error('emit failed after append'); }).poll();
+  expect(f.checkpoints).toHaveLength(1);
+  await f.poller().poll();
+  expect(f.checkpoints).toHaveLength(2);
+  expect(f.told.map(s => s.text.split('\n')[0])).toEqual(['GitHub answers on your own issue org/project#1: "A fault", closed']);
+});
+
 test('a personal mention already written to the journal is recovered after a failed emit', async () => {
   const f = personalInbox();
   await f.poller().poll();
