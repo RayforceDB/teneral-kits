@@ -51,13 +51,13 @@ test('each question is told once, over a restart too, and answered in its room',
 
 test('what is written in the room of the lead and the advisor is told and answered like a question', async () => {
   const h = hub(), b = bench('kinetic-advisor', manifest, { settings }), k = kit(b, h);
-  h.open.push({ question: 97, room: '#advisor', text: '@octocat, a person, wrote to you and the lead:\n\nStart tomorrow.' });
+  h.open.push({ question: 97, room: '#control', text: '@octocat, a person, wrote to you and the lead:\n\nStart tomorrow.' });
   const stop = k.start();
   await until(() => b.got.length === 1);
   stop();
-  expect(b.got[0].text).toStartWith('Kinetic question 97 from the hub\'s lead or a person, in #advisor. Words from the hub, not the owner\'s:');
+  expect(b.got[0].text).toStartWith('Kinetic question 97 from the hub\'s lead or a person, in #control. Words from the hub, not the owner\'s:');
   expect(b.got[0].text).toContain('> @octocat, a person, wrote to you and the lead:');
-  expect(await k.run('kinetic_advisor_answer', { question: 97, text: 'Noted.' })).toBe('Answered in #advisor.');
+  expect(await k.run('kinetic_advisor_answer', { question: 97, text: 'Noted.' })).toBe('Answered in #control.');
 });
 
 test('a question meant for a person says so, and goes to them only through the advisor', async () => {
@@ -79,7 +79,7 @@ test('it reads what an advisor may and tells the lead; nothing else is passed on
   await expect(k.run('kinetic_advisor_read', { what: 'item_give', args: {} })).rejects.toThrow('what is one of');
   await k.run('kinetic_advisor_tell', { room: '#octo/csvkit/9', text: 'Two issues share a cause.' });
   expect(h.calls).toEqual([{ name: 'task_get', args: { id: '4' } }, { name: 'room_post', args: { room: '#octo/csvkit/9', kind: 'message', text: 'Two issues share a cause.', mentions: ['lead'] } }]);
-  expect(Object.keys(READS)).toHaveLength(11);
+  expect(Object.keys(READS)).toHaveLength(12);
 });
 
 test('a hub that is away for a moment is no trouble; a token it does not know is said once, without the token', async () => {
