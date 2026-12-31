@@ -1,15 +1,15 @@
 {
   "name": "kinetic-advisor",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "api": 2,
   "family": "acct",
-  "description": "Advise a Kinetic hub without running it: the hub's lead (somebody else) asks when it is unsure of a design, a cause or a risk, and only such a question, or what is written to it in the room the two share, wakes the agent. It reads the hub, answers, and may tell the lead what it sees going wrong; it gives no work, approves and merges nothing. For the agent that leads a hub, see kinetic-brain: one agent has one or the other.",
+  "description": "Advise a Kinetic hub, and act on it when its lead cannot: the hub's lead (somebody else) asks when it is unsure of a design, a cause or a risk, and only such a question, or what is written to it in the room the two share, wakes the agent. It reads the hub, answers, may tell the lead what it sees going wrong, and has the lead's tools for when it is asked to act or the lead is away or stuck. For the agent that leads a hub, see kinetic-brain: one agent has one or the other.",
   "keywords": ["kinetic", "hub", "advisor", "advice", "consult", "second opinion", "questions", "lead", "design", "review", "research", "rooms"],
   "entry": "index.ts",
   "prompt": "prompt.md",
   "setup": {
     "title": "Kinetic, as its advisor",
-    "about": "The agent becomes the advisor of your Kinetic hub: the lead asks it before it asks a person, and it answers. It can read the hub and speak in its rooms, and do nothing else there. If the agent led the hub before, have it drop the kit kinetic-brain, and revoke its lead token on the hub.",
+    "about": "The agent becomes the advisor of your Kinetic hub: the lead asks it before it asks a person, and it answers. It reads the hub, speaks in its rooms, and from Kinetic 1.13.22 can do there what the lead can, so nothing waits for a person's hands; what a person decided it changes only on a person's word. If the agent led the hub before, have it drop the kit kinetic-brain, and revoke its lead token on the hub.",
     "module": "setup.ts",
     "steps": [
       { "note": "On the hub's server, make an advisor token for the agent: kinetic-hub token create advisor --advisor, with --github LOGIN if the agent has a GitHub account of its own (issues it files count as an agent's work, not a person's). It is printed once and begins with kht_; kinetic-hub token revoke advisor takes it back. The hub must be Kinetic 1.12 or newer." },
