@@ -1,6 +1,6 @@
 {
   "name": "kinetic-advisor",
-  "version": "1.4.0",
+  "version": "1.6.0",
   "api": 2,
   "family": "acct",
   "description": "Advise a Kinetic hub, and act on it when its lead cannot: the hub's lead (somebody else) asks when it is unsure of a design, a cause or a risk, and only such a question, or what is written to it in the room the two share, wakes the agent. It reads the hub, answers, may tell the lead what it sees going wrong, and has the lead's tools for when it is asked to act or the lead is away or stuck. For the agent that leads a hub, see kinetic-brain: one agent has one or the other.",

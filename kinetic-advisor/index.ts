@@ -1,6 +1,8 @@
 // The advisor of a Kinetic hub (its HUB.md, The advisor). The hub gives an advisor token MCP over HTTP and no bus, so what
 // happens there is not told: the kit waits on advice_wanted alone, and tells the agent each question to it, once.
 
+import { readReport, render } from './report';
+
 /** The parts of the body's core this kit uses. */
 export interface Core {
   setting: (name: string) => string | undefined;
@@ -34,7 +36,8 @@ export const READS: Record<string, string> = {
 const OWN = ['advice_wanted', 'ask_person'];
 const CAP = 20_000;
 
-class Refused extends Error { constructor(message: string, readonly auth = false) { super(message); } }
+// tool: the hub's own words when a tool refused (isError), not the RPC itself.
+class Refused extends Error { constructor(message: string, readonly auth = false, readonly tool?: string) { super(message); } }
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nap = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   const end = () => { clearTimeout(t); signal.removeEventListener('abort', end); done(); };
@@ -67,7 +70,7 @@ export function advisor(o: Options) {
   async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
     const result = await rpc('tools/call', { name, arguments: args }, signal);
     const text = (Array.isArray(result.content) ? result.content : []).map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
-    if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`);
+    if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`, false, text);
     try { return JSON.parse(text); } catch { return text; }
   }
   async function questions(wait: number, signal?: AbortSignal): Promise<Question[]> {
@@ -130,6 +133,14 @@ export function advisor(o: Options) {
         const a = isRow(args) ? args : {}, what = String(a.what);
         if (!Object.hasOwn(READS, what)) throw new Error(`what is one of ${Object.keys(READS).join(', ')}`);
         return shown(await call(what, isRow(a.args) ? a.args : {}, signal));
+      },
+    },
+    {
+      spec: { name: 'kinetic_advisor_report', description: 'Read a task\'s whole final report from the Kinetic hub, exactly, a few contiguous pages at a time (read-only). task: its id. Start with task alone; while next is not null, call again with the arguments in continue (from, attempt, sha256), and join the texts in order. All pages are of one attempt and one report: if the task ran again since, the hub refuses and you start again at from 0, never joining the two. pages: at most this many per call (1 to 8, default 4); fewer come when the answer would not fit.', parameters: obj({ task: S, from: { type: 'integer', minimum: 0 }, attempt: { type: 'integer', minimum: 0 }, sha256: S, pages: { type: 'integer', minimum: 1, maximum: 8 } }, ['task']) },
+      idempotent: true, scripted: true,
+      run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
+        const a = isRow(args) ? args : {};
+        return render(await readReport({ task: a.task, from: a.from, attempt: a.attempt, sha256: a.sha256, pages: a.pages }, { call: (x) => call('task_get', x, signal), refusal: (e) => (e instanceof Refused ? e.tool ?? null : null), cap: CAP }));
       },
     },
     {
