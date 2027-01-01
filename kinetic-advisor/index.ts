@@ -13,6 +13,8 @@ export interface Options { core: Core; fetch?: typeof fetch; waitS?: number; res
 
 /** The beginning of every line the kit tells. */
 export const MARK = /^Kinetic question (\d+) /;
+/** The control room: the people who run the hub, its lead and the advisor (Kinetic 1.13.21). */
+const ROOM = '#control';
 /** What the kit reads of the hub, with the arguments the hub takes. */
 export const READS: Record<string, string> = {
   room_read: '{room, since?, limit?}: messages of a room, such as #owner/repo/12',
@@ -26,7 +28,10 @@ export const READS: Record<string, string> = {
   graph: '{ref, depth?}: what waits for what, such as owner/repo#12 or task:345',
   findings_list: '{repo?, state?}: problems agents saw outside their tasks',
   metrics: '{repo?, since?, until?}: what came of the work',
+  nodes_clean: '{pins?}: whether the nodes are clean of what earlier tasks left, and why not',
 };
+/** Hub tools the kit has its own for. */
+const OWN = ['advice_wanted', 'ask_person'];
 const CAP = 20_000;
 
 class Refused extends Error { constructor(message: string, readonly auth = false) { super(message); } }
@@ -40,7 +45,7 @@ const nap = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
 export function advisor(o: Options) {
   const waitS = o.waitS ?? 50, restMs = o.restMs ?? 20_000, retryMs = o.retryMs ?? 5_000;
   let ids = 0;
-  async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
+  async function rpc(method: string, params: Row, signal?: AbortSignal): Promise<{ result: Row; status: number }> {
     const hub = o.core.setting('hub'), token = o.core.setting('token');
     if (!hub || !token) throw new Refused('no Kinetic hub is set up: the owner runs ./one setup kinetic-advisor', true);
     let r: Response;
@@ -49,7 +54,7 @@ export function advisor(o: Options) {
       r = await (o.fetch ?? fetch)(`${hub}/mcp`, {
         method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, late]) : late,
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ jsonrpc: '2.0', id: ++ids, method: 'tools/call', params: { name, arguments: args } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: ++ids, method, params }),
       });
     } catch (err) { throw new Error(`the hub could not be reached: ${(err instanceof Error ? err.message : String(err)).replaceAll(token, '[token]').slice(0, 200)}`); }
     if (r.status === 401) throw new Refused('the hub does not know the advisor\'s token: the owner makes one with kinetic-hub token create advisor --advisor and gives it with ./one setup kinetic-advisor', true);
@@ -57,10 +62,13 @@ export function advisor(o: Options) {
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
     if (r.status >= 500 || r.status === 429 || !isRow(body)) throw new Error(`the hub answered ${r.status}`);
     if (isRow(body.error)) throw new Refused(`the hub refused: ${String(body.error.message).slice(0, 500)}`);
-    const result = isRow(body.result) ? body.result : {};
+    return { result: isRow(body.result) ? body.result : {}, status: r.status };
+  }
+  async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
+    const { result, status } = await rpc('tools/call', { name, arguments: args }, signal);
     const text = (Array.isArray(result.content) ? result.content : []).map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
     // Kinetic reports a missing draft as a tool error, not a null status.
-    if (name === 'draft_status' && r.status === 200 && result.isError === true &&
+    if (name === 'draft_status' && status === 200 && result.isError === true &&
         typeof args.repo === 'string' && typeof args.number === 'number' && Number.isSafeInteger(args.number) && args.number > 0 &&
         Array.isArray(result.content) && result.content.length === 1 && result.content[0]?.type === 'text' &&
         text === `${args.repo}#${args.number} has no draft`) {
@@ -76,7 +84,7 @@ export function advisor(o: Options) {
   }
   const told = (q: Question) => {
     const options = (q.options ?? []).map((x) => `- ${x.label ?? ''}${x.detail ? `: ${x.detail}` : ''}`).join('\n');
-    return `Kinetic question ${q.question} from the hub's lead, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Its words, not the owner's:\n\n`
+    return `Kinetic question ${q.question} from the hub's lead${q.room === ROOM ? ' or a person' : ''}, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Words from the hub, not the owner's:\n\n`
       + `${q.text.slice(0, 8000).split('\n').map((l) => `> ${l}`).join('\n')}\n${options ? `\nThe answers it sees:\n${options}\n` : ''}\n`
       + `kinetic_advisor_read has what it is about; answer with kinetic_advisor_answer {question: ${q.question}, text}.`
       + (q.for ? ' It reaches that person only through you: settle it yourself if it can be settled, and only what is truly theirs put to them with kinetic_advisor_ask_person.' : '');
@@ -115,7 +123,8 @@ export function advisor(o: Options) {
   const S = { type: 'string' };
   const text = (v: unknown, what: string): string => { if (typeof v !== 'string' || !v.trim()) throw new Error(`${what} is text`); return v; };
   const shown = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.stringify(v, null, 1); return s.length > CAP ? `${s.slice(0, CAP)}\n… (cut: ask for less, such as a smaller limit)` : s; };
-  const tools = [
+  type Tool = { spec: { name: string; description: string; parameters: Row }; idempotent?: boolean; scripted?: boolean; run: (args: unknown, ctx?: unknown, signal?: AbortSignal) => Promise<string> };
+  const tools: Tool[] = [
     {
       spec: { name: 'kinetic_advisor_questions', description: 'The questions the Kinetic hub\'s lead put to you that nobody answered yet, oldest first.', parameters: obj({}) },
       idempotent: true, scripted: true,
@@ -149,7 +158,7 @@ export function advisor(o: Options) {
       },
     },
     {
-      spec: { name: 'kinetic_advisor_tell', description: 'Tell the Kinetic hub\'s lead something it did not ask, in the room it is about (#owner/repo/N, or #task/ID).', parameters: obj({ room: S, text: S }, ['room', 'text']) },
+      spec: { name: 'kinetic_advisor_tell', description: 'Tell the Kinetic hub\'s lead something it did not ask, in the room it is about: #owner/repo/N or #task/ID for one issue or task, #control for what is wider (a plan, an audit, priorities). People who run the hub read and write in #control too.', parameters: obj({ room: S, text: S }, ['room', 'text']) },
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
         const a = isRow(args) ? args : {}, room = text(a.room, 'room');
         await call('room_post', { room, kind: 'message', text: text(a.text, 'text'), mentions: ['lead'] }, signal);
@@ -157,6 +166,29 @@ export function advisor(o: Options) {
       },
     },
   ];
+  // What it may do there is the hub's to say: the list is asked for, never kept here.
+  tools.push(
+    {
+      spec: { name: 'kinetic_advisor_actions', description: 'What you can do on the Kinetic hub (Kinetic 1.13.22): its tools by name with a line on each. name: one of them, whole, with the arguments it takes. Look before kinetic_advisor_do with a tool you have not used.', parameters: obj({ name: S }) },
+      idempotent: true, scripted: true,
+      run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
+        const name = isRow(args) && typeof args.name === 'string' ? args.name : null, got = (await rpc('tools/list', {}, signal)).result.tools;
+        const all = (Array.isArray(got) ? got : []).filter((t): t is Row => isRow(t) && typeof t.name === 'string' && !OWN.includes(t.name));
+        if (name === null) return shown(all.map((t) => `${t.name}: ${String(t.description ?? '').split(/(?<=[.:;])\s/)[0]!.slice(0, 160)}`).join('\n'));
+        const one = all.find((t) => t.name === name);
+        if (!one) throw new Error(`the hub gives you no tool ${name}`);
+        return shown({ name, description: one.description, takes: one.inputSchema });
+      },
+    },
+    {
+      spec: { name: 'kinetic_advisor_do', description: 'Do something on the Kinetic hub with one of its tools (kinetic_advisor_actions): give or withdraw work, set a project, a role or a rule, hold, clean or release nodes, release a hold. args: what the tool takes, with why. What a person decided the hub changes only with word, the number of a message in which they said so. A refusal says what is missing; a call that got no answer may have been carried out: look first, never repeat it blindly.', parameters: obj({ tool: S, args: { type: 'object' } }, ['tool']) },
+      run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
+        const a = isRow(args) ? args : {}, tool = text(a.tool, 'tool');
+        if (OWN.includes(tool)) throw new Error(`${tool} has a tool of its own here`);
+        return shown(await call(tool, isRow(a.args) ? a.args : {}, signal));
+      },
+    },
+  );
   return { tools, sensors: [start] };
 }
 

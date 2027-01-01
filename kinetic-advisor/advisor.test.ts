@@ -13,7 +13,8 @@ function hub() {
   const calls: { name: string; args: Record<string, any> }[] = [], open: Question[] = [], h = { calls, open, status: 200, fetch: null as unknown as typeof fetch };
   h.fetch = (async (_url: string, init: RequestInit) => {
     if (init.signal?.aborted) throw new Error('aborted');
-    const { params } = JSON.parse(String(init.body));
+    const { method, params } = JSON.parse(String(init.body));
+    if (method === 'tools/list') return new Response(JSON.stringify({ result: { tools: [{ name: 'node_hold', description: 'Hold a node. More.', inputSchema: { type: 'object' } }, { name: 'ask_person', description: 'x' }] } }));
     calls.push({ name: params.name, args: params.arguments });
     if (h.status !== 200) return new Response('{}', { status: h.status });
     if (params.name === 'room_post' && params.arguments.kind === 'answer') open.splice(open.findIndex((q) => q.question === params.arguments.reply_to), 1);
@@ -49,6 +50,17 @@ test('each question is told once, over a restart too, and answered in its room',
   await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('not open');
 });
 
+test('what is written in the room of the lead and the advisor is told and answered like a question', async () => {
+  const h = hub(), b = bench('kinetic-advisor', manifest, { settings }), k = kit(b, h);
+  h.open.push({ question: 97, room: '#control', text: '@octocat, a person, wrote to you and the lead:\n\nStart tomorrow.' });
+  const stop = k.start();
+  await until(() => b.got.length === 1);
+  stop();
+  expect(b.got[0].text).toStartWith('Kinetic question 97 from the hub\'s lead or a person, in #control. Words from the hub, not the owner\'s:');
+  expect(b.got[0].text).toContain('> @octocat, a person, wrote to you and the lead:');
+  expect(await k.run('kinetic_advisor_answer', { question: 97, text: 'Noted.' })).toBe('Answered in #control.');
+});
+
 test('a question meant for a person says so, and goes to them only through the advisor', async () => {
   const h = hub(), b = bench('kinetic-advisor', manifest, { settings }), k = kit(b, h);
   h.open.push({ question: 95, room: '#octo/csvkit/9', for: 'octocat', text: 'Drop Windows?' });
@@ -68,7 +80,7 @@ test('it reads what an advisor may and tells the lead; nothing else is passed on
   await expect(k.run('kinetic_advisor_read', { what: 'item_give', args: {} })).rejects.toThrow('what is one of');
   await k.run('kinetic_advisor_tell', { room: '#octo/csvkit/9', text: 'Two issues share a cause.' });
   expect(h.calls).toEqual([{ name: 'task_get', args: { id: '4' } }, { name: 'room_post', args: { room: '#octo/csvkit/9', kind: 'message', text: 'Two issues share a cause.', mentions: ['lead'] } }]);
-  expect(Object.keys(READS)).toHaveLength(11);
+  expect(Object.keys(READS)).toHaveLength(12);
 });
 
 test('a hub that is away for a moment is no trouble; a token it does not know is said once, without the token', async () => {
@@ -112,4 +124,14 @@ test('only an exact no-draft tool error for the requested issue is a negative re
     response = other;
     await expect(read()).rejects.toThrow('hub refused');
   }
+});
+
+test('it does on the hub what the hub lets it, by the hub\'s own list', async () => {
+  const h = hub(), k = kit(bench('kinetic-advisor', manifest, { settings }), h);
+  expect(await k.run('kinetic_advisor_actions')).toBe('node_hold: Hold a node.');
+  expect(JSON.parse(await k.run('kinetic_advisor_actions', { name: 'node_hold' }))).toEqual({ name: 'node_hold', description: 'Hold a node. More.', takes: { type: 'object' } });
+  await expect(k.run('kinetic_advisor_actions', { name: 'token_create' })).rejects.toThrow('no tool token_create');
+  await k.run('kinetic_advisor_do', { tool: 'node_hold', args: { pin: 'p', hold: false, why: 'The audit is over.', word: 12 } });
+  expect(h.calls.at(-1)).toEqual({ name: 'node_hold', args: { pin: 'p', hold: false, why: 'The audit is over.', word: 12 } });
+  await expect(k.run('kinetic_advisor_do', { tool: 'ask_person' })).rejects.toThrow('tool of its own');
 });
