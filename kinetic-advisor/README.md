@@ -26,6 +26,36 @@ a person. This kit brings those questions to the agent and its answers back.
 | `kinetic_advisor_actions` | what it can do on the hub, as the hub lists it |
 | `kinetic_advisor_do` | does one of those |
 
+## Answering a question
+
+`kinetic_advisor_answer {question, text}` makes two calls: it reads the open questions with `advice_wanted`, then it
+posts the answer with `room_post` in the question's room. It makes no other calls, and it never retries either one.
+
+- **Not listed (`QuestionUnlisted`).** The question is not in the list the hub sends back, so nothing is posted. This
+  only means the question is not listed now. It does not prove the question was answered or withdrawn. For example, a
+  mention in `#control` leaves the list as soon as the advisor posts anything later in that room. The message says that
+  no answer was sent and points to the room's history (`kinetic_advisor_read room_read`). It never suggests posting
+  again.
+- **Unreadable entries.** The list may hold entries the kit cannot read: no integer `question`, no non-empty `room`, no
+  `text`, or `options` that is not a list. If the question is not among the readable entries, the kit cannot tell
+  whether it is open, and the message says so. The readable entries still work: they can be answered, and the sensor
+  still reports each one to the agent. The sensor says once how many it could not read, and
+  `kinetic_advisor_questions` adds a note that its list is incomplete.
+- **Malformed reply (`AdviceMalformed`).** The reply to `advice_wanted` is not an object with a `questions` array. It is
+  never treated as an empty list, and nothing is posted.
+- **Transport failures.** The hub cannot be reached, or it replies with 429, 5xx, or a 4xx whose body looks like
+  success rather than an error. These are failures even if the body holds a valid-looking list. They are passed on as
+  they are, never as "not listed". A failed `room_post` is not repeated, and it may still have been delivered.
+- **Refusals.** If the hub refuses either call, its refusal is passed on and never reported as answered. A refusal is
+  a tool error (`isError`) or an explicit JSON-RPC `error` body on a 2xx or 4xx (other than 429). A 401 always means
+  the hub does not know the token.
+- **Pacing.** Whenever the list is not empty, the sensor rests between polls, even if it cannot read any of the
+  entries. The hub answers a long poll at once while its list is not empty, so without the rest the sensor would
+  loop without pause.
+
+The two calls are not atomic. Between the lookup and the post, someone else can answer the question, or the hub can
+withdraw it. The hub alone decides what it accepts.
+
 ## Reading a long report
 
 `kinetic_advisor_report {task}` returns a task's final report in its exact bytes, several contiguous pages per call, all

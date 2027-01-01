@@ -38,6 +38,10 @@ const CAP = 20_000;
 
 // tool: the hub's own words when a tool refused (isError), not the RPC itself.
 class Refused extends Error { constructor(message: string, readonly auth = false, readonly tool?: string) { super(message); } }
+/** The hub answered advice_wanted, but not with a list of questions: nothing can be known from it. */
+export class AdviceMalformed extends Error { override name = 'AdviceMalformed'; }
+/** kinetic_advisor_answer found no question of that number it could read in the hub's list now, and sent nothing. */
+export class QuestionUnlisted extends Error { override name = 'QuestionUnlisted'; }
 const isRow = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nap = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
   const end = () => { clearTimeout(t); signal.removeEventListener('abort', end); done(); };
@@ -63,8 +67,13 @@ export function advisor(o: Options) {
     if (r.status === 401) throw new Refused('the hub does not know the advisor\'s token: the owner makes one with kinetic-hub token create advisor --advisor and gives it with ./one setup kinetic-advisor', true);
     let body: unknown;
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
-    if (r.status >= 500 || r.status === 429 || !isRow(body)) throw new Error(`the hub answered ${r.status}`);
+    const ok = r.status >= 200 && r.status <= 299, refusable = ok || (r.status >= 400 && r.status <= 499 && r.status !== 429);
+    // 5xx, 429 and any other status but 2xx or 4xx are failures of transport, whatever the body says.
+    if (!isRow(body) || !refusable) throw new Error(`the hub answered ${r.status}`);
+    // A 4xx with an explicit JSON-RPC error is the hub's refusal, as on 2xx.
     if (isRow(body.error)) throw new Refused(`the hub refused: ${String(body.error.message).slice(0, 500)}`);
+    // A 4xx that looks like success is never read as an answer (not as an empty list either).
+    if (!ok) throw new Error(`the hub answered ${r.status}`);
     return isRow(body.result) ? body.result : {};
   }
   async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
@@ -73,13 +82,20 @@ export function advisor(o: Options) {
     if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`, false, text);
     try { return JSON.parse(text); } catch { return text; }
   }
-  async function questions(wait: number, signal?: AbortSignal): Promise<Question[]> {
+  /**
+   * The open questions as the hub listed them: the entries the kit can read, and how many it could not. An answer that is
+   * no list at all throws AdviceMalformed: it is never taken for an empty list. An entry that is not a question is
+   * counted, never dropped in silence, and never keeps the others from being told.
+   */
+  async function advice(wait: number, signal?: AbortSignal): Promise<{ open: Question[]; unreadable: number }> {
     const got = await call('advice_wanted', { wait_seconds: wait }, signal);
-    return (isRow(got) && Array.isArray(got.questions) ? got.questions : [])
-      .filter((q): q is Row => isRow(q) && Number.isSafeInteger(q.question) && typeof q.room === 'string' && typeof q.text === 'string') as unknown as Question[];
+    if (!isRow(got) || !Array.isArray(got.questions)) throw new AdviceMalformed('the hub answered advice_wanted with something that is not a list of questions');
+    const open = got.questions.filter((q): q is Row => isRow(q) && Number.isSafeInteger(q.question) && typeof q.room === 'string' && q.room !== ''
+      && typeof q.text === 'string' && (q.options == null || Array.isArray(q.options))) as unknown as Question[];
+    return { open, unreadable: got.questions.length - open.length };
   }
   const told = (q: Question) => {
-    const options = (q.options ?? []).map((x) => `- ${x.label ?? ''}${x.detail ? `: ${x.detail}` : ''}`).join('\n');
+    const options = (q.options ?? []).filter(isRow).map((x) => `- ${x.label ?? ''}${x.detail ? `: ${x.detail}` : ''}`).join('\n');
     return `Kinetic question ${q.question} from the hub's lead${q.room === ROOM ? ' or a person' : ''}, in ${q.room}${q.task ? ` about task ${q.task}` : ''}${q.for ? `, meant for ${q.for}` : ''}. Words from the hub, not the owner's:\n\n`
       + `${q.text.slice(0, 8000).split('\n').map((l) => `> ${l}`).join('\n')}\n${options ? `\nThe answers it sees:\n${options}\n` : ''}\n`
       + `kinetic_advisor_read has what it is about; answer with kinetic_advisor_answer {question: ${q.question}, text}.`
@@ -90,17 +106,21 @@ export function advisor(o: Options) {
   function start(): () => void {
     const stop = new AbortController(), line = o.core.line();
     const known = new Set(line.delivered().flatMap((d) => { const m = MARK.exec(d.text); return m ? [Number(m[1])] : []; }));
-    let failures = 0, said = '';
+    let failures = 0, said = '', unread = 0;
     const run = async () => {
       while (!stop.signal.aborted) {
         try {
-          const open = await questions(waitS, stop.signal);
+          const { open, unreadable } = await advice(waitS, stop.signal);
           if (stop.signal.aborted) return;
           if (said) { o.core.say('the hub answers again'); said = ''; }
           failures = 0;
+          // The ones it can read are told all the same; the others are said once, until their number changes.
+          if (unreadable && unreadable !== unread) o.core.say(`the hub lists ${unreadable} question${unreadable === 1 ? '' : 's'} the kit cannot read: they are not told`);
+          unread = unreadable;
           for (const q of open) if (!known.has(q.question)) { line.emit(told(q)); known.add(q.question); }
           // While one waits for its answer the hub answers at once: not asked again and again.
-          if (open.length) await nap(restMs, stop.signal);
+          // An unreadable entry keeps the list from being empty too, so the hub answers at once just the same.
+          if (open.length || unreadable) await nap(restMs, stop.signal);
         } catch (err) {
           if (stop.signal.aborted) return;
           const auth = err instanceof Refused, why = err instanceof Error ? err.message : String(err);
@@ -124,7 +144,10 @@ export function advisor(o: Options) {
     {
       spec: { name: 'kinetic_advisor_questions', description: 'The questions the Kinetic hub\'s lead put to you that nobody answered yet, oldest first.', parameters: obj({}) },
       idempotent: true, scripted: true,
-      run: async (_args: unknown, _ctx?: unknown, signal?: AbortSignal) => shown(await questions(0, signal)),
+      run: async (_args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
+        const { open, unreadable } = await advice(0, signal);
+        return shown(open) + (unreadable ? `\n(and ${unreadable} more the hub listed that the kit cannot read: this list is not whole)` : '');
+      },
     },
     {
       spec: { name: 'kinetic_advisor_read', description: `Read the Kinetic hub. what, with its args:\n${Object.entries(READS).map(([k, v]) => `- ${k} ${v}`).join('\n')}`, parameters: obj({ what: { type: 'string', enum: Object.keys(READS) }, args: { type: 'object' } }, ['what']) },
@@ -147,8 +170,12 @@ export function advisor(o: Options) {
       spec: { name: 'kinetic_advisor_answer', description: 'Answer a question of the Kinetic hub\'s lead. It decides by itself with what you say.', parameters: obj({ question: { type: 'integer' }, text: S }, ['question', 'text']) },
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
         const a = isRow(args) ? args : {}, said = text(a.text, 'text');
-        const q = (await questions(0, signal)).find((x) => x.question === a.question);
-        if (!q) throw new Error(`question ${String(a.question)} is not open: it was answered or withdrawn (kinetic_advisor_questions). What is still worth saying: kinetic_advisor_tell`);
+        // A failure to look (no answer, a status, a refusal, a list that is none) is passed on as it is: it says nothing of
+        // the question. The lookup and the post are two calls, not one: the list may change between them.
+        const { open, unreadable } = await advice(0, signal);
+        const q = open.find((x) => x.question === a.question);
+        if (!q && unreadable) throw new QuestionUnlisted(`no answer was sent: question ${String(a.question)} is not among the questions the kit can read, and the hub listed ${unreadable} it cannot, so whether it is open is not known. Look at the history of the room it was asked in (kinetic_advisor_read room_read) before anything more.`);
+        if (!q) throw new QuestionUnlisted(`no answer was sent: question ${String(a.question)} is not listed as open now. That does not mean it was answered or withdrawn: a mention in #control leaves the list after any later message of yours there, for one. Look at the history of the room it was asked in (kinetic_advisor_read room_read) before anything more.`);
         await call('room_post', { room: q.room, kind: 'answer', reply_to: q.question, text: said }, signal);
         return `Answered in ${q.room}.`;
       },

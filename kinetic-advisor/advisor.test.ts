@@ -47,7 +47,7 @@ test('each question is told once, over a restart too, and answered in its room',
   stop();
   expect(await k.run('kinetic_advisor_answer', { question: 81, text: 'Keep it.' })).toBe('Answered in #octo/csvkit/9.');
   expect(h.calls.at(-1)).toEqual({ name: 'room_post', args: { room: '#octo/csvkit/9', kind: 'answer', reply_to: 81, text: 'Keep it.' } });
-  await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('not open');
+  await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('no answer was sent: question 81 is not listed as open now');
 });
 
 test('what is written in the room of the lead and the advisor is told and answered like a question', async () => {
