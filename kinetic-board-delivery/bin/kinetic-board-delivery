@@ -1,0 +1,3 @@
+#!/bin/sh
+# Offline, read-only: reads a local snapshot directory; never fetches or executes snapshot files.
+exec bun "$(dirname "$(readlink -f "$0")")/../delivery.ts" "$@"
