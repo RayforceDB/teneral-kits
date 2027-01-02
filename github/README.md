@@ -229,6 +229,143 @@ directory fsync (pair bound: 24 MiB + 4 KiB). After a crash, inspect the file;
 remove `.pending` only after ruling out a writer; never promote it manually.
 `DURABILITY` means rename succeeded but directory sync was not confirmed.
 
+## Plan merged-branch cleanup offline
+
+`teneral-github-branch-plan` compares local JSON files. The wrapper in `bin/` is a single
+`exec bun` of `branch-plan.mjs`; the module itself makes no network or `gh` calls, runs no git
+commands, starts no further processes, reads no credentials or environment, writes nothing but
+its stdout and stderr, and never prints shell commands. It lists **candidates**; every output carries
+`"authorization": "none"`, and no permission to delete anything is inferred from it.
+
+```sh
+teneral-github-branch-plan plan   SCOPE INVENTORY              > plan.json
+teneral-github-branch-plan drift  SCOPE plan.json FRESH         # before acting: has anything moved?
+teneral-github-branch-plan verify SCOPE plan.json BEFORE AFTER  # after cleanup: exact survivors?
+```
+
+Exit 0 means a plan was produced, no drift was found, or verification passed. Exit 1 means drift
+or a failed verification (the JSON on stdout says why). Exit 2 means the inputs were refused:
+stdout stays empty and stderr gives one fixed code, never any input text: `USAGE`, `READ`
+(missing, not a regular file, or over 8 MiB by `fstat` before any byte is read), `MALFORMED`
+(bad JSON, unknown or missing key, bad SHA, digest, name, time or reason, a merge after the
+snapshot's `capturedAt`, or a plan its own inventory does not reproduce), `INCOMPLETE` (attestation not literally true, default branch absent, a
+`refs/pull/N/head` with no PR record), `AMBIGUOUS` (duplicate branch, PR, ref or list entry, or a
+plan branch both a candidate and excluded), `SCOPE` (unreviewed or empty scope, repository or
+scope-digest mismatch, a plan branch outside the scope) or `STALE` (snapshots out of
+order, or a before snapshot the plan does not hold for).
+
+### Inventory shape (`teneral-branch-inventory-v1`)
+
+You produce this file by whatever reviewed means you have; the tool only reads it. Every key
+is required and no other key is accepted. SHAs are 40 lowercase hex, times whole-second UTC
+`YYYY-MM-DDTHH:MM:SSZ`, branch names a conservative subset of git ref names (no globs).
+At most 20,000 rows per list.
+
+```json
+{
+  "format": "teneral-branch-inventory-v1",
+  "capturedAt": "2027-01-01T01:00:00Z",
+  "repository": {"fullName": "example/project", "id": 10, "defaultBranch": "main"},
+  "attestation": {"complete": true, "branches": true, "pulls": true, "pullRefs": true,
+                  "protection": true, "deployments": true, "holds": true, "draftAncestry": true},
+  "branches": [
+    {"name": "main", "sha": "9999…", "protected": true,  "draftAncestry": "clear"},
+    {"name": "done", "sha": "aaaa…", "protected": false, "draftAncestry": "clear"}
+  ],
+  "pulls": [
+    {"number": 1, "state": "merged", "draft": false, "headRef": "done", "headSha": "aaaa…",
+     "headRepoId": 10, "baseRef": "main", "mergedAt": "2027-01-01T00:00:00Z", "mergeCommit": "ffff…"}
+  ],
+  "pullRefs": [{"number": 1, "sha": "aaaa…"}],
+  "deploymentBranches": ["production"],
+  "holds": ["release/keep"]
+}
+```
+
+- `attestation`: every field must be `true`, claiming that section is the **whole** set for the
+  repository. Anything else fails with `INCOMPLETE`.
+- `branches`: every branch in the repository. `draftAncestry` is `clear` (checked: no draft or
+  other unmerged work builds on it), `dependent` (some does) or `unverified`.
+- `pulls`: every PR in any state. `state` is `open`, `closed` (unmerged) or `merged`; merged PRs
+  need `mergedAt` (not after `capturedAt`) and `mergeCommit` and `draft: false`; others have both null. `headRepoId` is
+  the head repository's numeric id, or null when that repository is gone.
+- `pullRefs`: every surviving `refs/pull/N/head` and the SHA it points to.
+- `deploymentBranches`, `holds`: branch names that must never be cleaned up.
+
+### Scope shape (`teneral-branch-scope-v1`)
+
+The reviewed allowlist. Only branches named here are considered; only merges into
+`allowedBases` count. A name may not be in both lists.
+
+```json
+{"format": "teneral-branch-scope-v1", "repository": "example/project", "repositoryId": 10,
+ "reviewedBy": "maintainer", "reviewedAt": "2027-01-01T00:00:00Z",
+ "allowedBases": ["main", "release/1.x"], "branches": ["done", "done-too", "orphan"]}
+```
+
+### Rules
+
+A scoped branch becomes a candidate `[branch, sha, pr]` only when all hold, checked in this
+order (the first failure is its reason in `excluded`):
+
+`absent` it exists · `default` it isn't the default branch · `protected` · `deployment` ·
+`held` · `draft-ancestry-dependent|unverified` its ancestry is `clear` · `open-base` no open PR
+targets it · `fork-or-reused-name` no PR from another (or deleted) repository has the same head
+name · `open-head` no open PR uses it · `no-pr` / `reused-name` exactly one PR ever used the
+name · `not-merged` that PR is merged · `base-not-allowed` into an allowed base ·
+`base-missing` which still exists · `sha-changed` the branch is still at the PR's head SHA ·
+`pull-ref-missing` / `pull-ref-mismatch` `refs/pull/N/head` survives at that same SHA.
+
+A name used by more than one PR (say an earlier closed one and a later merged one) is excluded
+as `reused-name`; the tool does not guess which one the branch belongs to.
+
+### Outputs
+
+`plan` (`teneral-branch-plan-v1`):
+
+```json
+{"format":"teneral-branch-plan-v1","authorization":"none","repository":"example/project",
+ "repositoryId":10,"capturedAt":"2027-01-01T01:00:00Z","inventorySha256":"…","scopeSha256":"…",
+ "candidates":[["done","aaaa…",1],["done-too","bbbb…",2]],"excluded":[["orphan","no-pr"]]}
+```
+
+`drift` re-plans against a strictly newer FRESH inventory with the byte-identical scope file (its
+SHA-256 must match the plan) and requires each proposed tuple to be an identical candidate. The
+plan itself is validated strictly: `authorization` must be `"none"`, digests 64-hex strings,
+`candidates` `[branch, sha, pr]` and `excluded` `[branch, reason]` with a known reason, no nulls,
+every branch in the scope and listed once. A drifted tuple carries its current exclusion reason,
+or `sha-changed` / `pr-changed`:
+
+```json
+{"format":"teneral-branch-drift-v1","authorization":"none","ok":false,"capturedAt":"…",
+ "unchanged":[["done","aaaa…",1]],"drifted":[["done-too","bbbb…",2,"sha-changed"]]}
+```
+
+`verify` takes the same SCOPE (digest checked, as for `drift`), the plan, BEFORE (the snapshot the
+cleanup acted on) and a strictly newer AFTER. BEFORE must be strictly newer than the plan, or
+have the same `capturedAt` only if it is byte-for-byte the plan's own inventory (its SHA-256
+equals `inventorySha256`); in that case re-planning it must reproduce the plan exactly. Against
+BEFORE, every tuple is re-checked with all the rules above, exactly as `drift` does: same SHA,
+same PR number, surviving `refs/pull/N/head`, not protected, held or deployed, and so on. Any
+tuple that no longer qualifies is listed in `drifted` and fails verification. It then passes only
+if exactly the planned branches are gone, every other BEFORE branch survives, no new branch
+appeared, and every BEFORE `refs/pull/N/head` survives at the same SHA. `moved` lists survivors
+whose SHA changed, for information:
+
+```json
+{"format":"teneral-branch-verify-v1","authorization":"none","ok":false,"removed":["done"],
+ "drifted":[],"problems":[["orphan","missing-survivor"],["surprise","unexpected-branch"]],
+ "pullRefs":[[1,"missing"]],"moved":["main"]}
+```
+
+If `done` had been protected in BEFORE, the same run would also report
+`"drifted":[["done","aaaa…",1,"protected"]]`; a renumbered PR gives `pr-changed`.
+
+The examples are abbreviated (`…` stands for the rest of a 40-hex SHA or 64-hex digest);
+`branch-plan.test.ts` builds the complete synthetic fixtures they are taken from.
+
+Offline fixture tests: `bun test ./github/branch-plan.test.ts`.
+
 ## Opt-in Actions run reconciliation
 
 Use a **separate** private checkpoint, not an inventory file. This is a read-only
