@@ -104,6 +104,28 @@ test('its prompt fits what a kit may say in every request', () => {
   expect(readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').length).toBeLessThanOrEqual(2000);
 });
 
+test('only an exact no-draft tool error for the requested issue is a negative read', async () => {
+  const h = hub(), b = bench('kinetic-advisor', manifest, { settings });
+  const message = 'octo/csvkit#9 has no draft';
+  const part = { type: 'text', text: message };
+  const missing = { result: { isError: true, content: [part] } };
+  let response: unknown = missing, status = 200;
+  h.fetch = (async () => Response.json(response, { status })) as unknown as typeof fetch;
+  const k = kit(b, h);
+  const read = (what = 'draft_status', number = 9) => k.run('kinetic_advisor_read', { what, args: { repo: 'octo/csvkit', number } });
+  expect(JSON.parse(String(await read()))).toEqual({ repo: 'octo/csvkit', number: 9, draft: null });
+  await expect(read('item_get')).rejects.toThrow('hub refused');
+  await expect(read('draft_status', 8)).rejects.toThrow('hub refused');
+  status = 403;
+  await expect(read()).rejects.toThrow('hub refused');
+  status = 200;
+  for (const other of [ { error: { message } }, { result: { isError: true, content: [part, {}] } },
+    { result: { isError: true, content: [{ ...part, text: message + ': access denied' }] } } ]) {
+    response = other;
+    await expect(read()).rejects.toThrow('hub refused');
+  }
+});
+
 test('it does on the hub what the hub lets it, by the hub\'s own list', async () => {
   const h = hub(), k = kit(bench('kinetic-advisor', manifest, { settings }), h);
   expect(await k.run('kinetic_advisor_actions')).toBe('node_hold: Hold a node.');

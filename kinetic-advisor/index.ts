@@ -22,7 +22,7 @@ export const READS: Record<string, string> = {
   task_get: '{id}: a task, what its agent was told, did and reported',
   tasks_list: '{repo?, state?, limit?}',
   item_get: '{repo, number}: an issue or pull request, with its text and comments',
-  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it',
+  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it; draft: null if absent',
   pr_status: '{repo, number}: a pull request\'s way to a merge',
   prs_status: '{repo?, state?: open | all}',
   graph: '{ref, depth?}: what waits for what, such as owner/repo#12 or task:345',
@@ -45,7 +45,7 @@ const nap = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
 export function advisor(o: Options) {
   const waitS = o.waitS ?? 50, restMs = o.restMs ?? 20_000, retryMs = o.retryMs ?? 5_000;
   let ids = 0;
-  async function rpc(method: string, params: Row, signal?: AbortSignal): Promise<Row> {
+  async function rpc(method: string, params: Row, signal?: AbortSignal): Promise<{ result: Row; status: number }> {
     const hub = o.core.setting('hub'), token = o.core.setting('token');
     if (!hub || !token) throw new Refused('no Kinetic hub is set up: the owner runs ./one setup kinetic-advisor', true);
     let r: Response;
@@ -62,11 +62,18 @@ export function advisor(o: Options) {
     try { body = await r.json(); } catch { throw new Error(`the hub answered ${r.status} with no JSON`); }
     if (r.status >= 500 || r.status === 429 || !isRow(body)) throw new Error(`the hub answered ${r.status}`);
     if (isRow(body.error)) throw new Refused(`the hub refused: ${String(body.error.message).slice(0, 500)}`);
-    return isRow(body.result) ? body.result : {};
+    return { result: isRow(body.result) ? body.result : {}, status: r.status };
   }
   async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
-    const result = await rpc('tools/call', { name, arguments: args }, signal);
+    const { result, status } = await rpc('tools/call', { name, arguments: args }, signal);
     const text = (Array.isArray(result.content) ? result.content : []).map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
+    // Kinetic reports a missing draft as a tool error, not a null status.
+    if (name === 'draft_status' && status === 200 && result.isError === true &&
+        typeof args.repo === 'string' && typeof args.number === 'number' && Number.isSafeInteger(args.number) && args.number > 0 &&
+        Array.isArray(result.content) && result.content.length === 1 && result.content[0]?.type === 'text' &&
+        text === `${args.repo}#${args.number} has no draft`) {
+      return { repo: args.repo, number: args.number, draft: null };
+    }
     if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`);
     try { return JSON.parse(text); } catch { return text; }
   }
@@ -165,7 +172,7 @@ export function advisor(o: Options) {
       spec: { name: 'kinetic_advisor_actions', description: 'What you can do on the Kinetic hub (Kinetic 1.13.22): its tools by name with a line on each. name: one of them, whole, with the arguments it takes. Look before kinetic_advisor_do with a tool you have not used.', parameters: obj({ name: S }) },
       idempotent: true, scripted: true,
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
-        const name = isRow(args) && typeof args.name === 'string' ? args.name : null, got = (await rpc('tools/list', {}, signal)).tools;
+        const name = isRow(args) && typeof args.name === 'string' ? args.name : null, got = (await rpc('tools/list', {}, signal)).result.tools;
         const all = (Array.isArray(got) ? got : []).filter((t): t is Row => isRow(t) && typeof t.name === 'string' && !OWN.includes(t.name));
         if (name === null) return shown(all.map((t) => `${t.name}: ${String(t.description ?? '').split(/(?<=[.:;])\s/)[0]!.slice(0, 160)}`).join('\n'));
         const one = all.find((t) => t.name === name);
