@@ -164,3 +164,23 @@ test('the existing tools and reads stay as they were', () => {
   expect(Object.keys(READS)).toHaveLength(12);
   expect(advisor({ core }).tools.map((t) => t.spec.name)).toEqual(['kinetic_advisor_questions', 'kinetic_advisor_read', 'kinetic_advisor_report', 'kinetic_advisor_answer', 'kinetic_advisor_ask_person', 'kinetic_advisor_tell', 'kinetic_advisor_actions', 'kinetic_advisor_do']);
 });
+
+test('task_get refusal on page two returns no buffered text, fallback read or retry', async () => {
+  const marker = 'synthetic-first-page-only';
+  for (const [status, message] of [[200, 'the hub refused: Unknown tool task_get'], [403, 'the hub refused: Unknown tool task_get'], [429, 'the hub answered 429'], [503, 'the hub answered 503']] as const) {
+    const h = hub({ '31': { state: 'done', attempts: 2, output: marker + big } });
+    const first = h.fetch;
+    h.fetch = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (!h.calls.length) return first(url, init);
+      const { params } = JSON.parse(String(init!.body));
+      expect(params.name).toBe('task_get');
+      h.calls.push(params.arguments);
+      return Response.json({ error: { code: -32602, message: 'Unknown tool task_get' } }, { status });
+    }) as typeof fetch;
+    const result = await tool(h)({ task: '31', pages: 2 }).catch((e: Error) => e.message);
+    expect(result).toBe(message);
+    expect(result).not.toContain(marker);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]).toMatchObject({ report_attempt: 2, report_sha256: sha(marker + big) });
+  }
+});
