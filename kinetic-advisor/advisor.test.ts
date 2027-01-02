@@ -69,7 +69,14 @@ test('a question meant for a person says so, and goes to them only through the a
   stop();
   expect(b.got[0].text).toStartWith('Kinetic question 95 from the hub\'s lead, in #octo/csvkit/9, meant for octocat.');
   expect(b.got[0].text).toContain('kinetic_advisor_ask_person');
-  await k.run('kinetic_advisor_ask_person', { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  const before = h.calls.length;
+  for (const scope of [{}, {blocked:'Packaging'}, {blocked:' ', independent:'Parser tests'}, {blocked:'Packaging', independent:' '}]) {
+    await expect(k.run('kinetic_advisor_ask_person', { question:95, text:'Drop it?', ...scope })).rejects.toThrow(/blocked|independent/);
+  }
+  expect(h.calls.length).toBe(before);
+  const receipt = await k.run('kinetic_advisor_ask_person', { blocked:'Packaging', independent:'Parser tests', question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  expect(receipt).toContain('Parser tests');
+  expect(h.calls.length).toBe(before+1);
   expect(h.calls.at(-1)).toEqual({ name: 'ask_person', args: { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] } });
   await expect(k.run('kinetic_advisor_ask_person', { question: 95, text: ' ' })).rejects.toThrow('text is text');
 });
@@ -102,6 +109,30 @@ test('a hub that is away for a moment is no trouble; a token it does not know is
 
 test('its prompt fits what a kit may say in every request', () => {
   expect(readFileSync(join(import.meta.dir, 'prompt.md'), 'utf8').length).toBeLessThanOrEqual(2000);
+});
+
+test('only an exact no-draft tool error for the requested issue is a negative read', async () => {
+  const h = hub(), b = bench('kinetic-advisor', manifest, { settings });
+  const message = 'octo/csvkit#9 has no draft';
+  const part = { type: 'text', text: message };
+  const missing = { result: { isError: true, content: [part] } };
+  let response: unknown = missing, status = 200;
+  h.fetch = (async () => Response.json(response, { status })) as unknown as typeof fetch;
+  const k = kit(b, h);
+  const read = (what = 'draft_status', number = 9) => k.run('kinetic_advisor_read', { what, args: { repo: 'octo/csvkit', number } });
+  expect(JSON.parse(String(await read()))).toEqual({ repo: 'octo/csvkit', number: 9, draft: null });
+  await expect(read('item_get')).rejects.toThrow('hub refused');
+  await expect(read('draft_status', 8)).rejects.toThrow('hub refused');
+  status = 429;
+  await expect(read()).rejects.toThrow("the hub answered 429");
+  status = 403;
+  await expect(read()).rejects.toThrow('hub refused');
+  status = 200;
+  for (const other of [ { error: { message } }, { result: { isError: true, content: [part, {}] } },
+    { result: { isError: true, content: [{ ...part, text: message + ': access denied' }] } } ]) {
+    response = other;
+    await expect(read()).rejects.toThrow('hub refused');
+  }
 });
 
 test('it does on the hub what the hub lets it, by the hub\'s own list', async () => {

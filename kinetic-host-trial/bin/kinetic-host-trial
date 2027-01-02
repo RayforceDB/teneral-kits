@@ -1,0 +1,3 @@
+#!/bin/sh
+# Offline packaging only: bundles a local trial module with a pinned library into a new tar.gz. Never contacts a host.
+exec bun "$(dirname "$(readlink -f "$0")")/../pack.ts" "$@"

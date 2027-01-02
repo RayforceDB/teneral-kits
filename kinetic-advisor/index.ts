@@ -24,7 +24,7 @@ export const READS: Record<string, string> = {
   task_get: '{id}: a task, what its agent was told, did and reported',
   tasks_list: '{repo?, state?, limit?}',
   item_get: '{repo, number}: an issue or pull request, with its text and comments',
-  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it',
+  draft_status: '{repo, number}: an issue\'s draft: its revisions, reviews and what blocks it; draft: null if absent',
   pr_status: '{repo, number}: a pull request\'s way to a merge',
   prs_status: '{repo?, state?: open | all}',
   graph: '{ref, depth?}: what waits for what, such as owner/repo#12 or task:345',
@@ -52,7 +52,7 @@ const nap = (ms: number, signal: AbortSignal) => new Promise<void>((done) => {
 export function advisor(o: Options) {
   const waitS = o.waitS ?? 50, restMs = o.restMs ?? 20_000, retryMs = o.retryMs ?? 5_000;
   let ids = 0;
-  async function rpc(method: string, params: Row, signal?: AbortSignal): Promise<Row> {
+  async function rpc(method: string, params: Row, signal?: AbortSignal): Promise<{ result: Row; status: number }> {
     const hub = o.core.setting('hub'), token = o.core.setting('token');
     if (!hub || !token) throw new Refused('no Kinetic hub is set up: the owner runs ./one setup kinetic-advisor', true);
     let r: Response;
@@ -72,13 +72,22 @@ export function advisor(o: Options) {
     if (!isRow(body) || !refusable) throw new Error(`the hub answered ${r.status}`);
     // A 4xx with an explicit JSON-RPC error is the hub's refusal, as on 2xx.
     if (isRow(body.error)) throw new Refused(`the hub refused: ${String(body.error.message).slice(0, 500)}`);
+    // Explicit tool errors are refusals too, but only HTTP 200 can establish an absent draft.
+    if (!ok && isRow(body.result) && body.result.isError === true) throw new Refused(`the hub refused (HTTP ${r.status})`);
     // A 4xx that looks like success is never read as an answer (not as an empty list either).
     if (!ok) throw new Error(`the hub answered ${r.status}`);
-    return isRow(body.result) ? body.result : {};
+    return { result: isRow(body.result) ? body.result : {}, status: r.status };
   }
   async function call(name: string, args: Row, signal?: AbortSignal): Promise<unknown> {
-    const result = await rpc('tools/call', { name, arguments: args }, signal);
+    const { result, status } = await rpc('tools/call', { name, arguments: args }, signal);
     const text = (Array.isArray(result.content) ? result.content : []).map((c) => (isRow(c) && typeof c.text === 'string' ? c.text : '')).join('');
+    // Kinetic reports a missing draft as a tool error, not a null status.
+    if (name === 'draft_status' && status === 200 && result.isError === true &&
+        typeof args.repo === 'string' && typeof args.number === 'number' && Number.isSafeInteger(args.number) && args.number > 0 &&
+        Array.isArray(result.content) && result.content.length === 1 && result.content[0]?.type === 'text' &&
+        text === `${args.repo}#${args.number} has no draft`) {
+      return { repo: args.repo, number: args.number, draft: null };
+    }
     if (result.isError === true) throw new Refused(`the hub refused: ${text.slice(0, 500)}`, false, text);
     try { return JSON.parse(text); } catch { return text; }
   }
@@ -181,11 +190,15 @@ export function advisor(o: Options) {
       },
     },
     {
-      spec: { name: 'kinetic_advisor_ask_person', description: 'Put an open question of the Kinetic hub to a person, when neither its lead nor you can settle it: what the project wants, what may break for its users, access. It goes on their list on the hub, and their answer goes to whoever asked. text: for someone who does not know the hub\'s words: what happened, the one decision needed, what you recommend. options: the answers to pick from (by default the question\'s own). who: a login, operators or maintainers (by default whom the question was meant for).', parameters: obj({ question: { type: 'integer' }, text: S, who: S, options: { type: 'array', maxItems: 8, items: obj({ label: S, detail: S, recommended: { type: 'boolean' } }, ['label']) } }, ['question', 'text']) },
+      spec: { name: 'kinetic_advisor_ask_person', description: 'Put an open question of the Kinetic hub to a person, when neither its lead nor you can settle it: what the project wants, what may break for its users, access. It goes on their list on the hub, and their answer goes to whoever asked. text: for someone who does not know the hub\'s words: what happened, the one decision needed, what you recommend. options: the answers to pick from (by default the question\'s own). who: a login, operators or maintainers (by default whom the question was meant for).', parameters: obj({ question: { type: 'integer' }, text: S, blocked: { ...S, description: 'Which work needs this answer, and why. Local only.' }, independent: { ...S, description: 'What can continue within existing scope, or why nothing can. Local only.' }, who: S, options: { type: 'array', maxItems: 8, items: obj({ label: S, detail: S, recommended: { type: 'boolean' } }, ['label']) } }, ['question', 'text', 'blocked', 'independent']) },
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
         const a = isRow(args) ? args : {};
-        const r = await call('ask_person', { question: a.question, text: text(a.text, 'text'), ...(typeof a.who === 'string' ? { who: a.who } : {}), ...(Array.isArray(a.options) && a.options.length ? { options: a.options } : {}) }, signal);
-        return `Asked in ${isRow(r) ? String(r.room) : 'its room'}. The answer goes to whoever asked.`;
+        const message = text(a.text, 'text');
+        // Force a dependency check before forwarding. Neither field belongs in the human question.
+        text(a.blocked, 'blocked');
+        const independent = text(a.independent, 'independent');
+        const r = await call('ask_person', { question: a.question, text: message, ...(typeof a.who === 'string' ? { who: a.who } : {}), ...(Array.isArray(a.options) && a.options.length ? { options: a.options } : {}) }, signal);
+        return `Asked in ${isRow(r) ? String(r.room) : 'its room'}. The answer goes to whoever asked. Local assessment only; existing holds and assignment authority still apply: ${independent.slice(0, 400)}`;
       },
     },
     {
@@ -203,7 +216,7 @@ export function advisor(o: Options) {
       spec: { name: 'kinetic_advisor_actions', description: 'What you can do on the Kinetic hub (Kinetic 1.13.22): its tools by name with a line on each. name: one of them, whole, with the arguments it takes. Look before kinetic_advisor_do with a tool you have not used.', parameters: obj({ name: S }) },
       idempotent: true, scripted: true,
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
-        const name = isRow(args) && typeof args.name === 'string' ? args.name : null, got = (await rpc('tools/list', {}, signal)).tools;
+        const name = isRow(args) && typeof args.name === 'string' ? args.name : null, got = (await rpc('tools/list', {}, signal)).result.tools;
         const all = (Array.isArray(got) ? got : []).filter((t): t is Row => isRow(t) && typeof t.name === 'string' && !OWN.includes(t.name));
         if (name === null) return shown(all.map((t) => `${t.name}: ${String(t.description ?? '').split(/(?<=[.:;])\s/)[0]!.slice(0, 160)}`).join('\n'));
         const one = all.find((t) => t.name === name);
