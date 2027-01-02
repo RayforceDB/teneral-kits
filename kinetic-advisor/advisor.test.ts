@@ -47,7 +47,7 @@ test('each question is told once, over a restart too, and answered in its room',
   stop();
   expect(await k.run('kinetic_advisor_answer', { question: 81, text: 'Keep it.' })).toBe('Answered in #octo/csvkit/9.');
   expect(h.calls.at(-1)).toEqual({ name: 'room_post', args: { room: '#octo/csvkit/9', kind: 'answer', reply_to: 81, text: 'Keep it.' } });
-  await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('not open');
+  await expect(k.run('kinetic_advisor_answer', { question: 81, text: 'Again.' })).rejects.toThrow('no answer was sent: question 81 is not listed as open now');
 });
 
 test('what is written in the room of the lead and the advisor is told and answered like a question', async () => {
@@ -69,7 +69,14 @@ test('a question meant for a person says so, and goes to them only through the a
   stop();
   expect(b.got[0].text).toStartWith('Kinetic question 95 from the hub\'s lead, in #octo/csvkit/9, meant for octocat.');
   expect(b.got[0].text).toContain('kinetic_advisor_ask_person');
-  await k.run('kinetic_advisor_ask_person', { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  const before = h.calls.length;
+  for (const scope of [{}, {blocked:'Packaging'}, {blocked:' ', independent:'Parser tests'}, {blocked:'Packaging', independent:' '}]) {
+    await expect(k.run('kinetic_advisor_ask_person', { question:95, text:'Drop it?', ...scope })).rejects.toThrow(/blocked|independent/);
+  }
+  expect(h.calls.length).toBe(before);
+  const receipt = await k.run('kinetic_advisor_ask_person', { blocked:'Packaging', independent:'Parser tests', question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  expect(receipt).toContain('Parser tests');
+  expect(h.calls.length).toBe(before+1);
   expect(h.calls.at(-1)).toEqual({ name: 'ask_person', args: { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] } });
   await expect(k.run('kinetic_advisor_ask_person', { question: 95, text: ' ' })).rejects.toThrow('text is text');
 });
@@ -116,6 +123,8 @@ test('only an exact no-draft tool error for the requested issue is a negative re
   expect(JSON.parse(String(await read()))).toEqual({ repo: 'octo/csvkit', number: 9, draft: null });
   await expect(read('item_get')).rejects.toThrow('hub refused');
   await expect(read('draft_status', 8)).rejects.toThrow('hub refused');
+  status = 429;
+  await expect(read()).rejects.toThrow("the hub answered 429");
   status = 403;
   await expect(read()).rejects.toThrow('hub refused');
   status = 200;
