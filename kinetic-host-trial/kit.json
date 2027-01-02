@@ -1,0 +1,8 @@
+{
+  "name": "kinetic-host-trial",
+  "version": "0.1.0",
+  "api": 2,
+  "bin": "bin",
+  "family": "work",
+  "description": "kinetic-host-trial TRIAL.ts LIBRARY SHA256 OUT.tar.gz. Offline packaging only: bundles a trusted local TS module exporting async trial(dir) into run.js beside librayforce.so (pinned SHA-256, ELF x86-64 shared object) in a new tar.gz. Exit 0 packed, 1 rejected, 2 usage. No network, nothing run, never overwrites."
+}

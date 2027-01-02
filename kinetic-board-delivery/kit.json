@@ -1,0 +1,8 @@
+{
+  "name": "kinetic-board-delivery",
+  "version": "0.1.2",
+  "api": 2,
+  "family": "web",
+  "bin": "bin",
+  "description": "kinetic-board-delivery SNAPSHOT_DIR VERSION CHUNK. Offline: identify the served Kinetic board module entry and one lazy chunk from local build.json, index.html, assets/ and build.after.json. Exit 0 identified, 3 staged (names the file to capture), 1 rejected. Digests and safe metadata only; no network, nothing executed, behavior not verified."
+}
