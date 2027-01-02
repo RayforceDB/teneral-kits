@@ -150,11 +150,15 @@ export function advisor(o: Options) {
       },
     },
     {
-      spec: { name: 'kinetic_advisor_ask_person', description: 'Put an open question of the Kinetic hub to a person, when neither its lead nor you can settle it: what the project wants, what may break for its users, access. It goes on their list on the hub, and their answer goes to whoever asked. text: for someone who does not know the hub\'s words: what happened, the one decision needed, what you recommend. options: the answers to pick from (by default the question\'s own). who: a login, operators or maintainers (by default whom the question was meant for).', parameters: obj({ question: { type: 'integer' }, text: S, who: S, options: { type: 'array', maxItems: 8, items: obj({ label: S, detail: S, recommended: { type: 'boolean' } }, ['label']) } }, ['question', 'text']) },
+      spec: { name: 'kinetic_advisor_ask_person', description: 'Put an open question of the Kinetic hub to a person, when neither its lead nor you can settle it: what the project wants, what may break for its users, access. It goes on their list on the hub, and their answer goes to whoever asked. text: for someone who does not know the hub\'s words: what happened, the one decision needed, what you recommend. options: the answers to pick from (by default the question\'s own). who: a login, operators or maintainers (by default whom the question was meant for).', parameters: obj({ question: { type: 'integer' }, text: S, blocked: { ...S, description: 'Which work needs this answer, and why. Local only.' }, independent: { ...S, description: 'What can continue within existing scope, or why nothing can. Local only.' }, who: S, options: { type: 'array', maxItems: 8, items: obj({ label: S, detail: S, recommended: { type: 'boolean' } }, ['label']) } }, ['question', 'text', 'blocked', 'independent']) },
       run: async (args: unknown, _ctx?: unknown, signal?: AbortSignal) => {
         const a = isRow(args) ? args : {};
-        const r = await call('ask_person', { question: a.question, text: text(a.text, 'text'), ...(typeof a.who === 'string' ? { who: a.who } : {}), ...(Array.isArray(a.options) && a.options.length ? { options: a.options } : {}) }, signal);
-        return `Asked in ${isRow(r) ? String(r.room) : 'its room'}. The answer goes to whoever asked.`;
+        const message = text(a.text, 'text');
+        // Force a dependency check before forwarding. Neither field belongs in the human question.
+        text(a.blocked, 'blocked');
+        const independent = text(a.independent, 'independent');
+        const r = await call('ask_person', { question: a.question, text: message, ...(typeof a.who === 'string' ? { who: a.who } : {}), ...(Array.isArray(a.options) && a.options.length ? { options: a.options } : {}) }, signal);
+        return `Asked in ${isRow(r) ? String(r.room) : 'its room'}. The answer goes to whoever asked. Local assessment only; existing holds and assignment authority still apply: ${independent.slice(0, 400)}`;
       },
     },
     {

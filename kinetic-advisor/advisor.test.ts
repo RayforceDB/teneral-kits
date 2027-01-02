@@ -69,7 +69,14 @@ test('a question meant for a person says so, and goes to them only through the a
   stop();
   expect(b.got[0].text).toStartWith('Kinetic question 95 from the hub\'s lead, in #octo/csvkit/9, meant for octocat.');
   expect(b.got[0].text).toContain('kinetic_advisor_ask_person');
-  await k.run('kinetic_advisor_ask_person', { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  const before = h.calls.length;
+  for (const scope of [{}, {blocked:'Packaging'}, {blocked:' ', independent:'Parser tests'}, {blocked:'Packaging', independent:' '}]) {
+    await expect(k.run('kinetic_advisor_ask_person', { question:95, text:'Drop it?', ...scope })).rejects.toThrow(/blocked|independent/);
+  }
+  expect(h.calls.length).toBe(before);
+  const receipt = await k.run('kinetic_advisor_ask_person', { blocked:'Packaging', independent:'Parser tests', question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] });
+  expect(receipt).toContain('Parser tests');
+  expect(h.calls.length).toBe(before+1);
   expect(h.calls.at(-1)).toEqual({ name: 'ask_person', args: { question: 95, text: 'Few use it. Drop it?', options: [{ label: 'Drop it', recommended: true }, { label: 'Keep it' }] } });
   await expect(k.run('kinetic_advisor_ask_person', { question: 95, text: ' ' })).rejects.toThrow('text is text');
 });

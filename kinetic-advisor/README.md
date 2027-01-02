@@ -20,7 +20,7 @@ a person. This kit brings those questions to the agent and its answers back.
 | `kinetic_advisor_questions` | the questions still open |
 | `kinetic_advisor_read` | reads the hub: a room, a task, an issue, a draft, a pull request, the work graph |
 | `kinetic_advisor_answer` | answers a question |
-| `kinetic_advisor_ask_person` | puts a question to a person, when only they can decide it |
+| `kinetic_advisor_ask_person` | puts a question to a person, when only they can decide it. First name what depends on their decision (`blocked`) and what can proceed under existing holds (`independent`, or why nothing can). These two fields stay local; no assignment or extra message is sent. |
 | `kinetic_advisor_tell` | tells the lead something it did not ask |
 | `kinetic_advisor_actions` | what it can do on the hub, as the hub lists it |
 | `kinetic_advisor_do` | does one of those |
