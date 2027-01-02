@@ -1,0 +1,84 @@
+#!/bin/bash
+# offer-refresh: local single-commit offer replay onto origin/main.
+# It never signs, checks, pushes or publishes anything.
+#   offer-refresh offer/old                                preview only
+#   offer-refresh offer/old --apply offer/new BASE SOURCE  create a NEW, UNSIGNED, LOCAL branch offer/new
+# BASE and SOURCE must equal the origin/main and offer/old commits printed by the preview; both pins are
+# verified atomically together with the branch creation. Original author (name, email, date) and the
+# message bytes are preserved. Afterwards inspect the branch manually, verify the configured species
+# head yourself, then sign and check separately.
+# Upstream is refs/remotes/origin/main only; an explicit TENERAL_UPSTREAM other than origin/main is refused.
+# Exit: 0 preview done or branch created; 1 error, nothing created; 3 --apply had nothing to do, nothing created.
+set -euo pipefail
+export LC_ALL=C GIT_PAGER=cat PAGER=cat
+unset GIT_INDEX_FILE
+fail(){ echo "offer-refresh: $*" >&2; exit 1; }
+# Neutralize display/signing config that would alter parsed output or sign intermediate objects.
+g(){ git -c color.ui=never -c color.diff=never -c diff.noprefix=false -c diff.mnemonicPrefix=false \
+ -c diff.relative=false -c log.showSignature=false -c commit.gpgSign=false -c apply.whitespace=nowarn \
+ -c i18n.commitEncoding=UTF-8 "$@"; }
+valid(){ [[ $1 =~ ^offer/[a-z0-9][a-z0-9.-]*$ ]] && g check-ref-format "refs/heads/$1"; }
+[[ $# == 1 || ( $# == 5 && $2 == --apply ) ]] || fail 'usage: offer-refresh offer/old [--apply offer/new BASE SOURCE]'
+apply=$(( $# == 5 ))
+[[ ${TENERAL_UPSTREAM-origin/main} == origin/main ]] || fail "only origin/main is supported; refusing TENERAL_UPSTREAM=${TENERAL_UPSTREAM}"
+valid "$1" || fail 'invalid source branch'
+top=$(g rev-parse --show-toplevel) || fail 'not in a git checkout'
+cd "$top"
+[[ -n ${TENERAL_WORKSPACE:-} && $(realpath "$TENERAL_WORKSPACE") == "$(pwd -P)" ]] || fail 'run in the candidate checkout only (TENERAL_WORKSPACE mismatch)'
+baseRef=refs/remotes/origin/main
+srcRef=refs/heads/$1
+base=$(g rev-parse --verify -q "$baseRef^{commit}") || fail "missing $baseRef"
+src=$(g rev-parse --verify -q "$srcRef^{commit}") || fail "missing $srcRef"
+echo "base=$base source=$src"
+if (( apply )); then
+ valid "$3" || fail 'invalid destination branch'
+ dst=refs/heads/$3
+ ! g show-ref --verify -q "$dst" || fail "destination $3 already exists"
+ [[ $base == "$4" && $src == "$5" ]] || fail 'stale pins: BASE/SOURCE differ from current origin/main and source'
+fi
+noop(){ echo "$1"; if (( apply )); then echo 'offer-refresh: no-op, nothing created' >&2; exit 3; fi; exit 0; }
+g merge-base --is-ancestor "$src" "$base" && noop 'already in history'
+hdr=$(g cat-file commit "$src" | sed '/^$/q')
+parent=$(sed -n 's/^parent //p' <<<"$hdr")
+[[ $parent =~ ^[a-f0-9]{40}$ ]] && g merge-base --is-ancestor "$parent" "$base" || fail 'expected one commit on an ancestor of origin/main'
+! grep -q '^encoding ' <<<"$hdr" || fail 'unsupported commit encoding header'
+[[ $parent == "$base" ]] && noop 'already based on current head'
+d=$(mktemp -d);trap 'rm -rf "$d"' EXIT
+export GIT_INDEX_FILE=$d/index
+g read-tree "$base"
+patch(){ g diff --binary --full-index --no-renames --no-textconv --no-ext-diff --no-color --no-relative \
+ --src-prefix=a/ --dst-prefix=b/ -U3 --diff-algorithm=myers --no-indent-heuristic "$1" "$2"; }
+patch "$parent" "$src" > "$d/change"
+[[ -s $d/change ]] || fail 'empty change'
+check(){ g apply --cached --check --whitespace=nowarn "$@" "$d/change" 2>/dev/null; }
+if check -R;then
+ if check;then fail 'ambiguous forward and reverse';fi
+ noop 'reverse applies: possibly present, inspect; no replay'
+fi
+check || fail 'conflict or partial uptake; inspect'
+g apply --cached --whitespace=nowarn "$d/change"
+tree=$(g write-tree)
+patch "$base" "$tree" > "$d/new"
+# Compare every context and change byte; allow only blob IDs and hunk line offsets to move.
+normalize(){ sed -E '/^index [0-9a-f]+\.\.[0-9a-f]+/d;s/^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@.*/@@/' "$1"; }
+normalize "$d/change" > "$d/a";normalize "$d/new" > "$d/b"
+cmp -s "$d/a" "$d/b" || fail 'patch drift; inspect'
+echo "exact replay tree=$tree"
+(( apply )) || exit 0
+unset GIT_INDEX_FILE
+author=$(grep '^author ' <<<"$hdr")
+[[ $author =~ ^author\ (.+)\ \<([^\<\>]*)\>\ ([0-9]+\ [-+][0-9]{4})$ ]] || fail 'unparseable author'
+g cat-file commit "$src" | sed '1,/^$/d' > "$d/msg"
+tip=$(GIT_AUTHOR_NAME=${BASH_REMATCH[1]} GIT_AUTHOR_EMAIL=${BASH_REMATCH[2]} GIT_AUTHOR_DATE="@${BASH_REMATCH[3]}" \
+ g commit-tree --no-gpg-sign "$tree" -p "$base" -F "$d/msg")
+thdr=$(g cat-file commit "$tip" | sed '/^$/q')
+g cat-file commit "$tip" | sed '1,/^$/d' | cmp -s - "$d/msg" || fail 'message not preserved; nothing created'
+[[ $(grep '^author ' <<<"$thdr") == "$author" && $(sed -n 's/^parent //p' <<<"$thdr") == "$base" \
+ && $(sed -n 's/^tree //p' <<<"$thdr") == "$tree" ]] || fail 'metadata not preserved; nothing created'
+! grep -q '^gpgsig' <<<"$thdr" || fail 'unexpected signature; nothing created'
+printf 'start\nverify %s %s\nverify %s %s\ncreate %s %s\ncommit\n' "$baseRef" "$base" "$srcRef" "$src" "$dst" "$tip" \
+ | g update-ref --stdin 2>"$d/err" || fail "pins changed or destination appeared; nothing created: $(cat "$d/err")"
+echo "staged unsigned local branch $3"
+echo "tip=$tip"
+echo "parent=$base ($baseRef)"
+echo "NOT signed, NOT checked, NOT published. Inspect $3 manually, verify the configured species head is $base yourself, then sign and check separately."

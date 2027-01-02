@@ -1,0 +1,24 @@
+#!/usr/bin/env bun
+// Read-only evidence. Never re-push, edit a PR, or infer review or signature validity.
+const [branch,number,target,commit,parent,...extra]=process.argv.slice(2);
+const sha=s=>typeof s==='string' && /^[a-f0-9]{40}$/.test(s);
+function stop(label){console.log(label);process.exit(1)}
+if(extra.length || !/^offer\/[a-z0-9][a-z0-9.-]*$/.test(branch)|| !/^[1-9]\d{0,8}$/.test(number)|| !/^contrib\/[a-zA-Z0-9.-]+\/[a-z0-9.-]+$/.test(target)||target.split('/').some(s=>s.startsWith('.')||s.includes('..')||s.endsWith('.'))|| !sha(commit)||!sha(parent))stop('usage: offer-receipt offer/NAME PR contrib/ID/TARGET COMMIT PARENT');
+function run(...args){const p=Bun.spawnSync(args,{stderr:'ignore'});if(p.exitCode!==0)throw Error();return p.stdout.toString().trim()}
+const repo='RayforceDB/teneral';
+try{
+ run('git','check-ref-format',`refs/heads/${branch}`);
+ if(branch.includes('..')||branch.split('/').some(s=>s.endsWith('.lock')))throw Error();
+ const local=()=>{const tip=run('git','rev-parse','--verify','--quiet','--end-of-options',`refs/heads/${branch}^{commit}`);if(!sha(tip))throw Error();return run('git','-c','log.showSignature=false','show','--no-show-signature','-s','--format=%H %P',tip,'--')};
+ const pin=`${commit} ${parent}`;
+ if(local()!==pin)stop('receipt-diverged');
+ const api=path=>JSON.parse(run('gh','api',`repos/${repo}/${path}`));
+ const ref=api(`git/ref/heads/${target}`), pr=api(`pulls/${number}`);
+ if(!sha(ref.object?.sha)||!sha(pr.head?.sha)||!pr.base?.repo?.full_name||!pr.head.repo?.full_name||!pr.state||!pr.base.ref||!pr.head.ref||!ref.ref||!pr.number)stop('receipt-unknown');
+ if(ref.ref!==`refs/heads/${target}`||ref.object.type!=='commit'||ref.object.sha!==commit||pr.head.sha!==commit||pr.number!==Number(number)||pr.state!=='open'||pr.head.ref!==target||pr.base.ref!=='main'||[pr.head,pr.base].some(x=>x.repo.full_name!==repo)||local()!==pin)stop('receipt-diverged');
+ const lines=typeof pr.body==='string'?pr.body.split(/\r?\n/).filter(l=>l.startsWith('Offered by teneral individual ')):[];
+ const id=target.split('/')[1];
+ const match=lines.length===1 && /^Offered by teneral individual `([^`]+)` \([^()]+\)\. Commit `([0-9a-f]{40})`, on the species at `([0-9a-f]{12})`\./.exec(lines[0]);
+ const footer=match && match[1]===id && match[2]===commit && match[3]===parent.slice(0,12) && lines[0].split('Commit `').length===2;
+ console.log('receipt-matched',footer?'footer-pins-match':'metadata-old-or-missing','inspect title, body, signature and local publication record separately');
+}catch{stop('receipt-unknown')}
