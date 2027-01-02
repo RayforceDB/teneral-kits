@@ -1,0 +1,8 @@
+{
+  "name": "video-frame-inspection",
+  "version": "0.1.0",
+  "api": 2,
+  "family": "web",
+  "bin": "bin",
+  "description": "video-frame-inspection VIDEO.mp4 --out NEW_DIR [--samples N] [--frames-at S,...]. Offline: sample a local regular MP4 (bounded size, ftyp checked) into a timestamped contact sheet and up to 8 full-size JPEGs with a fresh headless Chromium (browser kit) on a same-origin 127.0.0.1 server. Metadata records the media clock after each seek. No downloads, no external requests, no audio. Needs playwright-core resolvable from the current directory."
+}
